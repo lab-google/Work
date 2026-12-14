@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {runAdminFeatureAcceptance} from './workforce-admin-pages-acceptance.mjs';
+import {openFreshAdminTrial} from './workforce-trial-startup-diagnostics.mjs';
 import {ORG_QA_USERS,ORG_QA_COMPANY,ORG_QA_COMPANY_B} from './org-qa-accounts.mjs';
 const base='https://lab-google.github.io/Work/';
 const out=new URL('../migration-artifacts/',import.meta.url);
@@ -198,7 +199,7 @@ try{
    await tab('periods');await p.locator('[data-action="monthPreview"]').click();await download('[data-action="monthExport"]','.csv');
    assert.deepEqual(errors,[]);assert.deepEqual(backend,[],'Trial must not use the server database');
    await tab('org');assert.ok((await p.locator('#appContent').innerText()).includes('示範部門'));await tab('employees');assert.ok((await p.locator('#appContent').innerText()).includes('demo@example.com'));
-   const fresh=await browser.newContext();try{const other=await fresh.newPage();await other.goto(base+'admin/?view=trial');await other.waitForFunction(()=>document.querySelector('#connectionLabel')?.textContent==='資料已同步');await clickNav(other,'anomalies');assert.ok((await other.locator('#appContent').innerText()).includes('5 分鐘'));}finally{await fresh.close();}
+   const fresh=await browser.newContext();try{const other=await fresh.newPage();await openFreshAdminTrial(other,base,out);await clickNav(other,'anomalies');assert.ok((await other.locator('#appContent').innerText()).includes('5 分鐘'));}finally{await fresh.close();}
    await snap(p,'trial-complete');
   }finally{await trial.close();}
  });
