@@ -240,6 +240,9 @@ try{
    await page.waitForFunction(()=>document.querySelector('#connectionLabel')?.textContent==='資料已同步');
    await clickNav(page,'org');
    const levelInputs=page.locator('#wfOrgLevelEditor [data-wf-org-level-name]');
+   const openOrgSettings=()=>page.locator('.wf-org-settings > summary').click();
+   assert.equal(await levelInputs.first().isVisible(),false,'Organization settings initially collapsed');
+   await openOrgSettings();
    assert.equal(await levelInputs.count(),3);
    await levelInputs.nth(0).fill('大區');
    await levelInputs.nth(1).fill('工作小隊');
@@ -258,8 +261,12 @@ try{
    await page.locator('#wfOrgScheduleScope').selectOption('1');
    await page.locator('[data-wf-org-scope-save]').click();
    await page.waitForFunction(()=>{const r=JSON.parse(localStorage.getItem('wm_work_trial_v4')||'{}').attendanceRules;return r?.org_schedule_level===1&&JSON.stringify(r.org_level_names)===JSON.stringify(['大區','工作小隊','組']);});
+   await page.waitForFunction(()=>document.querySelector('#wfOrgLevel0')?.defaultValue==='大區');
+   await levelInputs.first().waitFor({state:'visible'});
+   assert.equal(await page.locator('#wfOrgScheduleScope').isVisible(),true,'Saving keeps opened settings visible');
    await page.reload();await page.waitForFunction(()=>document.querySelector('#connectionLabel')?.textContent==='資料已同步');
    await clickNav(page,'org');
+   await openOrgSettings();
    await page.locator('#wfOrgLevel0').waitFor();
    assert.equal(await page.locator('#wfOrgLevel0').inputValue(),'大區');
    assert.equal(await page.locator('#wfOrgScheduleScope').inputValue(),'1');

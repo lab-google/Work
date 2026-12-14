@@ -1115,7 +1115,7 @@ function render(){
   }else noTenant();
   return;
  }
- const fn={overview,schedule,punch,requests,approvals,employees,reports,settings}[app.tab]||overview;fn();
+ const fn={overview,schedule,punch,requests,approvals,employees,reports,settings,org:wfOrgView}[app.tab]||overview;fn();
 }
 function openModal(title,body){
  wfDisposeLocationMap();
@@ -5650,10 +5650,10 @@ document.addEventListener('click',async e=>{
  }catch(err){banner(err.message,true);}finally{st.busy=false;if(wfVisibilityState===st&&app.tab==='org')wfVisibilityRefresh();}
 });
 
-function wfOrgScheduleSettings(){
+function wfOrgScheduleSettings(legacyOpen=false){
  if(!wfOrgCanEdit()||wfIsEmployeeTrial())return '';
  const units=app.data?.departments||[],names=wfOrgLevelNames(units),legacy=wfOrgScheduleScope(),target=wfOrgNamedTarget()??(legacy<=0?legacy:0),opts=wfOrgScopeOptions(names,target);
- return panel('自訂組織層級','<p class="muted">由上往下排列，自訂名稱與層數。組織單位仍依實際上下級關係歸屬。</p><div id="wfOrgLevelEditor">'+wfOrgLevelRows(names)+'</div><div class="flex"><button type="button" class="btn" data-wf-org-level-add>＋ 新增層級</button></div><details style="margin-top:16px"><summary>舊版班表範圍（新規則啟用後不適用）</summary><div class="field"><label for="wfOrgScheduleScope">舊版組織班表範圍</label><select id="wfOrgScheduleScope">'+opts+'</select></div></details>'+(wfOrgNamedTarget()===null&&legacy>0?'<p class="muted">原相對範圍仍有效，首次儲存時請選擇新的可見層級。</p>':'')+'<div class="flex" style="margin-top:12px"><button type="button" class="btn primary" data-wf-org-scope-save>儲存組織層級</button></div>')+wfVisibilityPanel();
+ return panel('自訂組織層級','<p class="muted">由上往下排列，自訂名稱與層數。組織單位仍依實際上下級關係歸屬。</p><div id="wfOrgLevelEditor">'+wfOrgLevelRows(names)+'</div><div class="flex"><button type="button" class="btn" data-wf-org-level-add>＋ 新增層級</button></div><details class="wf-org-legacy-scope" style="margin-top:16px"'+(legacyOpen?' open':'')+'><summary>舊版班表範圍（新規則啟用後不適用）</summary><div class="field"><label for="wfOrgScheduleScope">舊版組織班表範圍</label><select id="wfOrgScheduleScope">'+opts+'</select></div></details>'+(wfOrgNamedTarget()===null&&legacy>0?'<p class="muted">原相對範圍仍有效，首次儲存時請選擇新的可見層級。</p>':'')+'<div class="flex" style="margin-top:12px"><button type="button" class="btn primary" data-wf-org-scope-save>儲存組織層級</button></div>')+wfVisibilityPanel();
 }
 function wfOrgUnitPeople(members,unitId){
  const assigned=members.filter(m=>m.status==='active'&&(m.department_id===unitId||m.org_secondary_unit_ids?.includes(unitId)));
@@ -5882,10 +5882,15 @@ async function wfOrgAdvancedSubmit(form,f,grants){
  return false;
 }
 
+let wfOrgRenderedScope=null;
 function wfOrgView(){
- const edit=wfOrgCanEdit(),title=app.data?.tenant?.name||'我的企業',units=app.data?.departments||[];
+ const edit=wfOrgCanEdit(),units=app.data?.departments||[],content=$('appContent'),scope=wfWorkspaceScope();
+ // Keep disclosures only while redrawing this workspace's existing organization view.
+ const prior=edit&&wfOrgRenderedScope===scope?content.querySelector('.wf-org-settings'):null;
+ const settingsOpen=prior?.open,legacyOpen=prior?.querySelector('.wf-org-legacy-scope')?.open;
+ wfOrgRenderedScope=edit?scope:null;
  heading();
- $('appContent').innerHTML='<div class="org-surface wf-manage-panel">'+wfManageHeader('org','組織管理',units.filter(u=>!u.parent_department_id).length+' 個獨立體系 · '+units.length+' 個組織單位',edit)+(wfManageMode('org')==='tree'?wfOrgChart(false):wfManageUnitTable())+'</div>'+(edit?'<details class="wf-org-settings"><summary>組織權限及進階管理</summary>'+wfOrgScheduleSettings()+wfOrgAdvancedPanel()+'</details>':'');
+ content.innerHTML='<div class="org-surface wf-manage-panel">'+wfManageHeader('org','組織管理',units.filter(u=>!u.parent_department_id).length+' 個獨立體系 · '+units.length+' 個組織單位',edit)+(wfManageMode('org')==='tree'?wfOrgChart(false):wfManageUnitTable())+'</div>'+(edit?'<details class="wf-org-settings"'+(settingsOpen?' open':'')+'><summary>組織權限及進階管理</summary>'+wfOrgScheduleSettings(legacyOpen)+wfOrgAdvancedPanel()+'</details>':'');
 }
 function wfOrgManagerFields(member=null){
  const units=app.data?.departments||[],selected=member?.org_managed_unit_ids,explicit=Array.isArray(selected)||!member;
@@ -6200,7 +6205,6 @@ render=function(){
   identity.textContent=identity.hidden?'':(me?.display_name||app.user?.email||'已登入')+' · '+(WF_ROLES[role()]||'員工');
   identity.title=app.data?.tenant?.name||'';
  }
- if(app.data&&app.tab==='org')wfOrgView();
  if(app.data&&app.tab==='locations')wfOrgAddressList();
  if(app.data&&app.tab==='approvals'&&app.mode==='real'){
   for(const btn of $('appContent').querySelectorAll('[data-action="approve"],[data-action="reject"]')){
