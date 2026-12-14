@@ -358,8 +358,12 @@ try{
     await page.waitForFunction(()=>document.querySelector('#connectionLabel')?.textContent==='資料已同步'&&document.querySelector('#modePill')?.classList.contains('real-pill'),null,{timeout:45000});
     const wanted={punch:'出勤打卡',requests:'差勤申請',approvals:'審核中心'}[tab];
     assert.equal(await page.locator('#pageTitle').textContent(),wanted);
-    assert.equal(await page.locator('#nav button[data-tab="settings"]').getAttribute('hidden'),'');
-    if(id==='staffA')assert.equal(await page.locator('#nav button[data-tab="approvals"]').getAttribute('hidden'),'');
+    // The employee shell intentionally omits admin settings rather than hiding them.
+    assert.equal(await page.locator('#nav button[data-tab="overview"]').isVisible(),true,'employee navigation must be mounted and visible');
+    assert.equal(await page.locator('#nav button[data-tab="settings"]').count(),0,'employee shell must not render admin settings');
+    const approvals=page.locator('#nav button[data-tab="approvals"]');
+    assert.equal(await approvals.count(),1,'employee navigation must include the role-gated approvals button');
+    assert.equal(await approvals.getAttribute('hidden'),id==='staffA'?'':null,'only the manager may access approvals from the employee navigation');
     assert.equal(lineCalls,0,'ordinary employee portal must not require the LINE SDK or MINI App');
     await snap(page,'07-direct-'+id+'-'+tab);await auditWorkspace(page,'employee-'+id+'-'+(viewport.width<=760?'mobile':'desktop'));
    }finally{await ctx.close();}
