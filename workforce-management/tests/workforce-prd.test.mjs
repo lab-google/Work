@@ -632,3 +632,34 @@ test('trial overtime uses Taipei periods and the same timing boundaries as serve
  assert.match(fn(window,'unknown',end),/請選擇/);
  assert.match(src,/if\(overtime&&app.mode==='demo'\)\{\s*const error=wfOvertimeTimingError\(overtime,f.overtime_timing\)/);
 });
+
+test('employee leave cancellation and amendment share a scoped pending check',()=>{
+ const from=src.indexOf('function wfHasPendingLeaveChange(');
+ const to=src.indexOf('const wfPriorLeaveCancelRequests=',from);
+ const future=new Date(Date.now()+3600000).toISOString(),later=new Date(Date.now()+7200000).toISOString();
+ const member={id:'member-1',user_id:'user-1',tenant_id:'tenant-1'};
+ const request={id:'leave-1',member_id:member.id,kind:'leave',status:'approved',starts_at:future,ends_at:later};
+ const app={user:{id:member.user_id},tenantId:member.tenant_id,data:{members:[member],requests:[request]}};
+ const ctx=vm.createContext({app});
+ new vm.Script(src.slice(from,to)).runInContext(ctx);
+ for(const series of ['leaveAmendments','leaveCancellations']){
+  for(const mode of ['cancel','amend']){
+   assert.equal(ctx.wfAssertOwnLeaveChange(request.id,mode),request);
+   app.data[series]=[{request_id:request.id,member_id:member.id,status:'pending'}];
+   assert.throws(()=>ctx.wfAssertOwnLeaveChange(request.id,mode),/已有待審/);
+   app.data[series][0].status='rejected';
+   assert.equal(ctx.wfAssertOwnLeaveChange(request.id,mode),request);
+   app.data[series]=[{request_id:'another',member_id:member.id,status:'pending'},{request_id:request.id,member_id:'another',status:'pending'}];
+   assert.equal(ctx.wfAssertOwnLeaveChange(request.id,mode),request);
+   app.data[series]=[];
+  }
+ }
+ const asOf=Date.parse(future);
+ assert.equal(ctx.wfEligibleOwnLeaveChange(request,member.id,'amend',asOf),false);
+ assert.equal(ctx.wfEligibleOwnLeaveChange(request,member.id,'cancel',asOf),true);
+ assert.equal(ctx.wfEligibleOwnLeaveChange(request,member.id,'cancel',Date.parse(later)),false);
+ app.tenantId='other';
+ assert.throws(()=>ctx.wfAssertOwnLeaveChange(request.id,'amend'),/本人/);
+ assert.match(src,/wfAssertOwnLeaveChange\(fields.p_request,'cancel'\);\s*await call\('\/rest\/v1\/rpc\/wm_request_leave_cancellation'/);
+ assert.match(src,/wfAssertOwnLeaveChange\(values.p_request,'amend'\);[^]*?await call\('\/rest\/v1\/rpc\/wm_request_leave_amendment'/);
+});

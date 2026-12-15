@@ -6398,6 +6398,21 @@ void wfReceiveRecoveryLink();
    Reviewed cancellation of approved leave; employee offboarding and return.
    These are additional controls around the existing request/member models,
    never a second implementation of requests, approvals or attendance. */
+function wfHasPendingLeaveChange(data,memberId,requestId){
+ return [data?.leaveAmendments,data?.leaveCancellations].some(rows=>(rows||[]).some(r=>r.member_id===memberId&&r.request_id===requestId&&r.status==='pending'));
+}
+function wfEligibleOwnLeaveChange(r,memberId,mode,now){
+ const deadline=mode==='cancel'?r?.ends_at:r?.starts_at;
+ return !!memberId&&r?.member_id===memberId&&r.kind==='leave'&&r.status==='approved'&&Date.parse(deadline)>now;
+}
+function wfAssertOwnLeaveChange(id,mode){
+ const own=(app.data?.members||[]).find(m=>m.user_id===app.user?.id&&m.tenant_id===app.tenantId);
+ const r=(app.data?.requests||[]).find(x=>x.id===id);
+ if(!wfEligibleOwnLeaveChange(r,own?.id,mode,Date.now()))
+  throw Error(mode==='cancel'?'只能取消本人尚未結束、已核准的請假':'只能變更本人尚未開始、已核准的請假');
+ if(wfHasPendingLeaveChange(app.data,own.id,id))throw Error('這筆請假已有待審變更或取消申請');
+ return r;
+}
 const wfPriorLeaveCancelRequests=requests;
 requests=function(){
  wfPriorLeaveCancelRequests();
@@ -6405,13 +6420,12 @@ requests=function(){
  const own=(app.data?.members||[]).find(m=>m.user_id===app.user?.id&&m.tenant_id===app.tenantId);
  if(!own)return;
  const cancels=(app.data.leaveCancellations||[]).filter(c=>c.member_id===own.id);
- const pendingIds=new Set(cancels.filter(c=>c.status==='pending').map(c=>c.request_id));
- const eligible=(app.data.requests||[]).filter(r=>
-  r.kind==='leave'&&r.member_id===own.id&&r.status==='approved'&&
-  Date.parse(r.ends_at)>Date.now()&&!pendingIds.has(r.id));
+ const now=Date.now();
+ const eligible=(app.data.requests||[]).filter(r=>wfEligibleOwnLeaveChange(r,own.id,'cancel',now));
  const requestRows=eligible.map(r=>tr([
   esc(kind(r.leave_kind)),taiStamp(r.starts_at),taiStamp(r.ends_at),
-  '<button type="button" class="btn small" data-wf-lifecycle="requestCancel" data-id="'+esc(r.id)+'">申請取消</button>'
+  wfHasPendingLeaveChange(app.data,own.id,r.id)?'<span class="chip pending">有待審變更／取消</span>':
+   '<button type="button" class="btn small" data-wf-lifecycle="requestCancel" data-id="'+esc(r.id)+'">申請取消</button>'
  ]));
  const history=cancels.map(c=>tr([
   esc(kind(c.leave_kind)),taiStamp(c.starts_at),
@@ -6461,10 +6475,7 @@ employees=function(){
    table(['員工','職稱','狀態','到職日','離職日','操作'],rows)));
 };
 function wfOpenLeaveCancelRequest(id){
- const r=(app.data?.requests||[]).find(x=>x.id===id);
- const own=(app.data?.members||[]).find(m=>m.user_id===app.user?.id);
- if(!r||!own||r.member_id!==own.id||r.status!=='approved'||r.kind!=='leave')
-  throw Error('只能取消自己已核准的請假');
+ const r=wfAssertOwnLeaveChange(id,'cancel');
  openModal('申請取消已核准請假',modalForm('wf_leave_cancel',[
   {name:'p_request',label:'原申請',wide:true,html:'<input name="p_request" type="hidden" value="'+esc(id)+'"><p>'+esc(kind(r.leave_kind))+' · '+taiStamp(r.starts_at)+'～'+taiStamp(r.ends_at)+'</p>'},
   {name:'p_reason',label:'取消原因（3–500 字）',wide:true,html:'<textarea name="p_reason" required minlength="3" maxlength="500" rows="4"></textarea>'}
@@ -6515,6 +6526,7 @@ $('overlay').addEventListener('submit',async event=>{
  try{
   const fields=Object.fromEntries(new FormData(form).entries());
   if(form.dataset.form==='wf_leave_cancel'){
+   wfAssertOwnLeaveChange(fields.p_request,'cancel');
    await call('/rest/v1/rpc/wm_request_leave_cancellation','POST',{
     p_request:fields.p_request,p_reason:fields.p_reason},app.token);
   }else if(form.dataset.form==='wf_leave_cancel_decision'){
@@ -6747,13 +6759,12 @@ requests=function(){
  if(app.mode!=='real'||!app.token)return;
  const me=(app.data?.members||[]).find(m=>m.user_id===app.user?.id&&m.tenant_id===app.tenantId);
  if(!me)return;
- const requestsForMember=(app.data?.requests||[]).filter(r=>r.member_id===me.id&&r.kind==='leave'&&r.status==='approved'&&Date.parse(r.starts_at)>Date.now());
+ const now=Date.now();
+ const requestsForMember=(app.data?.requests||[]).filter(r=>wfEligibleOwnLeaveChange(r,me.id,'amend',now));
  const amendments=(app.data?.leaveAmendments||[]).filter(a=>a.member_id===me.id);
- const pending=new Set(amendments.filter(a=>a.status==='pending').map(a=>a.request_id));
- const cancellationPending=new Set((app.data?.leaveCancellations||[]).filter(a=>a.status==='pending').map(a=>a.request_id));
  const rows=requestsForMember.map(r=>tr([
   esc(kind(r.leave_kind)),esc(taiStamp(r.starts_at)),esc(taiStamp(r.ends_at)),
-  (pending.has(r.id)||cancellationPending.has(r.id))?
+  wfHasPendingLeaveChange(app.data,me.id,r.id)?
    '<span class="chip pending">有待審變更／取消</span>':
    '<button type="button" class="btn small" data-wf-leave-amend="submit" data-id="'+esc(r.id)+'">修改請假日期</button>'
  ]));
@@ -6798,13 +6809,7 @@ function wfLocalDateTime(iso){
  return out.year+'-'+out.month+'-'+out.day+'T'+out.hour+':'+out.minute;
 }
 function wfShowLeaveAmendment(id){
- const r=(app.data?.requests||[]).find(x=>x.id===id&&x.kind==='leave'&&x.status==='approved');
- const mine=wfMyMember();
- if(!r||!mine||r.member_id!==mine.id||Date.parse(r.starts_at)<=Date.now())
-  throw Error('只能變更本人尚未開始、已核准的請假');
- if((app.data?.leaveAmendments||[]).some(a=>a.request_id===id&&a.status==='pending')||
-  (app.data?.leaveCancellations||[]).some(a=>a.request_id===id&&a.status==='pending'))
-  throw Error('這筆請假已有待審變更或取消申請');
+ const r=wfAssertOwnLeaveChange(id,'amend');
  openModal('申請修改已核准請假日期',modalForm('wf_leave_amend_request',[
   {name:'p_request',label:'原核准假期',wide:true,html:
    '<input type="hidden" name="p_request" value="'+esc(id)+'">'+
@@ -6851,6 +6856,7 @@ $('overlay').addEventListener('submit',async event=>{
   if(app.mode!=='real'||!app.token)throw Error('請先登入企業帳號');
   const values=Object.fromEntries(new FormData(form).entries());
   if(form.dataset.form==='wf_leave_amend_request'){
+   wfAssertOwnLeaveChange(values.p_request,'amend');
    const start=tzIso(values.p_start),end=tzIso(values.p_end);
    if(!start||!end||Date.parse(end)<=Date.parse(start))throw Error('新請假期間起訖不正確');
    await call('/rest/v1/rpc/wm_request_leave_amendment','POST',{
