@@ -1242,13 +1242,20 @@ function wfOvertimeWindow(startLocal,endLocal){
   return {startIso,endIso,minutes:(end-start)/60000};
  }catch{return invalid;}
 }
+function wfOvertimeTimingError(window,timing,currentTime=Date.now()){
+ if(timing==='advance')return Date.parse(window.startIso)<=currentTime?'事前申請的開始時間須在送件時間之後':'';
+ if(timing==='retroactive')return Date.parse(window.endIso)>currentTime?'事後補提只能申請已結束的加班時段':'';
+ return '請選擇事前或事後加班';
+}
 function updateRequestDuration(){
  const form=$('overlay')?.querySelector('form[data-request-kind="overtime"]');if(!form?.elements)return;
  const box=form.querySelector('#requestDuration');if(!box)return;
  const a=form.elements.starts_at?.value,b=form.elements.ends_at?.value;
  if(!a||!b){box.textContent='請選擇加班開始及結束時間';box.classList.remove('invalid');return;}
- const m=wfOvertimeWindow(a,b).minutes;
+ const window=wfOvertimeWindow(a,b),m=window.minutes;
  if(!Number.isFinite(m)||m<=0||m>1440){box.textContent='結束時間須晚於開始時間，單次申請不得超過 24 小時';box.classList.add('invalid');return;}
+ const error=app.mode==='demo'?wfOvertimeTimingError(window,form.elements.overtime_timing?.value):'';
+ if(error){box.textContent=error;box.classList.add('invalid');return;}
  box.classList.remove('invalid');
  const h=m/60;box.textContent='預計加班：'+(Number.isInteger(h)?h:h.toFixed(2).replace(/0+$/,'').replace(/\.$/,''))+' 小時（未扣除休息）';
 }
@@ -1258,7 +1265,7 @@ $('overlay').addEventListener('input',e=>{
   wfRefreshLeavePolicyChoices(e.target.form);
 });
 $('overlay').addEventListener('change',e=>{
- if(e.target?.matches('form[data-request-kind="overtime"] [name="starts_at"],form[data-request-kind="overtime"] [name="ends_at"]'))updateRequestDuration();
+ if(e.target?.matches('form[data-request-kind="overtime"] [name="starts_at"],form[data-request-kind="overtime"] [name="ends_at"],form[data-request-kind="overtime"] [name="overtime_timing"]'))updateRequestDuration();
  if(e.target?.matches('form[data-request-kind="leave"] [name="starts_at"]')&&e.target.form)
   wfRefreshLeavePolicyChoices(e.target.form);
 });
@@ -1680,6 +1687,11 @@ $('overlay').addEventListener('submit',async e=>{
      const minutes=overtime?overtime.minutes:(Date.parse(f.ends_at)-Date.parse(f.starts_at))/60000;
      if(!Number.isFinite(minutes)||minutes<=0)throw Error('結束時間必須晚於開始時間');
      if(kindValue==='overtime'&&minutes>1440)throw Error('單次加班申請不得超過 24 小時');
+     // Trial has no server clock. Real submissions are judged by the existing RPC.
+     if(overtime&&app.mode==='demo'){
+      const error=wfOvertimeTimingError(overtime,f.overtime_timing);
+      if(error)throw Error(error);
+     }
      f.reason=String(f.reason||'').trim();
      if(!f.reason)throw Error('請填寫'+REQUEST_KINDS[kindValue].reason);
      if(kindValue==='correction'){

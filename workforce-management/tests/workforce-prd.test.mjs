@@ -617,3 +617,18 @@ test('employee trial schedule names the Taipei finish date only when it crosses 
  ];
  for(const [shift,expected] of pairs)assert.equal(rows([shift])[0][2],expected);
 });
+
+test('trial overtime uses Taipei periods and the same timing boundaries as server',()=>{
+ const from=src.indexOf('function wfOvertimeTimingError(');
+ const to=src.indexOf('function updateRequestDuration()',from);
+ assert.ok(from>0&&to>from);
+ const fn=new vm.Script(src.slice(from,to)+';wfOvertimeTimingError').runInNewContext();
+ const window={startIso:'2026-12-15T22:00:00+08:00',endIso:'2026-12-16T02:00:00+08:00'};
+ const start=Date.parse(window.startIso),end=Date.parse(window.endIso);
+ assert.equal(fn(window,'advance',start-1),'');
+ assert.match(fn(window,'advance',start),/開始時間須在送件時間之後/);
+ assert.match(fn(window,'retroactive',end-1),/已結束/);
+ assert.equal(fn(window,'retroactive',end),'');
+ assert.match(fn(window,'unknown',end),/請選擇/);
+ assert.match(src,/if\(overtime&&app.mode==='demo'\)\{\s*const error=wfOvertimeTimingError\(overtime,f.overtime_timing\)/);
+});
