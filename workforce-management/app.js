@@ -6162,6 +6162,12 @@ async function wfSyncLocationMap(form,{center=false,baseline=false}={}){
  st.map.invalidateSize();if(center)st.map.setView(p,18);note.textContent='直接拖曳紫色圖釘或點選地圖，經緯度將同步更新。';
  }catch(e){if(form.isConnected){box.hidden=true;note.textContent='地圖暫時無法載入，仍可手動輸入經緯度。';}}
 }
+function wfLocationCoordinateRequirement(form){
+ const needed=form.elements.namedItem('gps_required').value==='true';
+ for(const name of ['latitude','longitude'])form.elements.namedItem(name).required=needed;
+ form.querySelector('#wfLocationCoordinateHint').textContent=needed?
+  '強制 GPS 打卡需同時填寫經度與緯度。':'未強制 GPS 時可不填座標；若填寫，經度與緯度請一併填寫。';
+}
 function wfOrgAddressEdit(id=''){
  if(!wfOrgCanEdit())throw Error('沒有地址管理權限');
  const b=id?branch(id):null;if(id&&!b)throw Error('找不到地址');
@@ -6169,14 +6175,16 @@ function wfOrgAddressEdit(id=''){
  {name:'p_branch',label:'',wide:true,html:'<input type="hidden" name="p_branch" value="'+esc(id)+'">'},
  {name:'name',label:'地點名稱',wide:true,html:'<input id="name" name="name" required maxlength="120" value="'+esc(b?.name||'')+'" placeholder="例如：台北總店">'},
  {name:'address',label:'地點地址',wide:true,html:'<div class="wf-location-lookup"><input id="address" name="address" maxlength="200" value="'+esc(b?.address||'')+'" placeholder="請輸入完整門牌地址"><button type="button" class="btn" data-org="lookupAddress">查詢經緯度</button></div><p id="wfLocationLookupStatus" class="muted" role="status"></p>'},
- {name:'longitude',label:'經度',html:input('longitude','number',b?.longitude??'','min="-180" max="180" step="any"')},
- {name:'latitude',label:'緯度',html:input('latitude','number',b?.latitude??'','min="-90" max="90" step="any"')},
+ {name:'longitude',label:'經度',html:'<input id="longitude" name="longitude" type="number" min="-180" max="180" step="any" aria-describedby="wfLocationCoordinateHint" value="'+esc(b?.longitude??'')+'">'},
+ {name:'latitude',label:'緯度',html:'<input id="latitude" name="latitude" type="number" min="-90" max="90" step="any" aria-describedby="wfLocationCoordinateHint" value="'+esc(b?.latitude??'')+'">'},
  {name:'wf_location_map',label:'',wide:true,html:'<div class="wf-location-map-wrap"><div id="wfLocationMap" aria-label="可拖曳圖釘的打卡位置地圖" hidden></div><div class="wf-location-map-footer"><span id="wfLocationMapNote" class="muted" role="status">正在準備地圖…</span><button type="button" class="btn small" id="wfLocationReset" disabled>恢復原始位置</button></div></div>'},
- {name:'gps_required',label:'強制 GPS 打卡',wide:true,html:selectField('gps_required','<option value="false" '+(!b?.gps_required?'selected':'')+'>否</option><option value="true" '+(b?.gps_required?'selected':'')+'>是</option>')},
+ {name:'gps_required',label:'強制 GPS 打卡',wide:true,html:selectField('gps_required','<option value="false" '+(!b?.gps_required?'selected':'')+'>否</option><option value="true" '+(b?.gps_required?'selected':'')+'>是</option>')+'<p class="muted" id="wfLocationCoordinateHint" role="status"></p>'},
  {name:'radius_m',label:'允許打卡半徑（公尺）',wide:true,html:input('radius_m','number',b?.radius_m??200,'min="30" max="5000" step="1" required')}
  ],'儲存地點')+'<p class="muted">座標來自 Address 台灣門牌資料，請核對實際打卡位置；查不到時可手動填寫。</p>');
  const form=$('overlay').querySelector('form');form.querySelector('[name="p_branch"]')?.closest('.field')?.setAttribute('hidden','');
  const addr=form.elements.namedItem('address');addr.addEventListener('input',()=>{wfLocationDraftEdited(form);form.elements.namedItem('longitude').value='';form.elements.namedItem('latitude').value='';form.querySelector('#wfLocationLookupStatus').textContent='地址已修改，請重新查詢或手動填寫座標。';wfSyncLocationMap(form,{baseline:true});});
+ form.elements.namedItem('gps_required').addEventListener('change',()=>wfLocationCoordinateRequirement(form));
+ wfLocationCoordinateRequirement(form);
  form.closest('.modal')?.classList.add('wf-location-editor-modal');
  for(const name of ['longitude','latitude']){
   const input=form.elements.namedItem(name);
