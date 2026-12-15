@@ -542,7 +542,7 @@ function panel(title,content,actions=''){
  const repeated=({schedule:['我的班表'],inbox:['站內通知'],anomalies:['我的出勤異常','出勤異常清單','企業異常判定設定'],line:['我的 LINE 帳號','我的 LINE 帳號綁定','LINE 通知中心'],approvals:['簽核工作清單']})[app.tab]?.includes(title);
  return '<div class="panel"><div class="section-title'+(repeated?' wf-repeated-section':'')+(!actions&&repeated?' wf-empty-section':'')+'"><h2'+(repeated?' class="wf-sr-only"':'')+'>'+title+'</h2>'+actions+'</div>'+content+'</div>';
 }
-function rowButtons(id,mode){if(!wfCanEditSchedule())return '';if(mode==='shift')return '<button class="btn small danger" data-action="cancelShift" data-id="'+id+'">取消班次</button>';if(mode==='draft')return '<button class="btn small" data-action="publishShift" data-id="'+id+'">發布</button>';return '';}
+function rowButtons(id,mode){if(!wfCanEditSchedule())return '';if(mode==='shift')return '<button class="btn small danger" data-action="cancelShift" data-id="'+id+'">取消班次</button>';if(mode==='draft')return '<button class="btn small" data-action="publishShift" data-id="'+id+'">發布</button> <button class="btn small danger" data-action="cancelShift" data-prior="draft" data-id="'+id+'">取消草稿</button>';return '';}
 function memberFilter(selected='',name='member_id'){let arr=app.data?.members||[];if(wfIsEmployeeTrial())arr=arr.filter(m=>m.id===getSelected());if(app.mode==='real'&&!manager())arr=arr.filter(m=>m.user_id===app.user?.id);return '<select name="'+name+'" required>'+options(arr,m=>m.display_name,selected)+'</select>';}
 function branchFilter(selected='',name='branch_id'){return '<select name="'+name+'" required>'+options(app.data?.branches||[],b=>b.name,selected)+'</select>';}
 function wfSelectMember(members,focus,mode,tenant,userId){
@@ -1660,7 +1660,7 @@ document.addEventListener('click',async e=>{
  else if(a==='checkPunch')await clockPunch(null,{verifyOnly:true});
  else if(a==='closePunchRetry')await clockPunch(null,{verifyOnly:true,closeExpired:true});
  else if(a==='approve')await approve(id,true);else if(a==='reject')await approve(id,false);
- else if(a==='cancelShift'||a==='publishShift')await wfChangeVisibleShiftStatus(id,a==='cancelShift'?'cancelled':'published');
+ else if(a==='cancelShift'||a==='publishShift')await wfChangeVisibleShiftStatus(id,a==='cancelShift'?'cancelled':'published',b.dataset.prior);
  else if(a==='createTenant')showTenant();else if(a==='login')showAuth();
  else if(a==='demoMode'){wfWebRoute('trial');wfAuthGeneration++;wfClearPunchRecovery();wfClearAuth();app.mode='demo';app.token=null;app.user=null;app.data=null;app.tenantId=DEMO_ID;app.tenants=[];await reload(true);}
  else if(a==='retryLoad')await reload();
@@ -3972,20 +3972,20 @@ function wfStepScheduleDate(date,view,direction){
  target.setUTCDate(Math.min(Number(date.slice(8,10)),last.getUTCDate()));
  return target.toISOString().slice(0,10);
 }
-async function wfChangeVisibleShiftStatus(id,next){
- const prior=next==='published'?'draft':next==='cancelled'?'published':null;
+async function wfChangeVisibleShiftStatus(id,next,previous){
+ const prior=next==='published'?'draft':next==='cancelled'?(previous==='draft'?'draft':'published'):null;
  const selected=()=>prior&&app.tab==='schedule'&&wfCanEditSchedule()&&
   calendarRows().find(s=>s.id===id&&s.status===prior&&(app.mode==='demo'||s.tenant_id===app.tenantId));
  const row=selected(),scope=wfWorkspaceScope(),snapshot=app.data,view=app.scheduleView,date=app.date;
  if(!row)throw Error('找不到目前檢視中可操作的班次');
  const version=row.updated_at;
- if(!confirm('確認更新班別狀態？'))return;
+ if(!confirm(next==='cancelled'&&prior==='draft'?'確認取消這筆未發布的排班草稿？原記錄會保留。':'確認更新班別狀態？'))return;
  if(scope!==wfWorkspaceScope()||snapshot!==app.data||view!==app.scheduleView||date!==app.date||selected()!==row||row.updated_at!==version)
   throw Error('班表或登入已變更，請重新檢視這筆班次');
  await action('shift_status',{id,status:next,expected_status:prior,expected_updated_at:version});
 }
 async function wfPatchSingleShiftStatus(data,tenant){
- const prior=data.status==='published'?'draft':data.status==='cancelled'?'published':null;
+ const prior=data.status==='published'?'draft':data.status==='cancelled'&&['draft','published'].includes(data.expected_status)?data.expected_status:null;
  if(!prior||data.expected_status!==prior||!/^[a-f0-9-]{36}$/i.test(data.id||'')||
    !/^[0-9TZtz:.+\-]+$/.test(data.expected_updated_at||'')||!Number.isFinite(Date.parse(data.expected_updated_at)))
   throw Error('無法確認目前班次版本，請重新整理班表');

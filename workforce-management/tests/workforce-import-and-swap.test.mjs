@@ -870,3 +870,20 @@ test('SCH-15 ignores out-of-month or invalid dates, distinguishes empty days, an
  x.state.date='2027-02-20';x.env.schedule();x.state.date='2027-01-20';x.env.schedule();
  assert.equal(x.env.wfScheduleMonthFocus(),'');assert.match(x.ui.innerHTML,/本月 4 筆班次/);
 });
+
+test('cancelling a draft without publication retains the draft version fence',async()=>{
+ const f=activeCalendarFixture();
+ const original={id:f.rows[0].id,tenant_id:f.state.tenantId,status:'cancelled'};
+ const signed=activeCalendarFixture({patchResult:[original]});
+ await signed.env.wfChangeVisibleShiftStatus(original.id,'cancelled','draft');
+ assert.match(signed.confirmations[0],/未發布.*保留/);
+ assert.deepEqual(signed.writes[0],['shift_status',{id:original.id,status:'cancelled',expected_status:'draft',expected_updated_at:signed.rows[0].updated_at}]);
+ await signed.env.wfPatchSingleShiftStatus(signed.writes[0][1],signed.state.tenantId);
+ assert.equal(new URLSearchParams(signed.calls[0][0].split('?')[1]).get('status'),'eq.draft');
+ const stale=activeCalendarFixture({confirmChange:(_app,rows)=>{rows[0].status='published';return true;}});
+ await assert.rejects(stale.env.wfChangeVisibleShiftStatus(original.id,'cancelled','draft'),/已變更/);
+ assert.equal(stale.writes.length,0);
+ const denied=activeCalendarFixture({canManage:false});
+ await assert.rejects(denied.env.wfChangeVisibleShiftStatus(original.id,'cancelled','draft'),/找不到/);
+ assert.equal(denied.writes.length,0);
+});
