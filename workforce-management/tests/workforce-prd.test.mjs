@@ -902,3 +902,18 @@ test('trial admin anomaly periods match Taipei shift starts, not expected punch 
  trial=true;assert.equal(ctx.wfAttendanceCaseItems(),cases);
  app.mode='real';assert.equal(ctx.wfAttendanceCaseItems(),signed);
 });
+
+test('copying a week uses the focused calendar day and names both weeks before submission',async()=>{
+ const a=src.indexOf("else if(a==='copyWeek')"),b=src.indexOf("else if(a==='openInbox')",a);
+ const calls=[],messages=[],app={date:'2026-12-03'};
+ let accept=false,focus='2026-12-22';
+ const dayAdd=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);
+ const ctx=vm.createContext({app,dayAdd,wfScheduleMonthFocus:()=>focus,wfValidWeeklyDate:d=>Boolean(d),
+  confirm:m=>{messages.push(m);return accept;},action:(n,body)=>calls.push([n,body.week_start])});
+ const run=new vm.Script("(async(a)=>{if(false){} "+src.slice(a,b)+"})").runInContext(ctx);
+ await run('copyWeek');assert.equal(calls.length,0);
+ assert.match(messages[0],/2026-12-21～2026-12-27.*2026-12-28～2027-01-03/);
+ accept=true;await run('copyWeek');
+ focus='';await run('copyWeek');
+ assert.deepEqual(calls,[['copy_week','2026-12-21T00:00:00+08:00'],['copy_week','2026-11-30T00:00:00+08:00']]);
+});

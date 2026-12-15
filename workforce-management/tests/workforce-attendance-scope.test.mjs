@@ -107,14 +107,14 @@ function filteredReport({manager=true,admin=false,respond,fields={}}){
  }).map(([k,value])=>[k,{value}]));
  const calls=[],csv=[],workbooks=[],names=[];
  const ctx=vm.createContext({
-  app,URLSearchParams,TextEncoder,$:id=>dom[id],wfAuthGeneration:0,wfAdminMode:admin,manager:()=>manager,person:()=>null,
+  app,URLSearchParams,TextEncoder,$:id=>dom[id],wfAuthGeneration:0,wfAdminMode:admin,wfIsEmployeeTrial:()=>false,manager:()=>manager,person:()=>null,
   kind:id=>id==='annual'?'新版特休':id,taiStamp:String,
   taiDay:t=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t)),render:()=>{},
   dayAdd:(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);},
   query:async(table,params)=>{const q=new URLSearchParams(params);calls.push([table,q]);return respond(table,q);},
   Blob:class{constructor(parts,info){if(info.type.includes('spreadsheetml'))workbooks.push(parts);else csv.push(parts[0]);}},
   URL:{createObjectURL:()=>'',revokeObjectURL:()=>{}},setTimeout:()=>{},
-  document:{createElement:()=>({click(){names.push(this.download);},remove(){}}),body:{appendChild(){}}}
+  document:{addEventListener(){},createElement:()=>({click(){names.push(this.download);},remove(){}}),body:{appendChild(){}}}
  });
  vm.runInContext(between('let wfWorkspaceGeneration=0;','async function call(')+
   between('app.attendanceDetail=null;\n','const beforeAttendanceReport=reports;'),ctx);
@@ -364,7 +364,7 @@ function weeklyFixture({employee=false,respond,onPunch,expectedMode='real'}={}){
  const key='2026-10-01',app={mode:expectedMode,tenantId:reportTenant,user:{id:who.user_id},token:'test',date:'2026-08-15',weeklyReportDate:key,tab:'reports',
   data:{members:[who,other],punches:Array.from({length:600},()=>({punched_at:'2026-12-01T08:00:00Z'}))}};
  const page={},calls=[],files=[],errors=[];
- const ctx=vm.createContext({URLSearchParams,app,wfAuthGeneration:0,wfAdminMode:false,role:()=>who.role,manager:()=>!employee,
+ const ctx=vm.createContext({URLSearchParams,app,wfAuthGeneration:0,wfAdminMode:false,wfIsEmployeeTrial:()=>false,role:()=>who.role,manager:()=>!employee,
   esc:String,branch:()=>({name:'QA branch'}),heading(){},stat:()=>'',panel:(t,s)=>s,table:(t,r)=>r.join('~'),tr:r=>r.join('|'),$:()=>page,person:()=>null,
   taiDay:t=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t)),
   taiStamp:String,dayAdd:(day,n)=>new Date(Date.parse(day)+n*864e5).toISOString().slice(0,10),
@@ -383,7 +383,7 @@ function weeklyFixture({employee=false,respond,onPunch,expectedMode='real'}={}){
   },
   banner:(...a)=>errors.push(a),render:()=>ctx.reports(),setTimeout:()=>{},
   Blob:class{constructor(parts){files.push(parts[0]);}},URL:{createObjectURL:()=>'',revokeObjectURL:()=>{}},
-  document:{createElement:()=>({click(){},remove(){}}),body:{appendChild(){}}}
+  document:{addEventListener(){},createElement:()=>({click(){},remove(){}}),body:{appendChild(){}}}
  });
  vm.runInContext(between('let wfWorkspaceGeneration=0;','async function call(')+
   between('let wfWeeklyReport=null','function settings(){')+between('function csvSave(){','let wfPendingPunch')+
@@ -510,7 +510,7 @@ function rawPunchReport({roleValue='employee',eventRows=[],extraMembers=0,adjust
   return found.slice(0,Number(q.get('limit'))).map(x=>Object.fromEntries(cols.map(c=>[c,x[c]])));
  }
  const ctx=vm.createContext({
-  app,URLSearchParams,TextEncoder,$:id=>dom[id],wfAuthGeneration:0,manager:()=>['owner','hr','manager'].includes(actor.role),role:()=>actor.role,
+  app,URLSearchParams,TextEncoder,$:id=>dom[id],wfAuthGeneration:0,wfAdminMode:false,wfIsEmployeeTrial:()=>false,manager:()=>['owner','hr','manager'].includes(actor.role),role:()=>actor.role,
   dayAdd:(day,n)=>{const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);},
   taiStamp:t=>new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(t)),
   kind:k=>({IN:'上班',OUT:'下班',BREAK_START:'休息開始',BREAK_END:'休息結束'})[k],render:()=>{},
@@ -529,7 +529,7 @@ function rawPunchReport({roleValue='employee',eventRows=[],extraMembers=0,adjust
   },
   Blob:class{constructor(parts,info){if(info.type.includes('spreadsheetml'))workbooks.push(parts);else csv.push(parts[0]);}},
   URL:{createObjectURL:()=>'',revokeObjectURL:()=>{}},setTimeout:()=>{},
-  document:{createElement:()=>({click(){downloads.push(this.download);},remove(){}}),body:{appendChild(){}}}
+  document:{addEventListener(){},createElement:()=>({click(){downloads.push(this.download);},remove(){}}),body:{appendChild(){}}}
  });
  vm.runInContext(between('let wfWorkspaceGeneration=0;','async function call(')+
   between('async function wfReadTenantKeyset(','async function wfVerifyScopedScheduleRole(').split('function wfScheduleContext(')[0]+

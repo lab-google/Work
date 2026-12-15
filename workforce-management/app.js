@@ -2472,9 +2472,11 @@ document.addEventListener('click',async e=>{
   }
   else if(a==='monthExport')monthCsvExport();
   else if(a==='copyWeek'){
-   const date=app.date;const d=new Date(date+'T12:00:00Z');
-   const mon=dayAdd(date,-((d.getUTCDay()+6)%7));
-   if(confirm('將這週班表複製成下週草稿？有衝突的班別會保留原資料。'))
+   const date=wfScheduleMonthFocus()||app.date;
+   if(!wfValidWeeklyDate(date))throw Error('請先選擇有效的班表日期。');
+   const d=new Date(date+'T12:00:00Z');
+   const mon=dayAdd(date,-((d.getUTCDay()+6)%7)),next=dayAdd(mon,7);
+   if(confirm('將 '+mon+'～'+dayAdd(mon,6)+' 的已發布班次複製為 '+next+'～'+dayAdd(next,6)+' 的草稿？有衝突的班別會保留原資料。'))
     await action('copy_week',{week_start:mon+'T00:00:00+08:00'});
   }
   else if(a==='openInbox')setTab('inbox');
