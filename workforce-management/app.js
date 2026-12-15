@@ -1564,12 +1564,23 @@ function wfPendingRequestReview(id){
  if(!manager()||request?.status!=='pending'||(app.mode==='real'&&!wfCanReview(request.member_id,request.kind))||(typeof wfIsEmployeeTrial==='function'&&wfIsEmployeeTrial()&&!wfTrialCanReview(app.data,request)))throw Error('沒有審核權限或申請已處理');
  return request;
 }
+const wfUnconfirmedRequestDecisions=new Set();
+function wfRequestDecisionUnconfirmed(){
+ return Object.assign(Error('無法確認這筆申請的簽核結果，請重新查詢簽核紀錄，不要直接重送。'),{code:'request_decision_unconfirmed'});
+}
+function wfRequestDecisionReceipt(result,id,decision,staged){
+ if(result?.id!==id)return false;
+ if(result.status===decision)return true;
+ return staged&&decision==='approved'&&result.status==='pending';
+}
 async function wfReviewRequest(id,approved,reason='',form=null){
  const request=wfPendingRequestReview(id);
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
  const note=String(reason).trim();
  if(!approved&&(!note||note.length>500))throw Error('請輸入駁回原因（最多 500 字）');
  const scope=wfWorkspaceScope(),decision=approved?'approved':'rejected';
+ const decisionKey=scope+'|'+id;
+ if(wfUnconfirmedRequestDecisions.has(decisionKey))throw wfRequestDecisionUnconfirmed();
  const staged=app.mode==='real'&&request.kind==='leave';
  let result,error,refresh=false;
  app.busy=true;
@@ -1580,11 +1591,15 @@ async function wfReviewRequest(id,approved,reason='',form=null){
    {p_request:id,p_approved:approved,p_note:note},app.token);
   else result=await call('/rest/v1/rpc/wm_decide_request','POST',
    {p_request:id,p_decision:decision,p_note:note},app.token);
+  if(app.mode==='real'&&!wfRequestDecisionReceipt(result,id,decision,staged)){
+   wfUnconfirmedRequestDecisions.add(decisionKey);
+   throw wfRequestDecisionUnconfirmed();
+  }
   refresh=true;
  }catch(failure){
   error=failure;
   // Another session might have already decided. Reload the queue, never retry a decision.
-  refresh=[400,403,409].includes(failure?.httpStatus);
+  refresh=failure?.code==='request_decision_unconfirmed'||[400,403,409].includes(failure?.httpStatus);
  }finally{
   app.busy=false;
   if(refresh||app.reloadQueued||scope!==wfWorkspaceScope()){

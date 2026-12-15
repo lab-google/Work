@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 
 const source=readFileSync(new URL('../app.js',import.meta.url),'utf8');
-function fixture({type='correction',reply='approved',failure,foreign=false,demoMode=false}={}){
+function fixture({type='correction',reply='approved',receiptId='request',reloadStatus=reply,failure,foreign=false,demoMode=false}={}){
  const app={mode:demoMode?'demo':'real',token:'fixture',user:{id:'fixture-actor'},
   tenantId:'A',busy:false,data:{requests:[{id:'request',status:'pending',kind:type,member_id:'employee'}]}};
  const requests=[],notes=[],dialogs=[],refreshes=[];
@@ -18,10 +18,10 @@ function fixture({type='correction',reply='approved',failure,foreign=false,demoM
    requests.push({url,method,body});
    if(foreign){app.tenantId='B';app.reloadQueued=true;ctx.wfWorkspaceGeneration++;}
    if(failure)throw failure;
-   return {status:reply};
+   return {id:receiptId,status:reply};
   },
   demo:async(kind,body)=>{requests.push({url:'demo:'+kind,body});return {status:reply};},
-  reload:async()=>{refreshes.push(app.tenantId);app.data.requests[0].status=reply;},
+  reload:async()=>{refreshes.push(app.tenantId);app.data.requests[0].status=reloadStatus;},
   banner:message=>notes.push(message)
  });
  const a=source.indexOf('function wfWorkspaceScope(){');
@@ -70,6 +70,17 @@ test('partial leave stays pending, and a competing 403 reloads without claiming 
  assert.deepEqual(denied.refreshes,['A']);
  assert.equal(denied.requests.length,1);
  assert.deepEqual(denied.notes,[]);
+});
+
+test('a receipt for another request or a wrong decision refreshes once without success or another write',async()=>{
+ for(const options of [{receiptId:'another'},{reply:'rejected'},{type:'correction',reply:'pending'}]){
+  const f=fixture({...options,reloadStatus:'pending'});
+  await assert.rejects(f.ctx.approve('request',true),/無法確認這筆申請的簽核結果/);
+  await assert.rejects(f.ctx.approve('request',true),/不要直接重送/);
+  assert.equal(f.requests.length,1);
+  assert.deepEqual(f.refreshes,['A']);
+  assert.deepEqual(f.notes,[]);
+ }
 });
 
 test('offline failure does not retry or close the editable rejection draft',async()=>{
