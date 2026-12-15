@@ -6886,6 +6886,14 @@ $('overlay').addEventListener('submit',async event=>{
  * Every REST result is checked against the authenticated snapshot counts.
  * A partial download is never presented as a successful legal record export. */
 const wfPriorHistoryReports=reports;
+const WF_HISTORY_EXPORT_LABEL='下載完整出勤歷程 CSV';
+const WF_HISTORY_EXPORT_PENDING='正在準備出勤歷程…';
+let wfHistoryExportFlight=null;
+function wfHistoryExportCurrent(flight){
+ if(!flight||wfHistoryExportFlight!==flight||flight.scope!==wfWorkspaceScope()||app.tab!=='reports')return false;
+ const form=$('wfHistoryExportForm');
+ return !!form&&['member_id','from','to'].every(key=>form.elements.namedItem(key)?.value===flight.values[key]);
+}
 reports=function(){
  wfPriorHistoryReports();
  if(app.mode!=='real'||!app.token)return;
@@ -6896,13 +6904,15 @@ reports=function(){
  const memberOptions=candidates.map(m=>'<option value="'+esc(m.id)+'" '+
   (m.id===selected?'selected':'')+'>'+esc(m.display_name)+'</option>').join('');
  const from=app.historyExportFrom||dayAdd(today(),-30),to=app.historyExportTo||today();
+ const historyPending=wfHistoryExportFlight?.scope===wfWorkspaceScope();
  $('appContent').insertAdjacentHTML('beforeend',panel('下載出勤與補卡紀錄',
   '<div class="notice">可下載單一員工最多五年的打卡、補卡申請及審核紀錄。匯出操作會留下紀錄。</div>'+
   '<form id="wfHistoryExportForm"><div class="form-grid">'+
   '<div class="field"><label for="wfHistoryMember">員工</label><select id="wfHistoryMember" name="member_id" required>'+memberOptions+'</select></div>'+
   '<div class="field"><label for="wfAttendanceExportFrom">開始日期</label><input id="wfAttendanceExportFrom" name="from" type="date" required value="'+esc(from)+'"></div>'+
   '<div class="field"><label for="wfAttendanceExportTo">結束日期</label><input id="wfAttendanceExportTo" name="to" type="date" required value="'+esc(to)+'"></div>'+
-  '</div><div class="modal-actions"><button class="btn primary" type="submit">下載完整出勤歷程 CSV</button></div></form>'+
+  '</div><div class="modal-actions"><button class="btn primary" type="submit"'+(historyPending?' disabled':'')+'>'+
+  (historyPending?WF_HISTORY_EXPORT_PENDING:WF_HISTORY_EXPORT_LABEL)+'</button></div></form>'+
   '<p class="muted">只會下載查詢完整且有權查看的出勤及補卡紀錄。這些紀錄不等同最終核定的薪資工時。</p>'
  ));
 };
@@ -6934,11 +6944,11 @@ async function wfHistoryPages(table,columns,conditions,count,read=query){
  if(new Set(rows.map(r=>r.id)).size!==rows.length)throw Error('歷史資料分頁重複，已取消匯出');
  return rows;
 }
-async function wfExportAttendanceHistory(from,to,memberId){
+async function wfExportAttendanceHistory(from,to,memberId,stillCurrent=()=>true){
  if(app.mode!=='real'||!app.token||!app.tenantId)throw Error('請登入企業再下載');
  const tenant=app.tenantId,scope=wfWorkspaceScope();
  const assertScope=()=>{
-  if(scope!==wfWorkspaceScope())throw Error('企業或登入身分已變更，請重新下載');
+  if(scope!==wfWorkspaceScope()||!stillCurrent())throw Error('出勤匯出範圍已變更，請重新下載');
  };
  // Every page belongs to the workspace that approved the export; rotating a token is not a switch.
  const inScope=async request=>{
@@ -7025,16 +7035,28 @@ $('appContent').addEventListener('submit',async event=>{
  if(form?.id!=='wfHistoryExportForm')return;
  event.preventDefault();
  const submit=form.querySelector('button[type="submit"]');
- if(submit?.disabled)return;
- if(submit)submit.disabled=true;
+ const scope=wfWorkspaceScope();
+ if(!form.isConnected||app.tab!=='reports'||submit?.disabled||wfHistoryExportFlight?.scope===scope)return;
+ const vals=Object.fromEntries(new FormData(form).entries());
+ const flight={scope,values:vals};
+ const stillCurrent=()=>wfHistoryExportCurrent(flight);
+ wfHistoryExportFlight=flight;
+ if(submit){submit.disabled=true;submit.textContent=WF_HISTORY_EXPORT_PENDING;}
  try{
-  const vals=Object.fromEntries(new FormData(form).entries());
   app.historyExportMemberId=vals.member_id;app.historyExportFrom=vals.from;app.historyExportTo=vals.to;
-  const out=await wfExportAttendanceHistory(vals.from,vals.to,vals.member_id);
-  banner('完整出勤歷史 CSV 已下載：打卡 '+out.events+'、補卡 '+out.corrections+
+  const out=await wfExportAttendanceHistory(vals.from,vals.to,vals.member_id,stillCurrent);
+  if(stillCurrent())banner('完整出勤歷史 CSV 已下載：打卡 '+out.events+'、補卡 '+out.corrections+
    '、審核 '+out.actions+'、更正 '+out.adjustments+' 筆');
- }catch(err){banner(err.message||'出勤歷史匯出失敗',true);}
- finally{if(submit&&submit.isConnected)submit.disabled=false;}
+ }catch(err){if(stillCurrent())banner(err.message||'出勤歷史匯出失敗',true);}
+ finally{
+  if(wfHistoryExportFlight===flight){
+   wfHistoryExportFlight=null;
+   if(scope===wfWorkspaceScope()&&app.tab==='reports'){
+    const live=$('wfHistoryExportForm')?.querySelector('button[type="submit"]');
+    if(live){live.disabled=false;live.textContent=WF_HISTORY_EXPORT_LABEL;}
+   }
+  }
+ }
 });
 
 

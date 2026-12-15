@@ -722,3 +722,33 @@ test('attendance export date controls are separate from request history and keep
  fn({target:{id:'wfAttendanceExportFrom',value:'2026-12-01'}});
  fn({target:{id:'wfAttendanceExportTo',value:'2026-12-15'}});
 });
+
+test('attendance export cannot duplicate after report rerender or consume a stale selection',async()=>{
+ const start=src.indexOf("const WF_HISTORY_EXPORT_LABEL=");
+ const helpers=src.slice(start,src.indexOf('reports=function(){',start));
+ const handlerStart=src.lastIndexOf("$('appContent').addEventListener('submit'",src.indexOf("if(form?.id!=='wfHistoryExportForm')"));
+ const handlerEnd=src.indexOf('/* HR-OPS:',handlerStart);
+ let scope='tenant-a:employee-1:0',handler,form;
+ const app={tab:'reports'}, requests=[],notices=[];
+ const makeForm=(member_id)=>({id:'wfHistoryExportForm',isConnected:true,values:{member_id,from:'2026-12-01',to:'2026-12-15'},
+  button:{disabled:false},elements:{namedItem(key){return {value:form.values[key]};}},
+  querySelector(){return this.button;}});
+ const submit=()=>handler({target:form,preventDefault(){}});
+ const ctx=vm.createContext({app,wfWorkspaceScope:()=>scope,$:id=>id==='wfHistoryExportForm'?form:
+  {addEventListener(_,fn){handler=fn;}},FormData:function(f){this.entries=()=>Object.entries(f.values);},banner:m=>notices.push(m),
+  wfExportAttendanceHistory:(_from,_to,_member,valid)=>new Promise(resolve=>requests.push(()=>{assert.equal(typeof valid,'function');resolve(valid());}))});
+ new vm.Script(helpers+src.slice(handlerStart,handlerEnd)).runInContext(ctx);
+ form=makeForm('employee-1');
+ const first=submit();
+ form.isConnected=false;form=makeForm('employee-1');
+ await submit();assert.equal(requests.length,1);
+ requests[0]();await first;assert.equal(form.button.disabled,false);assert.equal(notices.length,1);
+ const second=submit();assert.equal(requests.length,2);
+ form.values.from='2026-12-02';requests[1]();await second;
+ assert.equal(form.button.disabled,false);assert.equal(notices.length,1);
+ const old=submit();scope='tenant-b:employee-2:1';form=makeForm('employee-2');const next=submit();
+ assert.equal(requests.length,4);
+ requests[2]();await old;assert.equal(form.button.disabled,true);assert.equal(notices.length,1);
+ requests[3]();await next;assert.equal(form.button.disabled,false);assert.equal(notices.length,2);
+ assert.match(src,/scope!==wfWorkspaceScope\(\)\|\|!stillCurrent\(\)/);
+});
