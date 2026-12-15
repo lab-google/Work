@@ -7408,6 +7408,10 @@ render=function(){
 
 // Organization schedules use an isolated read-only API.
 let wfEmployeeScheduleChoice=null,wfSharedScheduleResult=null;
+function wfSelectEmployeeSchedule(view){
+ wfEmployeeScheduleChoice={key:wfWorkspaceScope(),view};
+ wfSharedScheduleResult=null;
+}
 function wfEmployeeScheduleView(){const key=wfWorkspaceScope();return wfEmployeeScheduleChoice?.key===key?wfEmployeeScheduleChoice.view:'mine';}
 function wfEmployeeScheduleTabs(){
  const selected=wfEmployeeScheduleView(),views=[['mine','我的班表'],['org','組織班表']];
@@ -7484,7 +7488,7 @@ document.addEventListener('click',async e=>{
  const toggle=e.target.closest('[data-wf-employee-schedule]');
  if(toggle&&wfMiniMode&&app.tab==='schedule'){
   const view=toggle.dataset.wfEmployeeSchedule;if(!['mine','org','manage'].includes(view)||view==='manage'&&(wfIsEmployeeTrial()||!manager()))return;
-  wfEmployeeScheduleChoice={key:wfWorkspaceScope(),view};wfSharedScheduleResult=null;render();return;
+  wfSelectEmployeeSchedule(view);render();return;
  }
  const step=e.target.closest('[data-wf-shared-week]');
  if(step&&wfMiniMode&&app.tab==='schedule'){const n=Number(step.dataset.wfSharedWeek);app.date=n?dayAdd(wfEmployeeScheduleWeek(),n*7):today();wfSharedScheduleResult=null;render();return;}
@@ -7593,7 +7597,10 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('click',e=>{
  if(!wfIsEmployeeTrial())return;
- const tab=e.target.closest('[data-employee-trial-tab]');if(tab){setTab(tab.dataset.employeeTrialTab);return;}
+ const tab=e.target.closest('[data-employee-trial-tab]');if(!tab)return;
+ const target=tab.dataset.employeeTrialTab;
+ if(target==='schedule')wfSelectEmployeeSchedule('mine');
+ setTab(target);
 
 });
 // Keep read-only schedule tabs available without offering write operations.

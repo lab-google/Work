@@ -775,3 +775,19 @@ test('trial marks a notification read once and retains the active unread view af
   assert.deepEqual(calls,kind==='same-view'?['notify_read:n1','unread']:['notify_read:n1']);
  }
 });
+
+test('employee trial personal schedule shortcut selects mine without resetting other shortcuts',()=>{
+ const start=src.indexOf('let wfEmployeeScheduleChoice=null,wfSharedScheduleResult=null;');
+ const end=src.indexOf('function wfEmployeeScheduleTabs()',start);
+ const selector=src.indexOf("const tab=e.target.closest('[data-employee-trial-tab]')");
+ const listener=src.lastIndexOf("document.addEventListener('click'",selector);
+ const listenerEnd=src.indexOf('// Keep read-only schedule tabs',selector);
+ const routes=[]; let click;
+ const ctx=vm.createContext({wfWorkspaceScope:()=> 'trial-scope',wfIsEmployeeTrial:()=>true,setTab:t=>routes.push(t),
+  document:{addEventListener:(_,fn)=>{click=fn;}}});
+ new vm.Script(src.slice(start,end)+src.slice(listener,listenerEnd)).runInContext(ctx);
+ const go=t=>click({target:{closest:()=>({dataset:{employeeTrialTab:t}})}});
+ ctx.wfSelectEmployeeSchedule('org');go('punch');assert.equal(ctx.wfEmployeeScheduleView(),'org');
+ ctx.wfSelectEmployeeSchedule('org');go('schedule');assert.equal(ctx.wfEmployeeScheduleView(),'mine');
+ assert.deepEqual(routes,['punch','schedule']);
+});
