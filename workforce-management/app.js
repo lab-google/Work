@@ -932,6 +932,23 @@ async function wfOpenHistoryReason(id){
 // The existing recent-panel action stays unchanged. Only fill the gap for older
 // own pending requests that are present in a freshly scoped history page.
 const wfHistoricWithdrawals=new Map();
+const wfUnconfirmedWithdrawals=new Set();
+async function wfWithdrawRequestReceipt(id,scope,send){
+ const key=scope+'|'+id;
+ const uncertain=()=>Error('無法確認撤回是否完成，請重新查詢該筆申請，不要直接重送。');
+ if(wfUnconfirmedWithdrawals.has(key))throw uncertain();
+ let result;
+ try{result=await send();}
+ catch(error){
+  if(Number.isInteger(error?.httpStatus)&&error.httpStatus>=400&&error.httpStatus<500&&error.httpStatus!==408)throw error;
+  wfUnconfirmedWithdrawals.add(key);throw uncertain();
+ }
+ if(result?.id!==id||result.status!=='withdrawn'){
+  wfUnconfirmedWithdrawals.add(key);throw uncertain();
+ }
+ return result;
+}
+
 function wfHistoricWithdrawal(id){
  const page=wfRequestHistoryPage(),r=page?.rows.find(x=>x.id===id);
  if(app.mode!=='real'||!app.token||!app.user?.id||!r||r.tenant_id!==app.tenantId||
@@ -2125,6 +2142,8 @@ action=async function(name,data,submitForm=null){
  const staleMonth=()=>monthScope&&monthScope!==wfWorkspaceScope();
  const moveScope=name==='shift_move'?wfWorkspaceScope():null;
  const staleMove=()=>moveScope&&moveScope!==wfWorkspaceScope();
+ const withdrawScope=name==='withdraw'&&app.mode==='real'?wfWorkspaceScope():null;
+ const staleWithdraw=()=>withdrawScope!==null&&withdrawScope!==wfWorkspaceScope();
  const availabilityScope=name==='availability'&&app.mode==='real'?wfWorkspaceScope():null;
  const staleAvailabilityScope=()=>availabilityScope!==null&&availabilityScope!==wfWorkspaceScope();
  const staleAvailabilityForm=()=>availabilityScope!==null&&submitForm&&
@@ -2153,7 +2172,7 @@ action=async function(name,data,submitForm=null){
    else if(name==='assign_department')result=await patch('wm_members',data.member_id,{department_id:data.department_id||null});
    else if(name==='employee_status')result=await patch('wm_members',data.member_id,{status:data.status});
    else if(name==='branch_gps')result=await patch('wm_branches',data.branch_id,gpsConfig.values);
-   else if(name==='withdraw')result=await rpc('wm_withdraw_request',{p_request:data.id});
+   else if(name==='withdraw')result=await wfWithdrawRequestReceipt(data.id,withdrawScope,()=>rpc('wm_withdraw_request',{p_request:data.id}));
    else if(name==='month_report')result=await rpc('wm_month_report',{p_tenant:tenant_id,p_year:Number(data.year),p_month:Number(data.month)});
    else if(name==='month_close')result=await rpc('wm_close_month',{p_tenant:tenant_id,p_year:Number(data.year),p_month:Number(data.month)});
    else if(name==='period_adjustment')result=await rpc('wm_adjust_closed_month',{p_close_id:data.closure_id,p_member_id:data.member_id,p_minutes:Number(data.minutes_delta),p_reason:data.reason});
@@ -2214,7 +2233,7 @@ action=async function(name,data,submitForm=null){
     if(!wfAvailabilityReceipt(result,tenant_id,payload))throw availabilityUnconfirmed();
    }
   }
-  if(staleMonth()||staleMove()||staleAvailabilityScope())return resumeWorkspace();
+  if(staleMonth()||staleMove()||staleAvailabilityScope()||staleWithdraw())return resumeWorkspace();
   if(staleAvailabilityForm()){app.busy=false;if(app.reloadQueued)return resumeWorkspace();return;}
   if(monthScope){
    app.busy=false;
@@ -2228,16 +2247,16 @@ action=async function(name,data,submitForm=null){
    if(shown&&app.monthPreview===shown&&!staleMonth()&&app.monthSelected===monthRun.month)banner('所選月份工時試算完成');
    return result;
   }
-  app.busy=false;closeModal();
+  app.busy=false;if(withdrawScope===null)closeModal();
   if(['attendance_resolve','attendance_explain'].includes(name)){wfAttendanceCaseSearch=null;wfAttendanceCaseForm=null;}
   if(name!=='notify_read')app.autoSuggestions=null;
   if(name==='month_close')app.monthPreview=null;
-  await reload(true);if(!staleMove()&&!staleAvailabilityScope()&&
+  await reload(true);if(!staleMove()&&!staleAvailabilityScope()&&!staleWithdraw()&&(withdrawScope===null||app.tab==='requests')&&
    !(availabilityScope!==null&&submitForm&&$('overlay').querySelector('form'))&&
    !['employee_import','auto_draft'].includes(name))banner('已儲存');
   return result;
  }catch(e){
-  if(staleMonth()||staleMove()||staleAvailabilityScope())return resumeWorkspace();
+  if(staleMonth()||staleMove()||staleAvailabilityScope()||staleWithdraw())return resumeWorkspace();
   if(staleAvailabilityForm()){app.busy=false;if(app.reloadQueued)return resumeWorkspace();return;}
   app.busy=false;
   if(monthRun){
