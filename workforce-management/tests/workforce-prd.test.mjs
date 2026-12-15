@@ -752,3 +752,26 @@ test('attendance export cannot duplicate after report rerender or consume a stal
  requests[3]();await next;assert.equal(form.button.disabled,false);assert.equal(notices.length,2);
  assert.match(src,/scope!==wfWorkspaceScope\(\)\|\|!stillCurrent\(\)/);
 });
+
+test('trial marks a notification read once and retains the active unread view after reload',async()=>{
+ const start=src.indexOf('async function wfMarkInboxRead(');
+ const end=src.indexOf('function showInbox()',start);
+ for(const kind of ['same-view','switch-tab','switch-user','choose-recent','already-recent','reject']){
+  const trial={mode:'demo',tab:'inbox',data:{}},calls=[];
+  const view={data:trial.data},state={page:kind==='already-recent'?null:view,scope:'employee-a:inbox'};
+  const ctx=vm.createContext({app:trial,wfIsEmployeeTrial:()=>trial.mode==='demo',
+   wfInboxRows:()=>[{id:'n1',read_at:null}],wfUnreadPage:()=>state.page?.data===trial.data?state.page:null,
+   wfInboxScope:()=>state.scope+':'+trial.tab,wfLoadUnreadInbox:async()=>calls.push('unread'),
+   action:async(name,{id})=>{
+    calls.push(name+':'+id);trial.data={};
+    if(kind==='switch-tab')trial.tab='schedule';
+    if(kind==='switch-user')state.scope='employee-b:inbox';
+    if(kind==='choose-recent')ctx.wfUnreadInbox=null;
+    if(kind==='reject')throw Error('isolated failure');
+   },wfUnreadInbox:state.page});
+  new vm.Script(src.slice(start,end)).runInContext(ctx);
+  const result=ctx.wfMarkInboxRead('n1');
+  if(kind==='reject')await assert.rejects(result,/isolated failure/);else await result;
+  assert.deepEqual(calls,kind==='same-view'?['notify_read:n1','unread']:['notify_read:n1']);
+ }
+});

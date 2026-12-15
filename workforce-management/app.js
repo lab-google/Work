@@ -1868,7 +1868,12 @@ async function wfMarkInboxRead(id){
  if(app.tab!=='inbox')throw Error('請先開啟收件匣');
  const row=wfInboxRows().find(n=>n.id===id&&!n.read_at);
  if(!row)throw Error('找不到目前可標記的未讀通知');
- if(app.mode==='demo'){await action('notify_read',{id});return;}
+ if(app.mode==='demo'){
+  const page=wfIsEmployeeTrial()?wfUnreadPage():null,key=wfInboxScope();
+  await action('notify_read',{id});
+  if(page&&wfUnreadInbox===page&&wfInboxScope()===key&&wfIsEmployeeTrial())await wfLoadUnreadInbox();
+  return;
+ }
  if(!app.token||!app.user?.id||!app.tenantId)throw Error('請先確認企業登入');
  const key=wfInboxScope(),data=app.data,page=wfUnreadPage(),tenant=app.tenantId,user=app.user.id,acting=role();
  if(wfInboxMark?.key===key)return;
