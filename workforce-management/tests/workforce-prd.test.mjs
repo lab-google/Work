@@ -818,3 +818,31 @@ test('paired attendance reports count selected-day punches without dropping over
  assert.equal(fn(entries,true,startMs,endMs),5);
  assert.match(src,/attendanceRows\(entries,from,to,id=>permitted.get\(id\)\)/);
 });
+
+test('address lookup preserves edits made while the same form lookup is pending',async()=>{
+ const start=src.indexOf('async function wfLookupLocation('),end=src.indexOf('function wfOrgDeleteModal(',start);
+ const body=src.slice(start,end).replace("import('./address-lookup.mjs')","loadTestAdapter()");
+ const markerStart=src.indexOf('function wfLocationDraftEdited('),markerEnd=src.indexOf('async function wfSyncLocationMap(',markerStart);
+ for(const mode of ['untouched','manual','round-trip','closed','other-workspace','failed']){
+  const addr={value:'隔離門牌'},lng={value:'121.25'},lat={value:'24.85'},hint={},ok={};
+  const inputs={address:addr,longitude:lng,latitude:lat};
+  const form={dataset:{form:'wf_org_address'},isConnected:true,elements:{namedItem:k=>inputs[k]},
+   querySelector:s=>s==='#wfLocationLookupStatus'?hint:ok};
+  const button={disabled:false,closest:()=>form};let resolve,reject,scope='A',maps=0;
+  const ctx=vm.createContext({wfOrgCanEdit:()=>true,wfWorkspaceScope:()=>scope,
+   wfSyncLocationMap:()=>{maps++;},loadTestAdapter:async()=>({lookupWorkAddress:()=>new Promise((r,j)=>{resolve=r;reject=j;})})});
+  new vm.Script(src.slice(markerStart,markerEnd)+body).runInContext(ctx);
+  const task=ctx.wfLookupLocation(button);await new Promise(setImmediate);
+  assert.equal(button.disabled,true);
+  if(mode==='manual'||mode==='failed')ctx.wfLocationSetPoint(form,[24.91,121.41]);
+  if(mode==='round-trip'){ctx.wfLocationSetPoint(form,[24.91,121.41]);ctx.wfLocationSetPoint(form,[24.85,121.25]);}
+  if(mode==='closed')form.isConnected=false;
+  if(mode==='other-workspace')scope='B';
+  if(mode==='failed')reject(Error('test only'));else resolve({status:'matched',longitude:121.5,latitude:25.1});
+  await task;
+  assert.equal(maps,mode==='untouched'?1:0);
+  assert.equal(Number(lng.value),mode==='untouched'?121.5:mode==='manual'||mode==='failed'?121.41:121.25);
+  if(mode==='manual'||mode==='failed'||mode==='round-trip')assert.match(hint.textContent,/保留目前位置/);
+  if(form.isConnected)assert.equal(button.disabled,false);
+ }
+});
