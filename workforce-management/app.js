@@ -790,7 +790,8 @@ async function wfOpenRequestTimeline(id){
     '<p>查不到可核對的簽核紀錄，不代表沒有進行過審核。</p>');
  }catch(error){if(live())body.textContent=wfUserError(error);}
 }
-const wfHistoryKinds=[['all','全部'],['leave','請假'],['overtime','加班'],['correction','補卡']];
+const wfHistoryKinds=[['all','全部'],['leave','請假'],['overtime','加班'],['correction','補卡'],['swap','換班']];
+const wfConcreteHistoryKinds=wfHistoryKinds.slice(1).map(([key])=>key);
 const wfHistoryPageSize=25;
 let wfHistoryFilters=null,wfHistoryState=null,wfHistoryAuto=null,wfHistoryEdited=false;
 function wfResetRequestHistory(resetFilters=false){
@@ -869,11 +870,11 @@ async function wfLoadRequestHistory(direction='first'){
   };
   const [rows,countEntries]=await Promise.all([query('wm_requests',list.toString()),Promise.all(wfHistoryKinds.map(count))]);
   check();
-  const bound=list.getAll('created_at').map(v=>Date.parse(v.slice(v.indexOf('.')+1))),known=['leave','overtime','correction','swap'];
+  const bound=list.getAll('created_at').map(v=>Date.parse(v.slice(v.indexOf('.')+1)));
   if(!Array.isArray(rows)||rows.length>wfHistoryPageSize+1||rows.some((r,i)=>{
    const at=Date.parse(r.created_at),prior=i?rows[i-1]:cursor;
    return r.tenant_id!==tenant||!/^[-a-f0-9]{36}$/i.test(r.id||'')||!/^[-a-f0-9]{36}$/i.test(r.member_id||'')||
-    (member&&r.member_id!==member)||!known.includes(r.kind)||(criteria.type!=='all'&&r.kind!==criteria.type)||
+    (member&&r.member_id!==member)||!wfConcreteHistoryKinds.includes(r.kind)||(criteria.type!=='all'&&r.kind!==criteria.type)||
     !['pending','approved','rejected','withdrawn','cancelled'].includes(r.status)||
     !Number.isFinite(at)||at<bound[0]||at>=bound[1]||!Number.isFinite(Date.parse(r.starts_at))||
     !Number.isFinite(Date.parse(r.ends_at))||(prior&&wfRequestHistoryOrder(prior,r)>=0);
@@ -881,7 +882,7 @@ async function wfLoadRequestHistory(direction='first'){
   const counts=Object.fromEntries(countEntries),more=rows.length>wfHistoryPageSize,shown=Math.min(rows.length,wfHistoryPageSize);
   const shownThrough=cursors.length*wfHistoryPageSize+shown;
   if((more?counts[criteria.type]<=shownThrough:counts[criteria.type]!==shownThrough)||
-     counts.leave+counts.overtime+counts.correction>counts.all)
+     wfConcreteHistoryKinds.reduce((sum,key)=>sum+counts[key],0)>counts.all)
    throw Error('申請可能剛有異動，請重查');
   if((await verify()).id!==own.id)throw Error('企業成員已變更');
   check();Object.assign(state,{status:'ready',rows:rows.slice(0,wfHistoryPageSize),counts,member,more});

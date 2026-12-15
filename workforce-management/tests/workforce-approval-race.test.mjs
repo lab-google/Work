@@ -203,7 +203,7 @@ test('LVE-06 retains a 301st older overtime application without retrieving priva
  let target;
  const f=timelineFixture({seed:false,count:q=>{
   assert.equal(q.get('select'),'id');assert.equal(q.get('member_id'),'eq.'+timelineMember);
-  return ({'eq.leave':300,'eq.overtime':1,'eq.correction':0})[q.get('kind')]??301;
+  return ({'eq.leave':300,'eq.overtime':1,'eq.correction':0,'eq.swap':0})[q.get('kind')]??301;
  },read:(table,q,r)=>{
   if(table!=='wm_requests')return undefined;
   target={...r,kind:'overtime'};
@@ -216,7 +216,7 @@ test('LVE-06 retains a 301st older overtime application without retrieving priva
  f.app.data.requests=Array.from({length:300},(_,i)=>({...f.request,id:timelineId(i+100),kind:'leave'}));
  f.ctx.wfChangeHistoryCriteria({type:'overtime'});await f.ctx.wfLoadRequestHistory();
  const state=f.ctx.wfRequestHistoryPage();assert.equal(state.rows[0].id,target.id);
- assert.equal(state.counts.overtime,1);assert.equal(state.counts.all,301);assert.equal(f.countCalls.length,4);
+ assert.equal(state.counts.overtime,1);assert.equal(state.counts.all,301);assert.equal(f.countCalls.length,5);
  assert.match(f.ctx.wfHistoryFooter(state),/本頁 1 筆，共 1 筆/);
  f.ctx.wfChangeHistoryCriteria({type:'correction'});assert.equal(f.ctx.wfRequestHistoryPage(),null);
  await assert.rejects(f.ctx.wfReadRequestTimeline(target.id),/無法確認/);
@@ -299,14 +299,14 @@ test('requests auto-load the recent authorized window only in-tab and restore it
  f.app.tab='overview';f.ctx.wfResetRequestHistory(true);
  await f.ctx.wfQueueRequestHistory();assert.equal(f.calls.length,0);
  f.app.tab='requests';await Promise.all([f.ctx.wfQueueRequestHistory(),f.ctx.wfQueueRequestHistory()]);
- assert.equal(f.countCalls.length,4);
+ assert.equal(f.countCalls.length,5);
  const page=f.ctx.wfRequestHistoryPage();assert.equal(page.criteria.from,'2026-11-07');assert.equal(page.criteria.to,'2026-12-07');
  assert.equal(page.rows.length,1);
  f.ctx.wfChangeHistoryCriteria({from:'2026-12-02',to:'2026-12-05',type:'overtime'});
- await f.ctx.wfQueueRequestHistory();assert.equal(f.countCalls.length,4);
+ await f.ctx.wfQueueRequestHistory();assert.equal(f.countCalls.length,5);
  f.ctx.wfResetRequestHistory(true);f.app.data={...f.app.data};
  await f.ctx.wfQueueRequestHistory();
- assert.equal(f.countCalls.length,8);assert.equal(f.ctx.wfRequestHistoryPage().criteria.type,'all');
+ assert.equal(f.countCalls.length,10);assert.equal(f.ctx.wfRequestHistoryPage().criteria.type,'all');
  assert.equal(f.ctx.wfRequestHistoryPage().criteria.from,'2026-11-07');
 });
 
@@ -377,4 +377,24 @@ test('repeated clicks, a stale case while awaiting reads, and changed scope duri
  olderPending(during);
  await assert.rejects(during.ctx.wfWithdrawHistoricRequest(timelineRequest),/已變更/);
  assert.deepEqual(during.sent,[]);
+});
+
+test('swap filter retrieves only the permitted worker swaps and reports its separate count',async()=>{
+ const f=timelineFixture({seed:false,
+  count:q=>({'eq.swap':1,'eq.correction':1})[q.get('kind')]??(q.has('kind')?0:2),
+  read:(table,q,r)=>{
+   if(table!=='wm_requests')return undefined;
+   assert.equal(q.get('kind'),'eq.swap');
+   assert.equal(q.get('tenant_id'),'eq.'+timelineTenant);
+   assert.equal(q.get('member_id'),'eq.'+timelineMember);
+   assert.equal(q.getAll('created_at').length,2);
+   return [{...r,kind:'swap'}];
+  }});
+ f.ctx.wfChangeHistoryCriteria({type:'swap'});
+ await f.ctx.wfLoadRequestHistory();
+ const page=f.ctx.wfRequestHistoryPage();
+ assert.equal(page.rows.length,1);assert.equal(page.rows[0].kind,'swap');
+ assert.equal(page.counts.swap,1);assert.equal(page.counts.correction,1);assert.equal(page.counts.all,2);
+ assert.match(f.ctx.wfHistoryFiltersMarkup(page),/data-kind="swap" aria-pressed="true"[^>]*>換班 <span>1<\/span>/);
+ assert.equal(f.countCalls.length,5);
 });

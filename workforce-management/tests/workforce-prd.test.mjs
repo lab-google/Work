@@ -690,3 +690,21 @@ test('latest confirmed punch lookup can retry once in place without invoking clo
  assert.match(node.innerHTML,/已打下班卡/);assert.doesNotMatch(node.innerHTML,/retryLatestPunch/);
  assert.match(src,/else if\(a==='retryLatestPunch'\)wfRetryLatestPunch\(\)/);
 });
+
+test('verified request history uses the same scoped filters for swap rows and category counts',()=>{
+ const from=src.indexOf('const wfHistoryKinds='),to=src.indexOf('const wfHistoryPageSize=',from);
+ const functionStart=src.indexOf('function wfRequestHistoryParams('),functionEnd=src.indexOf('function wfRequestHistoryOrder(',functionStart);
+ const dayAdd=src.split('\n').find(line=>line.startsWith('function dayAdd('));
+ const context=vm.createContext({URLSearchParams,app:{tenantId:'tenant-a'}});
+ const out=new vm.Script(src.slice(from,to)+dayAdd+'\n'+src.slice(functionStart,functionEnd)+'\n({wfHistoryKinds,wfRequestHistoryParams})').runInContext(context);
+ assert.deepEqual(Array.from(out.wfHistoryKinds,([key])=>key),['all','leave','overtime','correction','swap']);
+ for(const [key] of out.wfHistoryKinds){
+  const q=out.wfRequestHistoryParams({from:'2026-12-01',to:'2026-12-15',type:key},'employee-a');
+  assert.equal(q.get('tenant_id'),'eq.tenant-a');
+  assert.equal(q.get('member_id'),'eq.employee-a');
+  assert.deepEqual(q.getAll('created_at'),['gte.2026-11-30T16:00:00.000Z','lt.2026-12-15T16:00:00.000Z']);
+  assert.equal(q.get('kind'),key==='all'?null:'eq.'+key);
+ }
+ assert.match(src,/wfHistoryKinds.map\(count\)/);
+ assert.match(src,/wfConcreteHistoryKinds.reduce\(\(sum,key\)=>sum\+counts\[key\],0\)>counts.all/);
+});
