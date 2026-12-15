@@ -5420,7 +5420,8 @@ async function wfRunAttendanceQuery(weekly=null){
   mode==='real'&&wfAdminMode?wfAdminPairedPunchRows(entries,from,to,permitted):attendanceRows(entries,from,to,id=>permitted.get(id));
  assertScope();assertCriteria();
  if(weekly)return {people,entries,rows};
- app.attendanceDetail={...criteria,scope,criteriaKey,rows,eventCount:entries.length,generation,
+ // Padded punches still pair across midnight; the displayed count is only the selected dates.
+ app.attendanceDetail={...criteria,scope,criteriaKey,rows,eventCount:isLeave?entries.length:entries.filter(inRawRange).length,generation,
   ...(isRaw?{rawRole,rawSnapshot:previewData}:{})};
  app.attendanceDetailDraft=null;
  render();

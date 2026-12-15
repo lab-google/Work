@@ -806,3 +806,15 @@ test('clearing the month field preserves the current monthly calculation',()=>{
  ctx.wfSelectPeriodMonth('2026-12');assert.equal(renders,0);
  ctx.wfSelectPeriodMonth('2026-11');assert.equal(renders,1);assert.equal(app.monthPreview,null);
 });
+
+test('paired attendance reports count selected-day punches without dropping overnight pair input',()=>{
+ const expr=src.split('\n').find(line=>line.trim().startsWith('const inRawRange=r=>'));
+ const count=src.match(/rows,eventCount:([^,]+),generation/)[1];
+ const startMs=Date.parse('2026-12-15T00:00:00+08:00'),endMs=Date.parse('2026-12-16T00:00:00+08:00');
+ const entries=[{punched_at:'2026-12-14T15:59:59Z'},{punched_at:'2026-12-14T16:00:00Z'},
+  {punched_at:'2026-12-15T14:00:00Z'},{punched_at:'2026-12-15T22:00:00Z'},{punched_at:'malformed'}];
+ const fn=new vm.Script('(entries,isLeave,startMs,endMs)=>{'+expr+';return '+count+';}').runInNewContext();
+ assert.equal(fn(entries,false,startMs,endMs),2);
+ assert.equal(fn(entries,true,startMs,endMs),5);
+ assert.match(src,/attendanceRows\(entries,from,to,id=>permitted.get\(id\)\)/);
+});
