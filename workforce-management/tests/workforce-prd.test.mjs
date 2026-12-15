@@ -663,3 +663,30 @@ test('employee leave cancellation and amendment share a scoped pending check',()
  assert.match(src,/wfAssertOwnLeaveChange\(fields.p_request,'cancel'\);\s*await call\('\/rest\/v1\/rpc\/wm_request_leave_cancellation'/);
  assert.match(src,/wfAssertOwnLeaveChange\(values.p_request,'amend'\);[^]*?await call\('\/rest\/v1\/rpc\/wm_request_leave_amendment'/);
 });
+
+test('latest confirmed punch lookup can retry once in place without invoking clock submission',async()=>{
+ const from=src.indexOf('let wfLatestPunchState=null;'),to=src.indexOf('function wfBreakPunchEnabled()',from);
+ assert.ok(from>=0&&to>from);
+ const node={innerHTML:''},member={tenant_id:'tenant-1',user_id:'acct-1',status:'active',id:'emp-1',branch_id:'branch-1'};
+ const app={mode:'real',token:'isolated',user:{id:'acct-1'},tenantId:'tenant-1',tab:'punch',data:{members:[member]}};
+ const calls=[];let returnSecond;
+ const nav={onLine:true};
+ const ctx=vm.createContext({app,navigator:nav,$:()=>node,esc:String,taiStamp:String,URLSearchParams,setTimeout,clearTimeout,wfWorkspaceScope:()=>app.tenantId,
+  query:(name,param)=>{calls.push([name,new URLSearchParams(param)]);return calls.length===1?Promise.reject(Error('isolated fail')):new Promise(resolve=>{returnSecond=resolve;});}});
+ new vm.Script(src.slice(from,to)).runInContext(ctx);
+ await ctx.wfRefreshLatestPunch();
+ assert.match(node.innerHTML,/retryLatestPunch/);
+ assert.equal(calls.length,1);
+ nav.onLine=false;ctx.wfRetryLatestPunch();assert.equal(calls.length,1);
+ nav.onLine=true;const old=app.data;app.data={...old};ctx.wfRetryLatestPunch();assert.equal(calls.length,1);app.data=old;
+ ctx.wfRetryLatestPunch();
+ assert.match(node.innerHTML,/正在查詢/);
+ ctx.wfRetryLatestPunch();assert.equal(calls.length,2);
+ for(const [resource,params] of calls){
+  assert.equal(resource,'wm_punches');assert.equal(params.get('tenant_id'),'eq.tenant-1');assert.equal(params.get('member_id'),'eq.emp-1');
+ }
+ returnSecond([{id:'raw-1',tenant_id:'tenant-1',member_id:'emp-1',kind:'OUT',punched_at:'2026-12-15T12:00:00Z'}]);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(node.innerHTML,/已打下班卡/);assert.doesNotMatch(node.innerHTML,/retryLatestPunch/);
+ assert.match(src,/else if\(a==='retryLatestPunch'\)wfRetryLatestPunch\(\)/);
+});

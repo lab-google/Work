@@ -634,7 +634,8 @@ function wfSamePunchContext(a,b){
 }
 function wfReadPunchStateHtml(state){
  if(state?.phase==='loading')return '<p class="muted">正在查詢最近一次打卡…</p>';
- if(state?.phase!=='ready')return '<p class="muted">目前無法確認打卡狀態；請連線並重新查詢。</p>';
+ if(state?.phase!=='ready')return '<p class="muted">目前無法確認打卡狀態；請連線並重新查詢。</p>'+
+  (state?.phase==='unknown'&&navigator.onLine!==false?'<button type="button" class="btn small" data-action="retryLatestPunch">重新查詢打卡狀態</button>':'');
  const latest=state.event;
  if(!latest)return '<p>目前沒有你的打卡紀錄。</p>';
  const labels={IN:'上班未結束',OUT:'已打下班卡',BREAK_START:'休息尚未結束',BREAK_END:'休息結束，上班未結束'};
@@ -650,6 +651,14 @@ function wfLatestPunchPanel(){
  return '<div class="inset" id="wfLatestPunchStatus"><strong>我的打卡狀態</strong>'+
   '<div id="wfLatestPunchContent" role="status" aria-live="polite">'+
   wfReadPunchStateHtml(context&&!state&&navigator.onLine!==false?{phase:'loading'}:state)+'</div></div>';
+}
+function wfRetryLatestPunch(){
+ const context=wfOwnPunchContext(),node=$('wfLatestPunchContent');
+ if(!node||app.tab!=='punch'||navigator.onLine===false||wfLatestPunchState?.phase!=='unknown'||
+    !wfSamePunchContext(context,wfLatestPunchState.context))return;
+ wfLatestPunchState=null;
+ node.innerHTML=wfReadPunchStateHtml({phase:'loading'});
+ void wfRefreshLatestPunch();
 }
 async function wfRefreshLatestPunch(){
  const context=wfOwnPunchContext(),visible=$('wfLatestPunchContent');
@@ -1625,6 +1634,7 @@ document.addEventListener('click',async e=>{
  else if(a==='prevWeek'||a==='nextWeek'){app.date=wfStepScheduleDate(app.date,app.scheduleView,a==='prevWeek'?-1:1);app.autoSuggestions=null;wfAutoWork=null;render();}
  else if(a==='todayWeek'){app.date=today();app.autoSuggestions=null;wfAutoWork=null;render();}
  else if(a==='refreshReport')await wfQueryWeeklyReport();else if(a==='exportCsv')await csvSave();
+ else if(a==='retryLatestPunch')wfRetryLatestPunch();
  else if(a==='clock')await clockPunch(b.dataset.kind);
  else if(a==='readPeriodCalendar')await wfLoadPeriodCalendar(true);
  else if(a==='checkPunch')await clockPunch(null,{verifyOnly:true});
