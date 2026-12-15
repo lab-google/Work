@@ -92,3 +92,74 @@ test('Missing MINI session fails closed; ordinary employee portal may redirect t
  assert.equal(login.length,1);
  assert.equal(login[0].redirectUri,'https://lab-google.github.io/LINE/workforce-mini/?line_env=review');
 });
+
+const startupFragment=source.slice(source.indexOf('let wfMiniInitPromise=null;'),source.indexOf('async function connectWorkforceLine(){'));
+const build=new Function('lineEndpoint','loadLineSdk','$','setTimeout','clearTimeout','readyCalls',`
+ const wfMiniMode=true,wfEmployeeMode=false,wfMiniEnvironment='developing',wfMiniEnvironmentNames={developing:'開發'};
+ const wfPublishedMiniUrl='https://example.test/mini/';
+ let wfMiniClientReady=false;
+ function render(){readyCalls.push(wfMiniClientReady);}
+ function initializeOrgInvite(){readyCalls.push('invite');}
+ function wfMiniOpenRequestedTab(){readyCalls.push('deep-link');}
+ ${startupFragment}
+ return showWFMiniStartup;
+`);
+const cfg=async()=>({miniEnvironments:{developing:{liffId:'123456-example',configured:true}}});
+const pending=()=>new Promise(()=>{});
+const mkSdk=(init=async()=>{},inside=false,loggedIn=false)=>({ init,isInClient:()=>inside,isLoggedIn:()=>loggedIn });
+const drain=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+function fixture({config=cfg,sdkLoader=async()=>mkSdk()}={}){
+ const elements={wfMiniBanner:{hidden:true,dataset:{}},wfMiniText:{},wfMiniOpen:{}};
+ const calls=[];
+ let fire,wait,clears=0;
+ const start=build(config,sdkLoader,id=>elements[id],
+  (fn,ms)=>{fire=fn;wait=ms;return 5;},id=>{assert.equal(id,5);clears++;},calls);
+ const state=()=>[elements.wfMiniBanner.dataset.startupState,elements.wfMiniBanner.dataset.startupStage];
+ return {start,elements,calls,state,timeout:()=>{assert.equal(wait,15000);fire();},clears:()=>clears};
+}
+
+test('external SDK completion shows a distinct visible LINE-opening hint, not readiness',async()=>{
+ const a=fixture();await a.start();
+ assert.deepEqual(a.state(),['external','complete']);
+ assert.equal(a.elements.wfMiniBanner.hidden,false);
+ assert.equal(a.elements.wfMiniText.textContent,'請在 LINE 內開啟工作怪獸。');
+ assert.deepEqual(a.calls,[false]);
+ assert.equal(a.clears(),1);
+});
+test('SDK rejection reports init stage without exposing details or granting access',async()=>{
+ const a=fixture({sdkLoader:async()=>mkSdk(async()=>{throw Error('private-detail');})});await a.start();
+ assert.deepEqual(a.state(),['error','init']);
+ assert.match(a.elements.wfMiniText.textContent,/目前無法開啟/);
+ assert.doesNotMatch(a.elements.wfMiniText.textContent,/private-detail/);
+ assert.deepEqual(a.calls,[false]);
+ assert.equal(a.clears(),1);
+});
+for(const [stage,params] of [
+ ['config',{config:pending}],
+ ['sdk',{sdkLoader:pending}],
+ ['init',{sdkLoader:async()=>mkSdk(pending)}],
+]){
+ test('unresolved '+stage+' exits permanent loading and does not unlock',async()=>{
+  const a=fixture(params);void a.start();await drain();
+  assert.deepEqual(a.state(),['loading',stage]);
+  a.timeout();
+  assert.deepEqual(a.state(),['timeout',stage]);
+  assert.equal(a.elements.wfMiniBanner.hidden,false);
+  assert.match(a.elements.wfMiniText.textContent,/目前無法開啟/);
+  assert.deepEqual(a.calls,[false]);
+ });
+}
+test('late outside-browser completion stays restricted',async()=>{
+ let complete;const a=fixture({sdkLoader:async()=>mkSdk(()=>new Promise(r=>{complete=r;}),false,true)});
+ const done=a.start();await drain();a.timeout();complete();await done;
+ assert.deepEqual(a.state(),['external','complete']);
+ assert.deepEqual(a.calls,[false,false]);
+});
+test('late valid in-LINE completion preserves existing flow',async()=>{
+ let complete;const a=fixture({sdkLoader:async()=>mkSdk(()=>new Promise(r=>{complete=r;}),true,true)});
+ const done=a.start();await drain();a.timeout();complete();await done;
+ assert.deepEqual(a.state(),['ready','complete']);
+ assert.equal(a.elements.wfMiniBanner.hidden,true);
+ assert.deepEqual(a.calls,[false,'deep-link','invite',true]);
+ assert.equal(a.clears(),1);
+});

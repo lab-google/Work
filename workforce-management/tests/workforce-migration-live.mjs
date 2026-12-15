@@ -427,16 +427,25 @@ try{
    await query(staff.page);await card.getByText('正式QA主管確認結案',{exact:true}).waitFor();assert.equal(await card.locator('[data-extra="anomalyExplain"]').count(),0);await snap(staff.page,'anomaly-real-staff-resolved');
   }finally{await staff.ctx.close();if(owner)await owner.ctx.close();}
  });
- await check('獨立 MINI App',async()=>{const p=await browser.newPage({viewport:{width:390,height:844}});const r=await p.goto(base+'mini/');assert.equal(r.status(),200);await p.locator('#wfMiniBanner').waitFor({state:'visible',timeout:30000});await p.waitForFunction(()=>document.querySelector('#pageDescription')?.textContent==='請在 LINE 內使用。',null,{timeout:45000});assert.equal(await p.locator('#nav button:visible').count(),0);await snap(p,'05-mini');await p.close();});
+ async function expectExternalMini(page){
+  const banner=page.locator('#wfMiniBanner');
+  await page.waitForFunction(()=>['external','error','timeout','ready'].includes(document.querySelector('#wfMiniBanner')?.dataset.startupState),null,{timeout:30000});
+  const state=await banner.getAttribute('data-startup-state');
+  const stage=await banner.getAttribute('data-startup-stage');
+  assert.equal(state,'external','LINE MINI startup: '+state+' ('+stage+')');
+  assert.equal(await banner.isVisible(),true);
+  assert.equal(await page.locator('#wfMiniText').textContent(),'請在 LINE 內開啟工作怪獸。');
+ }
+ await check('獨立 MINI App',async()=>{const p=await browser.newPage({viewport:{width:390,height:844}});const r=await p.goto(base+'mini/');assert.equal(r.status(),200);await p.locator('#wfMiniBanner').waitFor({state:'visible',timeout:30000});await expectExternalMini(p);assert.equal(await p.locator('#nav button:visible').count(),0);await snap(p,'05-mini');await p.close();});
  for(const env of ['developing','review','published']){
-  await check('LINE 已登記入口 '+env,async()=>{
+  await check('LINE 入口外部瀏覽器 '+env,async()=>{
    const page=await browser.newPage({viewport:{width:390,height:844}});
    const scriptResponses=[];
    page.on('response',r=>{if(r.url().includes('/Work/mini/app.js'))scriptResponses.push(r.status());});
    try{
     const target=base+'mini/?line_env='+env+'&liff.state='+encodeURIComponent('?tab=punch');
     const response=await page.goto(target);assert.equal(response.status(),200);
-    await page.waitForFunction(()=>document.querySelector('#pageDescription')?.textContent==='請在 LINE 內使用。',null,{timeout:45000});
+    await expectExternalMini(page);
     assert.equal(new URL(await page.evaluate(()=>document.baseURI)).pathname,'/Work/mini/');
     assert.equal(new URL(page.url()).pathname,new URL(target).pathname);
     const finalParams=new URL(page.url()).searchParams;

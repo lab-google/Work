@@ -4677,6 +4677,9 @@ async function loadLineSdk(){
 }
 let wfMiniInitPromise=null;
 let wfMiniChannelLiffId='';
+function wfMiniStartupStatus(key,value){
+ const banner=$('wfMiniBanner');if(banner)banner.dataset[key]=value;
+}
 function wfMiniBanner(message,link=''){
  const block=$('wfMiniBanner');if(!block)return;
  block.hidden=false;$('wfMiniText').textContent=message;
@@ -4686,21 +4689,46 @@ async function initializeWFMini(){
  if(!wfMiniMode||wfEmployeeMode)return null;
  if(wfMiniInitPromise)return wfMiniInitPromise;
  wfMiniInitPromise=(async()=>{
+  wfMiniStartupStatus('startupStage','config');
   const config=await lineEndpoint();
   if(!Object.hasOwn(wfMiniEnvironmentNames,wfMiniEnvironment))throw Error('未知的 MINI App 環境');
   const selected=config.miniEnvironments?.[wfMiniEnvironment];
   if(!selected?.configured||!selected.liffId)throw Error('尚未設定工作怪獸 '+wfMiniEnvironmentNames[wfMiniEnvironment]+' Channel');
   if(!/^[0-9]+-[A-Za-z0-9]+$/.test(selected.liffId))throw Error('MINI App LIFF ID 格式不正確');
   wfMiniChannelLiffId=selected.liffId;
+  wfMiniStartupStatus('startupStage','sdk');
   const liff=await loadLineSdk();
   if(!liff)throw Error('LINE SDK 載入失敗');
+  wfMiniStartupStatus('startupStage','init');
   await liff.init({liffId:selected.liffId,withLoginOnExternalBrowser:false});
   wfMiniClientReady=liff.isInClient()&&liff.isLoggedIn();
   if(wfMiniClientReady){wfMiniOpenRequestedTab();initializeOrgInvite();}
+  wfMiniStartupStatus('startupStage','complete');
   render();
   return liff;
  })();
  return wfMiniInitPromise;
+}
+// This timer bounds the loading message, not authentication. If LINE
+// completes later, only its original in-client and logged-in checks can unlock the app.
+async function showWFMiniStartup(){
+ const fallback='目前無法開啟 LINE 服務，請從 LINE 重新開啟。';
+ const present=(state,text)=>{
+  wfMiniStartupStatus('startupState',state);wfMiniBanner(text,wfPublishedMiniUrl);
+ };
+ present('loading','正在開啟工作怪獸…');
+ const timeout=setTimeout(()=>{
+  present('timeout',fallback);render();
+ },15000);
+ try{
+  await initializeWFMini();
+  if(wfMiniClientReady){wfMiniStartupStatus('startupState','ready');$('wfMiniBanner').hidden=true;}
+  else present('external','請在 LINE 內開啟工作怪獸。');
+ }catch{
+  present('error',fallback);render();
+ }finally{
+  clearTimeout(timeout);
+ }
 }
 async function connectWorkforceLine(){
  if(app.mode!=='real'||!app.token)throw Error('請先登入企業帳號');
@@ -4718,13 +4746,7 @@ async function connectWorkforceLine(){
   channel_type:wfMiniMode&&!wfEmployeeMode?'mini':'login',channel_env:wfMiniMode&&!wfEmployeeMode?wfMiniEnvironment:null});
  if(result.linked){wfMiniMenuContext='';banner('LINE 身分驗證與員工綁定完成');await refreshLineStatus();if(wfMiniMode)void wfSyncMiniMenu();}
 }
-if(wfMiniMode&&!wfEmployeeMode){
- wfMiniBanner('正在開啟工作怪獸…',wfPublishedMiniUrl);
- void (async()=>{
-  try{await initializeWFMini();if(wfMiniClientReady)$('wfMiniBanner').hidden=true;else wfMiniBanner('請在 LINE 內開啟工作怪獸。',wfPublishedMiniUrl);}
-  catch(error){wfMiniBanner('目前無法開啟 LINE 服務，請從 LINE 重新開啟。',wfPublishedMiniUrl);render();}
- })();
-}
+if(wfMiniMode&&!wfEmployeeMode){void showWFMiniStartup();}
 document.addEventListener('click',async e=>{
  if(!e.target.closest('#appContent, #pageActions'))return;
  const b=e.target.closest('[data-line]');if(!b)return;
