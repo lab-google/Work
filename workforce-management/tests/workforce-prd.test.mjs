@@ -867,7 +867,7 @@ test('availability rejects impossible intervals before trial or signed write but
  for(const mode of ['real','demo']){
   const writes=[];
   const ctx=vm.createContext({app:{mode,token:'fixture',tenantId:'qa'},action:()=>{throw Error('wrong action');},
-   demo:(name,data)=>writes.push([name,data]),call:(url,method,data)=>writes.push([url,method,data]),
+   wfWorkspaceScope:()=> 'qa',demo:(name,data)=>writes.push([name,data]),call:(url,method,data)=>{writes.push([url,method,data]);return [{...data,id:'ffffffff-1111-4222-8333-444444444444',status:'pending'}];},
    reload:()=>{},banner:()=>{},closeModal:()=>{}});
   new vm.Script(src.slice(start,end)).runInContext(ctx);
   const submit=(ends_at)=>ctx.action('availability',{member_id:'qa-user',starts_at:'2026-12-23T14:00:00.000Z',ends_at,available:true});

@@ -1668,7 +1668,7 @@ document.addEventListener('click',async e=>{
 });
 $('overlay').addEventListener('click',e=>{const btn=e.target.closest('[data-action="closeModal"]');if(btn)closeModal();if(e.target===$('overlay'))closeModal();});
 $('overlay').addEventListener('submit',async e=>{
- const form=e.target;if(!form.matches('[data-form]'))return;e.preventDefault();
+ const form=e.target;if(!form.matches('[data-form]'))return;e.preventDefault();if(form.dataset.wfAvailabilityUnconfirmed==='true')return;
  const f=Object.fromEntries(new FormData(form).entries());const submit=form.querySelector('button[type=submit]');submit.disabled=true;
  try{
   if(form.dataset.form==='auth'){
@@ -1732,9 +1732,9 @@ $('overlay').addEventListener('submit',async e=>{
      if(kindValue!=='leave')f.leave_kind=null;
      delete f.correction_type;
     }
-   await action(form.dataset.form,f);
+   await action(form.dataset.form,f,form);
   }
- }catch(err){banner(err.message,true);submit.disabled=false;}
+ }catch(err){banner(err.message,true);if(err.code==='availability_unconfirmed')form.dataset.wfAvailabilityUnconfirmed='true';else submit.disabled=false;}
 });
 function logout(){wfAuthGeneration++;app.attendanceDetailDraft=null;const previous=app.token;app.token=null;app.user=null;app.data=null;app.tenants=[];app.mode=wfMiniMode?'real':'demo';app.tenantId=wfMiniMode?'':DEMO_ID;wfClearPunchRecovery();wfClearAuth();if(previous)void fetch(API+'/auth/v1/logout',{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+previous}}).catch(()=>{});if(wfWebExplicit){location.assign(new URL(wfAdminMode?'../':'./',location.href).href);return;}reload(true);banner('已登出企業模式');}
 try{const saved=wfWebTrial?null:wfReadAuth();if(saved?.token&&saved?.user){app.token=saved.token;app.user=saved.user;app.mode='real';app.tenantId='';}}catch{}
@@ -2085,8 +2085,15 @@ function showPeriods(){
 const extraNames=new Set(['department','template','requirement','availability','branch_gps',
  'assign_department','employee_status','withdraw','notify_read','month_report',
  'month_close','period_adjustment','copy_week']);
+function wfAvailabilityReceipt(result,tenant,payload){
+ const row=Array.isArray(result)&&result.length===1?result[0]:null;
+ return !(!row||!(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id||''))||
+       row.tenant_id!==tenant||row.member_id!==payload.member_id||row.status!=='pending'||
+       row.available!==payload.available||Date.parse(row.starts_at)!==Date.parse(payload.starts_at)||
+       Date.parse(row.ends_at)!==Date.parse(payload.ends_at));
+}
 const baseAction=action;
-action=async function(name,data){
+action=async function(name,data,submitForm=null){
  if(!extraNames.has(name))return baseAction(name,data);
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
  if(name==='availability'){
@@ -2118,6 +2125,12 @@ action=async function(name,data){
  const staleMonth=()=>monthScope&&monthScope!==wfWorkspaceScope();
  const moveScope=name==='shift_move'?wfWorkspaceScope():null;
  const staleMove=()=>moveScope&&moveScope!==wfWorkspaceScope();
+ const availabilityScope=name==='availability'&&app.mode==='real'?wfWorkspaceScope():null;
+ const staleAvailabilityScope=()=>availabilityScope!==null&&availabilityScope!==wfWorkspaceScope();
+ const staleAvailabilityForm=()=>availabilityScope!==null&&submitForm&&
+  (!submitForm.isConnected||$('overlay').querySelector('form')!==submitForm);
+ const availabilityUnconfirmed=()=>Object.assign(
+  Error('無法確認可排班時段是否已送出，請先查看待審紀錄，不要直接重送。'),{code:'availability_unconfirmed'});
  const resumeWorkspace=()=>{app.busy=false;app.reloadQueued=false;return reload(true);};
  app.busy=true;
  try{
@@ -2191,9 +2204,18 @@ action=async function(name,data){
       Date.parse(result?.ends_at)!==Date.parse(data.expected_end))
      throw Object.assign(Error('改期已送出，但回傳時間與預覽不符。請重新整理確認結果，不要直接重送。'),{code:'shift_move_unconfirmed'});
    }
-   else if(name==='availability')result=await insert('wm_availability',{member_id:data.member_id,starts_at:data.starts_at,ends_at:data.ends_at,available:data.available===true||data.available==='true',note:data.note||''});
+   else if(name==='availability'){
+    const payload={member_id:data.member_id,starts_at:data.starts_at,ends_at:data.ends_at,available:data.available===true||data.available==='true',note:data.note||''};
+    try{result=await insert('wm_availability',payload);}
+    catch(error){
+     if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw availabilityUnconfirmed();
+     throw error;
+    }
+    if(!wfAvailabilityReceipt(result,tenant_id,payload))throw availabilityUnconfirmed();
+   }
   }
-  if(staleMonth()||staleMove())return resumeWorkspace();
+  if(staleMonth()||staleMove()||staleAvailabilityScope())return resumeWorkspace();
+  if(staleAvailabilityForm()){app.busy=false;if(app.reloadQueued)return resumeWorkspace();return;}
   if(monthScope){
    app.busy=false;
    if(result?.tenant_id!==app.tenantId||result.year!==Number(data.year)||result.month!==Number(data.month)||
@@ -2210,10 +2232,13 @@ action=async function(name,data){
   if(['attendance_resolve','attendance_explain'].includes(name)){wfAttendanceCaseSearch=null;wfAttendanceCaseForm=null;}
   if(name!=='notify_read')app.autoSuggestions=null;
   if(name==='month_close')app.monthPreview=null;
-  await reload(true);if(!staleMove()&&!['employee_import','auto_draft'].includes(name))banner('已儲存');
+  await reload(true);if(!staleMove()&&!staleAvailabilityScope()&&
+   !(availabilityScope!==null&&submitForm&&$('overlay').querySelector('form'))&&
+   !['employee_import','auto_draft'].includes(name))banner('已儲存');
   return result;
  }catch(e){
-  if(staleMonth()||staleMove())return resumeWorkspace();
+  if(staleMonth()||staleMove()||staleAvailabilityScope())return resumeWorkspace();
+  if(staleAvailabilityForm()){app.busy=false;if(app.reloadQueued)return resumeWorkspace();return;}
   app.busy=false;
   if(monthRun){
    const current=stillMonth();
