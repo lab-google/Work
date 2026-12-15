@@ -7529,7 +7529,14 @@ function wfEmployeeScheduleTabs(){
  if(!wfIsEmployeeTrial()&&manager())views.push(['manage','管理班表']);
  return '<div class="flex" style="margin-bottom:16px" role="group" aria-label="班表類型">'+views.map(([v,label])=>'<button type="button" class="btn '+(selected===v?'primary':'')+'" aria-pressed="'+(selected===v)+'" data-wf-employee-schedule="'+v+'">'+label+'</button>').join('')+'</div>';
 }
-function wfEmployeeScheduleWeek(){const date=wfValidWeeklyDate(app.date)?app.date:today();return dayAdd(date,-((new Date(date+'T12:00:00Z').getUTCDay()+6)%7));}
+// The existing schedule RPC accepts 2000-01-01..2150-12-31. Its argument
+// is a Monday, so dates before the first supported Monday cannot be browsed.
+const WF_SHARED_WEEK_MIN='2000-01-03',WF_SHARED_WEEK_MAX='2150-12-31';
+function wfSharedWeekFromDate(date){
+ if(!wfValidWeeklyDate(date)||date<WF_SHARED_WEEK_MIN||date>WF_SHARED_WEEK_MAX)return null;
+ return dayAdd(date,-((new Date(date+'T12:00:00Z').getUTCDay()+6)%7));
+}
+function wfEmployeeScheduleWeek(){return wfSharedWeekFromDate(app.date)||wfSharedWeekFromDate(today())||WF_SHARED_WEEK_MIN;}
 function wfTrialSharedSchedule(week,view){
  if(view==='org'&&app.data.scheduleVisibility?.enabled){
   const me=wfTrialEmployee(),ids=wfVisibilityMemberIds(app.data,me,app.data.scheduleVisibility.rules),units=app.data.departments||[],members=new Map(app.data.members.filter(m=>ids.has(m.id)).map(m=>[m.id,m])),from=Date.parse(week+'T00:00:00+08:00'),to=Date.parse(dayAdd(week,7)+'T00:00:00+08:00');
@@ -7575,7 +7582,7 @@ function wfRenderSharedSchedule(){
  const result=trial?wfTrialSharedSchedule(week,view):state?.result;
  heading();$('pageDescription').textContent=view==='org'?'查看企業授權範圍內同事的已發布班次。':'查看自己的已發布班次。';
  $('appContent').innerHTML=wfEmployeeScheduleTabs()+panel(view==='org'?'組織班表':'我的班表',
-  '<div class="toolbar"><div class="field"><label for="wfSharedWeek">查看週次</label><input type="date" id="wfSharedWeek" value="'+esc(week)+'"></div><button type="button" class="btn" data-wf-shared-week="-1">上一週</button><button type="button" class="btn" data-wf-shared-week="0">本週</button><button type="button" class="btn" data-wf-shared-week="1">下一週</button></div>'+
+  '<div class="toolbar"><div class="field"><label for="wfSharedWeek">查看週次</label><input type="date" id="wfSharedWeek" min="'+WF_SHARED_WEEK_MIN+'" max="'+WF_SHARED_WEEK_MAX+'" value="'+esc(week)+'"></div><button type="button" class="btn" data-wf-shared-week="-1" '+(!wfSharedWeekFromDate(dayAdd(week,-7))?'disabled':'')+'>上一週</button><button type="button" class="btn" data-wf-shared-week="0">本週</button><button type="button" class="btn" data-wf-shared-week="1" '+(!wfSharedWeekFromDate(dayAdd(week,7))?'disabled':'')+'>下一週</button></div>'+
   (result?'<p class="muted">可見範圍：'+esc(result.label)+' · '+esc(week+' ～ '+dayAdd(week,6))+'</p>'+(result.rows.length?wfSharedScheduleTable(result,week):'<p role="status">這週沒有可查看的已發布班次。</p>'):state?.error?'<p class="notice warning">無法取得班表，請重新查詢。</p><button type="button" class="btn" data-wf-shared-retry>重新查詢</button>':'<p role="status">正在讀取班表…</p>'));
  if(!trial&&!state&&app.token){
   const request={key,snapshot};wfSharedScheduleResult=request;
@@ -7603,7 +7610,16 @@ document.addEventListener('change',e=>{
   parent.innerHTML='<option value="">無（最上層）</option>'+wfOrgUnitOptions(units.filter(d=>d.id!==unit?.id));
   parent.disabled=save.disabled=!unit;parent.value=unit?.parent_department_id||'';
  }
- if(e.target.id==='wfSharedWeek'&&wfMiniMode&&app.tab==='schedule'&&wfValidWeeklyDate(e.target.value)){app.date=e.target.value;wfSharedScheduleResult=null;render();}
+ if(e.target.id==='wfSharedWeek'&&wfMiniMode&&app.tab==='schedule'){
+  const selected=wfSharedWeekFromDate(e.target.value),current=wfEmployeeScheduleWeek();
+  if(!selected){
+   e.target.value=current;
+   banner('請選擇可查詢的班表日期',true);
+   return;
+  }
+  if(selected===current){e.target.value=current;return;}
+  app.date=selected;wfSharedScheduleResult=null;render();
+ }
 });
 document.addEventListener('click',async e=>{
  const toggle=e.target.closest('[data-wf-employee-schedule]');
@@ -7612,7 +7628,12 @@ document.addEventListener('click',async e=>{
   wfSelectEmployeeSchedule(view);render();return;
  }
  const step=e.target.closest('[data-wf-shared-week]');
- if(step&&wfMiniMode&&app.tab==='schedule'){const n=Number(step.dataset.wfSharedWeek);app.date=n?dayAdd(wfEmployeeScheduleWeek(),n*7):today();wfSharedScheduleResult=null;render();return;}
+ if(step&&wfMiniMode&&app.tab==='schedule'){
+  const n=Number(step.dataset.wfSharedWeek),current=wfEmployeeScheduleWeek();
+  const selected=[-1,0,1].includes(n)&&wfSharedWeekFromDate(n?dayAdd(current,n*7):today());
+  if(!selected||selected===current)return;
+  app.date=selected;wfSharedScheduleResult=null;render();return;
+ }
  if(e.target.closest('[data-wf-shared-retry]')&&wfMiniMode&&app.tab==='schedule'){wfSharedScheduleResult=null;render();return;}
  const levelAdd=e.target.closest('[data-wf-org-level-add]'),levelRemove=e.target.closest('[data-wf-org-level-remove]'),levelMove=e.target.closest('[data-wf-org-level-move]');
  if((levelAdd||levelRemove||levelMove)&&app.tab==='org'&&wfOrgCanEdit()&&!wfIsEmployeeTrial()){
