@@ -171,6 +171,15 @@ test('authorized reviewer receives exact records, same-time stage before final, 
  }
 });
 
+test('timeline only prompts waiting while the application is pending',()=>{
+ const {ctx}=timelineFixture();
+ assert.match(ctx.wfRequestTimelineHint('pending'),/仍須等待/);
+ assert.match(ctx.wfRequestTimelineHint('approved'),/已完成/);
+ assert.match(ctx.wfRequestTimelineHint('rejected'),/已遭駁回/);
+ assert.match(ctx.wfRequestTimelineHint('withdrawn'),/已撤回/);
+ assert.match(ctx.wfRequestTimelineHint('cancelled'),/已取消/);
+});
+
 test('unrelated or RLS-hidden request never triggers an action-log read; empty visible history is labeled unverifiable',async()=>{
  const other=timelineFixture({own:false});
  await assert.rejects(other.ctx.wfReadRequestTimeline(timelineRequest),/查閱權限/);

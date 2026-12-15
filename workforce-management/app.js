@@ -785,7 +785,7 @@ async function wfReadRequestTimeline(id,stillOpen=()=>true){
  const before=await confirmRequest();
  const events=await wfReadTenantKeyset('wm_request_actions',{
   select:'id,tenant_id,request_id,action,at',request_id:'eq.'+id
- },tenant,check);
+ },tenant,check,'簽核歷程');
  const after=await confirmRequest();
  if(before.status!==after.status)throw Error('申請狀態剛完成更新，請重新查詢');
  if(events.some(r=>r.request_id!==id||typeof r.action!=='string'||!r.action||typeof r.at!=='string'||!Number.isFinite(Date.parse(r.at))))
@@ -794,20 +794,39 @@ async function wfReadRequestTimeline(id,stillOpen=()=>true){
   .map(r=>({when:r.at,event:wfRequestActionLabel(r.action)}));
  return {status:after.status,rows};
 }
+function wfRequestTimelineHint(current){
+ return ({
+  pending:'部分主管同意不代表已核准，仍須等待必要簽核。',
+  approved:'這筆申請已完成所有必要簽核。',
+  rejected:'這筆申請已遭駁回，不再等待其他主管簽核。',
+  withdrawn:'申請人已撤回這筆申請，不會繼續簽核。',
+  cancelled:'這筆申請已取消。'
+ })[current]||'';
+}
 async function wfOpenRequestTimeline(id){
  const selected=wfVisibleTimelineRequest(id);
  if(!selected)throw Error('無法確認此申請的簽核歷程查閱權限');
- openModal('申請簽核歷程','<div id="wfRequestTimelineBody" role="status">正在查詢審核紀錄…</div>');
+ openModal('申請簽核歷程','<div id="wfRequestTimelineBody" role="status"></div>');
  const scope=wfWorkspaceScope(),body=$('wfRequestTimelineBody');
- const live=()=>body?.isConnected&&$('wfRequestTimelineBody')===body&&scope===wfWorkspaceScope();
- try{
-  const result=await wfReadRequestTimeline(id,live);
+ const live=()=>body?.isConnected&&$('wfRequestTimelineBody')===body&&
+  scope===wfWorkspaceScope()&&wfVisibleTimelineRequest(id)===selected;
+ const load=async()=>{
   if(!live())return;
-  body.innerHTML='<p>目前申請狀態：'+status(result.status)+'</p>'+
-   '<p class="muted">部分主管同意不代表申請已核准，仍須等待所有必要主管完成審核。</p>'+
-   (result.rows.length?table(['時間（台灣）','簽核動作'],result.rows.map(r=>tr([esc(taiStamp(r.when)),esc(r.event)]))):
-    '<p>查不到可核對的簽核紀錄，不代表沒有進行過審核。</p>');
- }catch(error){if(live())body.textContent=wfUserError(error);}
+  body.textContent='正在查詢審核紀錄…';
+  try{
+   const result=await wfReadRequestTimeline(id,live);
+   if(!live())return;
+   body.innerHTML='<p>目前申請狀態：'+status(result.status)+'</p>'+
+    '<p class="muted">'+esc(wfRequestTimelineHint(result.status))+'</p>'+
+    (result.rows.length?table(['時間（台灣）','簽核動作'],result.rows.map(r=>tr([esc(taiStamp(r.when)),esc(r.event)]))):
+     '<p>查不到可核對的簽核紀錄，不代表沒有進行過審核。</p>');
+  }catch(error){
+   if(!live())return;
+   body.innerHTML='<p>'+esc(wfUserError(error))+'</p><button type="button" class="btn small" data-wf-retry-timeline>重新查詢簽核歷程</button>';
+   body.querySelector('[data-wf-retry-timeline]').addEventListener('click',()=>void load(),{once:true});
+  }
+ };
+ await load();
 }
 const wfHistoryKinds=[['all','全部'],['leave','請假'],['overtime','加班'],['correction','補卡'],['swap','換班']];
 const wfConcreteHistoryKinds=wfHistoryKinds.slice(1).map(([key])=>key);
