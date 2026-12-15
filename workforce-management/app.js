@@ -307,6 +307,16 @@ function wfTrialSave(name,data,gpsConfig){
  }
  wfTrialApply(app.data);wfTrialPersist(app.data);closeModal();render();banner('試用設定已儲存於此裝置');
 }
+function wfShiftInterval(candidate){
+ const start=Date.parse(candidate.starts_at),end=Date.parse(candidate.ends_at);
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>86400000)throw Error('班次結束時間必須晚於開始時間，且不得超過 24 小時');
+ return {start,end};
+}
+function wfValidateTrialShift(shifts, candidate){
+ if(candidate.status==='cancelled')return;
+ const {start,end}=wfShiftInterval(candidate);
+ if(shifts.some(s=>s.id!==candidate.id&&s.member_id===candidate.member_id&&s.status!=='cancelled'&&Date.parse(s.starts_at)<end&&Date.parse(s.ends_at)>start))throw Error('員工已有重疊班別，不可重複排班');
+}
 async function demo(action='snapshot',data={}){
  const d=wfTrialRead(),row=x=>({id:crypto.randomUUID(),tenant_id:DEMO_ID,...x}),now=new Date().toISOString();
  if(action==='snapshot'){if(typeof wfIsEmployeeTrial==='function'&&wfIsEmployeeTrial())wfTrialPrepareEmployee(d);wfTrialBalances(d);return d;}
@@ -333,9 +343,18 @@ async function demo(action='snapshot',data={}){
  case 'month_report':return wfTrialMonth(d,data.year,data.month);
  case 'month_close':{if(d.closures.some(x=>x.year===data.year&&x.month===data.month))throw Error('此月份已鎖定');if(data.year+'-'+String(data.month).padStart(2,'0')>=today().slice(0,7))throw Error('該月份尚未結束');add('closures',{year:data.year,month:data.month,closed_at:now,snapshot:wfTrialMonth(d,data.year,data.month)});break;}
  case 'period_adjustment':find('closures',data.closure_id);find('members',data.member_id);add('adjustments',{closure_id:data.closure_id,member_id:data.member_id,minutes_delta:Number(data.minutes_delta),reason:data.reason,created_at:now});break;
- case 'shift':add('shifts',{...data,status:data.status||'published',updated_at:now});break;
- case 'shift_status':Object.assign(find('shifts',data.id),{status:data.status,updated_at:now});break;
- case 'shift_move':Object.assign(find('shifts',data.id),{starts_at:data.starts_at,ends_at:data.expected_end,updated_at:now});break;
+ case 'shift':{
+  const next={...data,status:data.status||'published',updated_at:now};
+  wfValidateTrialShift(d.shifts,next);add('shifts',next);break;
+ }
+ case 'shift_status':{
+  const source=find('shifts',data.id),next={...source,status:data.status,updated_at:now};
+  wfValidateTrialShift(d.shifts,next);Object.assign(source,next);break;
+ }
+ case 'shift_move':{
+  const source=find('shifts',data.id),next={...source,starts_at:data.starts_at,ends_at:data.expected_end,updated_at:now};
+  wfValidateTrialShift(d.shifts,next);Object.assign(source,next);break;
+ }
  case 'auto_draft':for(const x of data.assignments)add('shifts',{...x,status:'draft',updated_at:now});result={draft_count:data.assignments.length,published:false};break;
  case 'copy_week':{const start=Date.parse(data.week_start);for(const x of [...d.shifts].filter(x=>Date.parse(x.starts_at)>=start&&Date.parse(x.starts_at)<start+7*86400000&&x.status==='published')){const starts_at=new Date(Date.parse(x.starts_at)+7*86400000).toISOString(),ends_at=new Date(Date.parse(x.ends_at)+7*86400000).toISOString();if(!d.shifts.some(y=>y.member_id===x.member_id&&y.status!=='cancelled'&&Date.parse(y.starts_at)<Date.parse(ends_at)&&Date.parse(y.ends_at)>Date.parse(starts_at)))add('shifts',{member_id:x.member_id,branch_id:x.branch_id,starts_at,ends_at,status:'draft',notes:x.notes||'',updated_at:now});}break;}
  case 'availability':add('availability',{...data,available:data.available===true||data.available==='true',status:'approved'});break;
@@ -1692,6 +1711,7 @@ $('overlay').addEventListener('submit',async e=>{
     if(f.starts_at)f.starts_at=tzIso(f.starts_at);
     if(f.ends_at)f.ends_at=tzIso(f.ends_at);
    }
+   if(form.dataset.form==='shift')wfShiftInterval(f);
    if(form.dataset.form==='request'){
      const kindValue=form.dataset.requestKind;
      if(!REQUEST_KINDS[kindValue]||f.kind!==kindValue)throw Error('申請類型不正確，請重新開啟表單');
