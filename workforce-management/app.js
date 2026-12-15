@@ -1581,7 +1581,15 @@ $('tenantPicker').onchange=async e=>{
  await reload(true);
 };
 $('appContent').addEventListener('change',e=>{
- if(e.target.id==='weekPicker'){app.date=e.target.value;app.autoSuggestions=null;wfAutoWork=null;render();}
+ if(e.target.id==='weekPicker'){
+  const date=e.target.value;
+  if(!wfValidWeeklyDate(date)){
+   e.target.value=app.date;
+   banner('請選擇有效的班表日期',true);
+   return;
+  }
+  app.date=date;app.autoSuggestions=null;wfAutoWork=null;render();
+ }
  if(e.target.id==='reportDate'){
   const date=e.target.value;
   if(wfValidWeeklyDate(date)){

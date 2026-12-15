@@ -572,3 +572,32 @@ test('work locations have one dedicated admin navigation page and preserve edit 
  assert.match(src,/if\(app\.data&&app\.tab==='locations'\)wfOrgAddressList\(\)/);
  assert.match(src,/function wfOrgAddressList\(\)\{[^]*?data-org="addressEdit"[^]*?新增地點/);
 });
+
+test('clearing any calendar view does not invalidate its date or discard scheduling suggestions',()=>{
+ const from=src.indexOf(" if(e.target.id==='weekPicker')");
+ const to=src.indexOf(" if(e.target.id==='reportDate')",from);
+ assert.ok(from>=0&&to>from);
+ const helper=name=>src.split('\n').find(line=>line.startsWith('function '+name+'('));
+ const script=new vm.Script([helper('dayAdd'),helper('wfValidWeeklyDate'),
+  'function onCalendarChange(e){'+src.slice(from,to)+'}'].join('\n'));
+ for(const view of ['day','week','month']){
+  const suggestions={rows:[]},work={draft:true},messages=[],dates=[];
+  const app={date:'2026-12-15',scheduleView:view,autoSuggestions:suggestions};
+  const context=vm.createContext({app,wfAutoWork:work,banner:(...args)=>messages.push(args),render:()=>dates.push(app.date)});
+  script.runInContext(context);
+  for(const value of ['', '2026-02-30']){
+   const input={id:'weekPicker',value};
+   context.onCalendarChange({target:input});
+   assert.equal(input.value,'2026-12-15');
+   assert.equal(app.date,'2026-12-15');
+   assert.equal(app.autoSuggestions,suggestions);
+   assert.equal(context.wfAutoWork,work);
+  }
+  assert.deepEqual(dates,[]);
+  assert.deepEqual(messages,[['請選擇有效的班表日期',true],['請選擇有效的班表日期',true]]);
+  context.onCalendarChange({target:{id:'weekPicker',value:'2026-12-20'}});
+  assert.deepEqual(dates,['2026-12-20']);
+  assert.equal(app.autoSuggestions,null);
+  assert.equal(context.wfAutoWork,null);
+ }
+});
