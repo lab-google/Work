@@ -7515,6 +7515,16 @@ function wfSharedScheduleTable(result,week){
  })]));
  return table(['員工',...days.map((d,i)=>d.slice(5)+'（'+['一','二','三','四','五','六','日'][i]+'）')],rows);
 }
+function wfSharedScheduleReceipt(data,week){
+ if(typeof data?.label!=='string'||!data.label.trim()||!Array.isArray(data.rows))return false;
+ const from=Date.parse(week+'T00:00:00+08:00'),to=Date.parse(dayAdd(week,7)+'T00:00:00+08:00');
+ return data.rows.every(s=>{
+  if(typeof s?.member_id!=='string'||!s.member_id.trim()||typeof s.name!=='string'||
+     typeof s.starts_at!=='string'||typeof s.ends_at!=='string')return false;
+  const start=Date.parse(s.starts_at),end=Date.parse(s.ends_at);
+  return start<end&&start<to&&end>from;
+ });
+}
 function wfRenderSharedSchedule(){
  const view=wfEmployeeScheduleView(),week=wfEmployeeScheduleWeek(),key=wfSharedScheduleKey(),snapshot=app.data,trial=wfIsEmployeeTrial();
  const state=wfSharedScheduleResult?.key===key&&wfSharedScheduleResult.snapshot===snapshot?wfSharedScheduleResult:null;
@@ -7522,10 +7532,10 @@ function wfRenderSharedSchedule(){
  heading();$('pageDescription').textContent=view==='org'?'查看企業授權範圍內同事的已發布班次。':'查看自己的已發布班次。';
  $('appContent').innerHTML=wfEmployeeScheduleTabs()+panel(view==='org'?'組織班表':'我的班表',
   '<div class="toolbar"><div class="field"><label for="wfSharedWeek">查看週次</label><input type="date" id="wfSharedWeek" value="'+esc(week)+'"></div><button type="button" class="btn" data-wf-shared-week="-1">上一週</button><button type="button" class="btn" data-wf-shared-week="0">本週</button><button type="button" class="btn" data-wf-shared-week="1">下一週</button></div>'+
-  (result?'<p class="muted">可見範圍：'+esc(result.label)+' · '+esc(week+' ～ '+dayAdd(week,6))+'</p>'+wfSharedScheduleTable(result,week):state?.error?'<p class="notice warning">無法取得班表，請重新查詢。</p><button type="button" class="btn" data-wf-shared-retry>重新查詢</button>':'<p role="status">正在讀取班表…</p>'));
+  (result?'<p class="muted">可見範圍：'+esc(result.label)+' · '+esc(week+' ～ '+dayAdd(week,6))+'</p>'+(result.rows.length?wfSharedScheduleTable(result,week):'<p role="status">這週沒有可查看的已發布班次。</p>'):state?.error?'<p class="notice warning">無法取得班表，請重新查詢。</p><button type="button" class="btn" data-wf-shared-retry>重新查詢</button>':'<p role="status">正在讀取班表…</p>'));
  if(!trial&&!state&&app.token){
   const request={key,snapshot};wfSharedScheduleResult=request;
-  void (async()=>{try{const data=await call('/rest/v1/rpc/wm_employee_schedule','POST',{p_tenant:app.tenantId,p_week:week,p_view:view},app.token);if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;if(!Array.isArray(data?.rows))throw Error('無法核對班表資料');request.result=data;}catch(e){if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;request.error=true;}if(wfSharedScheduleResult===request&&wfSharedScheduleActive(key,snapshot))render();})();
+  void (async()=>{try{const data=await call('/rest/v1/rpc/wm_employee_schedule','POST',{p_tenant:app.tenantId,p_week:week,p_view:view},app.token);if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;if(!wfSharedScheduleReceipt(data,week))throw Error('無法核對班表資料');request.result=data;}catch(e){if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;request.error=true;}if(wfSharedScheduleResult===request&&wfSharedScheduleActive(key,snapshot))render();})();
  }
 }
 const wfBeforeEmployeeSchedule=schedule;
