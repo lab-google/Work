@@ -1614,7 +1614,7 @@ $('appContent').addEventListener('change',e=>{
   }else banner('請選擇有效的起始日期',true);
   render();
  }
- if(e.target.id==='wfHistoryFrom'||e.target.id==='wfHistoryTo'){
+ if(app.tab==='requests'&&(e.target.id==='wfHistoryFrom'||e.target.id==='wfHistoryTo')){
   wfChangeHistoryCriteria({[e.target.id==='wfHistoryFrom'?'from':'to']:e.target.value});render();
  }
  if(e.target.id==='punchMember'){app.focusMember=e.target.value;render();}
@@ -6900,8 +6900,8 @@ reports=function(){
   '<div class="notice">可下載單一員工最多五年的打卡、補卡申請及審核紀錄。匯出操作會留下紀錄。</div>'+
   '<form id="wfHistoryExportForm"><div class="form-grid">'+
   '<div class="field"><label for="wfHistoryMember">員工</label><select id="wfHistoryMember" name="member_id" required>'+memberOptions+'</select></div>'+
-  '<div class="field"><label for="wfHistoryFrom">開始日期</label><input id="wfHistoryFrom" name="from" type="date" required value="'+esc(from)+'"></div>'+
-  '<div class="field"><label for="wfHistoryTo">結束日期</label><input id="wfHistoryTo" name="to" type="date" required value="'+esc(to)+'"></div>'+
+  '<div class="field"><label for="wfAttendanceExportFrom">開始日期</label><input id="wfAttendanceExportFrom" name="from" type="date" required value="'+esc(from)+'"></div>'+
+  '<div class="field"><label for="wfAttendanceExportTo">結束日期</label><input id="wfAttendanceExportTo" name="to" type="date" required value="'+esc(to)+'"></div>'+
   '</div><div class="modal-actions"><button class="btn primary" type="submit">下載完整出勤歷程 CSV</button></div></form>'+
   '<p class="muted">只會下載查詢完整且有權查看的出勤及補卡紀錄。這些紀錄不等同最終核定的薪資工時。</p>'
  ));

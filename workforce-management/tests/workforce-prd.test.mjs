@@ -708,3 +708,17 @@ test('verified request history uses the same scoped filters for swap rows and ca
  assert.match(src,/wfHistoryKinds.map\(count\)/);
  assert.match(src,/wfConcreteHistoryKinds.reduce\(\(sum,key\)=>sum\+counts\[key\],0\)>counts.all/);
 });
+
+test('attendance export date controls are separate from request history and keep original submit names',()=>{
+ const start=src.indexOf('<form id="wfHistoryExportForm"');
+ const end=src.indexOf('</form>',start);
+ const formSource=src.slice(start,end);
+ assert.match(formSource,/<label for="wfAttendanceExportFrom">[^<]*<\/label><input id="wfAttendanceExportFrom" name="from"/);
+ assert.match(formSource,/<label for="wfAttendanceExportTo">[^<]*<\/label><input id="wfAttendanceExportTo" name="to"/);
+ assert.doesNotMatch(formSource,/wfHistoryFrom|wfHistoryTo/);
+ const at=src.indexOf(" if(app.tab==='requests'&&(e.target.id==='wfHistoryFrom'");
+ const next=src.indexOf(" if(e.target.id==='punchMember')",at);
+ const fn=new vm.Script('function changeDate(e){'+src.slice(at,next)+'};changeDate;').runInNewContext({app:{tab:'reports'},wfChangeHistoryCriteria(){throw Error('wrong domain');},render(){throw Error('unexpected rerender');}});
+ fn({target:{id:'wfAttendanceExportFrom',value:'2026-12-01'}});
+ fn({target:{id:'wfAttendanceExportTo',value:'2026-12-15'}});
+});
