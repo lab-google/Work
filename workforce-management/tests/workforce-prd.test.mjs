@@ -601,3 +601,19 @@ test('clearing any calendar view does not invalidate its date or discard schedul
   assert.equal(context.wfAutoWork,null);
  }
 });
+
+test('employee trial schedule names the Taipei finish date only when it crosses midnight',()=>{
+ const from=src.indexOf(' const shiftRows=xs=>',src.indexOf('function wfEmployeeTrialRender()'));
+ const to=src.indexOf(' const punchRows=',from);
+ assert.ok(from>0&&to>from);
+ const helpers=src.split('\n').filter(line=>line.startsWith('function taiDay(')||line.startsWith('function taiTime('));
+ const ctx=vm.createContext({esc:x=>x,tr:x=>x,branch:()=>({name:'測試據點'}),status:x=>x});
+ const rows=new vm.Script(helpers.join('\n')+'\n'+src.slice(from,to)+'\nshiftRows;').runInContext(ctx);
+ const create=(start,end)=>({starts_at:start,ends_at:end,status:'published'});
+ const pairs=[
+  [create('2026-12-29T22:00:00+08:00','2026-12-30T06:00:00+08:00'),'22:00–06:00（2026-12-30）'],
+  [create('2026-12-31T22:00:00+08:00','2027-01-01T06:00:00+08:00'),'22:00–06:00（2027-01-01）'],
+  [create('2027-01-01T01:00:00Z','2027-01-01T09:00:00Z'),'09:00–17:00'],
+ ];
+ for(const [shift,expected] of pairs)assert.equal(rows([shift])[0][2],expected);
+});
