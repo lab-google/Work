@@ -3379,8 +3379,22 @@ function wfAttendanceResult(){
  const result=wfAttendanceCaseSearch;
  return result?.key===wfAttendanceCaseKey()&&result.data===app.data?result:null;
 }
-function wfAttendanceCaseItems(){
- return app.mode==='demo'?(app.data?.attendanceCases||[]):(wfAttendanceResult()?.rows||[]);
+function wfTrialAttendanceCasePeriod(){
+ if(app.mode!=='demo'||wfIsEmployeeTrial()||!manager())return null;
+ try{return wfAttendanceCaseDates(app.anomalyFrom,app.anomalyThrough);}
+ catch{return {invalid:true};}
+}
+function wfAttendanceCaseItems(period=wfTrialAttendanceCasePeriod()){
+ if(app.mode!=='demo')return wfAttendanceResult()?.rows||[];
+ const rows=app.data?.attendanceCases||[];
+ if(!period)return rows;
+ if(period.invalid)return [];
+ const begin=Date.parse(period.begin),end=Date.parse(period.end);
+ const shifts=new Map((app.data?.shifts||[]).map(x=>[x.id,x]));
+ return rows.filter(row=>{
+  const shift=shifts.get(row.shift_id),at=Date.parse(shift?.starts_at);
+  return shift?.member_id===row.member_id&&shift?.tenant_id===row.tenant_id&&Number.isFinite(at)&&at>=begin&&at<end;
+ });
 }
 async function wfLoadAttendanceCases(){
  const result={key:wfAttendanceCaseKey(),data:app.data,rows:null,error:null};
@@ -3492,7 +3506,8 @@ function renderAttendanceCases(){
   return;
  }
  heading(wfAdminMode?'<button class="btn" data-extra="anomalyRulesView">異常規則設定</button>':'');
- const items=wfAttendanceCaseItems(),
+ const trialPeriod=wfTrialAttendanceCasePeriod();
+ const items=wfAttendanceCaseItems(trialPeriod),
   search=app.mode==='real'?wfAttendanceResult():null;
  const me=wfIsEmployeeTrial()?items.filter(x=>x.member_id===getSelected()):app.mode==='real'&&!manager()?
     items.filter(x=>person(x.member_id)?.user_id===app.user?.id):items;
@@ -3514,8 +3529,8 @@ function renderAttendanceCases(){
   '<div class="field"><label for="anomalyThrough">班次迄日（台灣）</label><input type="date" id="anomalyThrough" class="filter" value="'+esc(app.anomalyThrough)+'"></div>'+
   (app.mode==='real'?'<button class="btn" data-extra="lookupAttendance">查詢異常</button>':'')+
   (manager()&&app.mode==='real'?'<button class="btn" data-extra="scanAttendance">掃描已完成班次</button>':'')+'</div>':'';
- const ready=app.mode!=='real'||Array.isArray(search?.rows);
- const detail=ready?(cards?'<div class="wf-anomaly-list" data-anomaly-ready="true">'+cards+'</div>':'<p class="muted" data-anomaly-ready="true">所選期間沒有出勤異常。</p>'):
+ const ready=!trialPeriod?.invalid&&(app.mode!=='real'||Array.isArray(search?.rows));
+ const detail=trialPeriod?.invalid?'<p role="status" class="notice">請選擇正確的起訖，單次最多 31 天。</p>':ready?(cards?'<div class="wf-anomaly-list" data-anomaly-ready="true">'+cards+'</div>':'<p class="muted" data-anomaly-ready="true">所選期間沒有出勤異常。</p>'):
   '<p role="status" class="notice">'+esc(search?.error?wfUserError(search.error):(!search?'請選日期後查詢異常':'正在查詢出勤異常…'))+'</p>';
 
  $('appContent').innerHTML=(ready?'<div class="cards wf-anomaly-summary">'+stat('待處理異常',opened.length)+

@@ -880,3 +880,25 @@ test('availability rejects impossible intervals before trial or signed write but
   assert.equal(writes[0][0],mode==='demo'?'availability':'/rest/v1/wm_availability');
  }
 });
+
+test('trial admin anomaly periods match Taipei shift starts, not expected punch or end time',()=>{
+ const a=src.indexOf('function wfAttendanceCaseDates('),b=src.indexOf('function wfAttendanceCaseKey(',a);
+ const c=src.indexOf('function wfTrialAttendanceCasePeriod('),d=src.indexOf('async function wfLoadAttendanceCases(',c);
+ const cases=[{id:'overnight',shift_id:'s1',member_id:'m',tenant_id:'qa',expected_at:'2026-12-17T06:00:00+08:00'},
+  {id:'midnight',shift_id:'s2',member_id:'m',tenant_id:'qa'},
+  {id:'other-member',shift_id:'s1',member_id:'other',tenant_id:'qa'},
+  {id:'other-tenant',shift_id:'s1',member_id:'m',tenant_id:'other'}];
+ const app={mode:'demo',anomalyFrom:'2026-12-16',anomalyThrough:'2026-12-16',
+  data:{attendanceCases:cases,shifts:[{id:'s1',member_id:'m',tenant_id:'qa',starts_at:'2026-12-16T22:00:00+08:00'},
+   {id:'s2',member_id:'m',tenant_id:'qa',starts_at:'2026-12-17T00:00:00+08:00'}]}};
+ let trial=false;const signed=[{id:'server-authoritative'}];
+ const dayAdd=(day,n)=>new Date(Date.parse(day+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const ctx=vm.createContext({app,manager:()=>true,wfIsEmployeeTrial:()=>trial,dayAdd,wfAttendanceResult:()=>({rows:signed})});
+ new vm.Script(src.slice(a,b)+src.slice(c,d)).runInContext(ctx);
+ const ids=()=>Array.from(ctx.wfAttendanceCaseItems(),r=>r.id);
+ assert.deepEqual(ids(),['overnight']);
+ app.anomalyFrom=app.anomalyThrough='2026-12-17';assert.deepEqual(ids(),['midnight']);
+ app.anomalyFrom='2026-12-18';assert.deepEqual(ids(),[]);
+ trial=true;assert.equal(ctx.wfAttendanceCaseItems(),cases);
+ app.mode='real';assert.equal(ctx.wfAttendanceCaseItems(),signed);
+});
