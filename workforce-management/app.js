@@ -1261,8 +1261,8 @@ function showRequest(requestKind='leave',missing=null){
   {name:'reason',label:config.reason,wide:true,html:'<textarea id="reason" name="reason" required maxlength="500" rows="3" placeholder="'+esc(requestKind==='overtime'?'請說明加班工作內容':requestKind==='correction'?'請說明漏卡或更正原因':'請填寫請假原因')+'"></textarea>'}
  );
  const tip=requestKind==='overtime'?'<p class="request-hint">事前申請須未開始；事後補提須已完成，已月結期間需走歷史更正。核准加班申請不等於完成出勤打卡、核認加班或薪資結算。</p><p id="requestDuration" class="request-duration" aria-live="polite"></p>':
-  requestKind==='correction'?'<p class="request-hint">填寫要補正的班次時間與原因。核准後仍保留原始打卡紀錄。</p>':
-  '<p class="request-hint">請依實際請假時段填寫，額度以公司規則和審核結果為準。</p>'+
+  requestKind==='correction'?'<p class="request-hint">填寫要補正的班次時間與原因。單次最多 31 天，核准後仍保留原始打卡紀錄。</p>':
+  '<p class="request-hint">請依實際請假時段填寫，單次最多 31 天；額度以公司規則和審核結果為準。</p>'+
   '<p id="wfLeavePolicyInfo" class="muted" aria-live="polite"></p>';
  const body='<form data-form="request" data-request-kind="'+esc(requestKind)+'"><input type="hidden" name="kind" value="'+esc(requestKind)+'">'+
   (context?'<p class="request-hint">異常日期（台灣）：<time datetime="'+esc(context.day)+'">'+esc(context.day)+
@@ -1287,6 +1287,12 @@ function wfOvertimeWindow(startLocal,endLocal){
   if(!Number.isFinite(start)||!Number.isFinite(end)||taiwanMinute(start)!==startLocal||taiwanMinute(end)!==endLocal)return invalid;
   return {startIso,endIso,minutes:(end-start)/60000};
  }catch{return invalid;}
+}
+// Standard requests go through wm_submit_request's 31-day ceiling.
+function wfRequestDurationError(kind,minutes){
+ if(!Number.isFinite(minutes)||minutes<=0)return '結束時間必須晚於開始時間';
+ if(kind==='overtime')return minutes>1440?'單次加班申請不得超過 24 小時':'';
+ return minutes>31*1440?'單次申請不得超過 31 天，請分開申請。':'';
 }
 function wfOvertimeTimingError(window,timing,currentTime=Date.now()){
  if(timing==='advance')return Date.parse(window.startIso)<=currentTime?'事前申請的開始時間須在送件時間之後':'';
@@ -1748,8 +1754,8 @@ $('overlay').addEventListener('submit',async e=>{
      const kindValue=form.dataset.requestKind;
      if(!REQUEST_KINDS[kindValue]||f.kind!==kindValue)throw Error('申請類型不正確，請重新開啟表單');
      const minutes=overtime?overtime.minutes:(Date.parse(f.ends_at)-Date.parse(f.starts_at))/60000;
-     if(!Number.isFinite(minutes)||minutes<=0)throw Error('結束時間必須晚於開始時間');
-     if(kindValue==='overtime'&&minutes>1440)throw Error('單次加班申請不得超過 24 小時');
+     const durationError=wfRequestDurationError(kindValue,minutes);
+     if(durationError)throw Error(durationError);
      // Trial has no server clock. Real submissions are judged by the existing RPC.
      if(overtime&&app.mode==='demo'){
       const error=wfOvertimeTimingError(overtime,f.overtime_timing);
