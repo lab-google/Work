@@ -2069,6 +2069,10 @@ const baseAction=action;
 action=async function(name,data){
  if(!extraNames.has(name))return baseAction(name,data);
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
+ if(name==='availability'){
+  const start=Date.parse(data.starts_at),end=Date.parse(data.ends_at);
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)throw Error('時段結束時間必須晚於開始時間');
+ }
  if(name==='assign_branch')wfValidateBranchSupport(data);
  const gpsConfig=name==='branch_gps'?wfBranchGpsConfig(data):null;
  if(gpsConfig?.error)throw Error(gpsConfig.error.message);

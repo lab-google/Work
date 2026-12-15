@@ -861,3 +861,22 @@ test('availability defaults follow the displayed schedule date, not a stale or i
  check('2026-12-23');dates.focus='2026-12-28';check('2026-12-28');
  app.tab='requests';check(dates.today);app.tab='schedule';dates.focus='';app.date='2026-02-30';check(dates.today);
 });
+
+test('availability rejects impossible intervals before trial or signed write but accepts an explicit overnight interval',async()=>{
+ const start=src.indexOf('const extraNames=new Set'),end=src.indexOf('function showExtraForm(',start);
+ for(const mode of ['real','demo']){
+  const writes=[];
+  const ctx=vm.createContext({app:{mode,token:'fixture',tenantId:'qa'},action:()=>{throw Error('wrong action');},
+   demo:(name,data)=>writes.push([name,data]),call:(url,method,data)=>writes.push([url,method,data]),
+   reload:()=>{},banner:()=>{},closeModal:()=>{}});
+  new vm.Script(src.slice(start,end)).runInContext(ctx);
+  const submit=(ends_at)=>ctx.action('availability',{member_id:'qa-user',starts_at:'2026-12-23T14:00:00.000Z',ends_at,available:true});
+  for(const bad of [undefined,'invalid','2026-12-23T13:59:00.000Z','2026-12-23T14:00:00.000Z']){
+   await assert.rejects(submit(bad),/時段結束時間必須晚於開始時間/);
+  }
+  assert.equal(writes.length,0);
+  await submit('2026-12-23T19:00:00.000Z');
+  assert.equal(writes.length,1);
+  assert.equal(writes[0][0],mode==='demo'?'availability':'/rest/v1/wm_availability');
+ }
+});
