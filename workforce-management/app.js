@@ -2204,13 +2204,15 @@ action=async function(name,data){
 };
 function showExtraForm(title,name,fields,submit){openModal(title,modalForm(name,fields,submit));}
 function showAvailability(){
+ const selected=app.tab==='schedule'?(wfScheduleMonthFocus()||app.date):'';
+ const day=wfValidWeeklyDate(selected)?selected:today();
  showExtraForm('提供可排班時段','availability',[
   {name:'member_id',label:'員工',html:app.mode==='demo'?memberFilter(getSelected()):
    '<select name="member_id" required><option value="'+esc((app.data?.members||[]).find(m=>m.user_id===app.user?.id)?.id||'')+'">'+
    esc((app.data?.members||[]).find(m=>m.user_id===app.user?.id)?.display_name||'本人')+'</option></select>'},
   {name:'available',label:'狀態',html:selectField('available','<option value="true">可上班</option><option value="false">不可上班／排休</option>')},
-  {name:'starts_at',label:'開始',html:input('starts_at','datetime-local',today()+'T09:00')},
-  {name:'ends_at',label:'結束',html:input('ends_at','datetime-local',today()+'T18:00')},
+  {name:'starts_at',label:'開始',html:input('starts_at','datetime-local',day+'T09:00')},
+  {name:'ends_at',label:'結束',html:input('ends_at','datetime-local',day+'T18:00')},
   {name:'note',label:'備註',wide:true,html:'<input id="note" name="note" maxlength="200">'}
  ],'送出時段');
 }

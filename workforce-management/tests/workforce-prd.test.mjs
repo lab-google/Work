@@ -846,3 +846,18 @@ test('address lookup preserves edits made while the same form lookup is pending'
   if(form.isConnected)assert.equal(button.disabled,false);
  }
 });
+
+test('availability defaults follow the displayed schedule date, not a stale or invalid date',()=>{
+ const at=src.indexOf('function showAvailability()'),end=src.indexOf('function wfShiftTemplateConfig(',at);
+ const dateAt=src.indexOf('function wfValidWeeklyDate('),dateEnd=src.indexOf('\n',dateAt);
+ const app={tab:'schedule',date:'2026-12-23',mode:'demo'};
+ const dates={today:'2026-12-16',focus:''};let values;
+ function dayAdd(s,n){const d=new Date(s+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
+ const ctx=vm.createContext({app,dayAdd,today:()=>dates.today,wfScheduleMonthFocus:()=>dates.focus,
+  memberFilter:()=>'',getSelected:()=>null,selectField:()=>'',input:(_,__,val)=>val,
+  showExtraForm:(_,name,fields)=>{assert.equal(name,'availability');values=fields.filter(f=>f.name.endsWith('_at')).map(f=>f.html);}});
+ new vm.Script(src.slice(dateAt,dateEnd)+'\n'+src.slice(at,end)).runInContext(ctx);
+ const check=(d)=>{ctx.showAvailability();assert.deepEqual(Array.from(values),[d+'T09:00',d+'T18:00']);};
+ check('2026-12-23');dates.focus='2026-12-28';check('2026-12-28');
+ app.tab='requests';check(dates.today);app.tab='schedule';dates.focus='';app.date='2026-02-30';check(dates.today);
+});
