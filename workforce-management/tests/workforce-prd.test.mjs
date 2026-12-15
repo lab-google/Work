@@ -791,3 +791,18 @@ test('employee trial personal schedule shortcut selects mine without resetting o
  ctx.wfSelectEmployeeSchedule('org');go('schedule');assert.equal(ctx.wfEmployeeScheduleView(),'mine');
  assert.deepEqual(routes,['punch','schedule']);
 });
+
+test('clearing the month field preserves the current monthly calculation',()=>{
+ const at=src.indexOf('function wfResetMonthPreview()'),end=src.indexOf('function wfMonthPreviewState()',at);
+ const preview={rows:[{minutes:60}]}, run={kind:'ok'}, app={monthSelected:'2026-12',monthPreview:preview,monthPreviewRun:run};
+ const picker={value:''},messages=[];let renders=0;
+ const ctx=vm.createContext({app,$:()=>picker,render:()=>renders++,banner:m=>messages.push(m)});
+ new vm.Script(src.slice(at,end)).runInContext(ctx);
+ for(const bad of ['','2026-00','2026-13','2151-01',null]){
+  ctx.wfSelectPeriodMonth(bad);assert.equal(picker.value,'2026-12');
+  assert.equal(app.monthPreview,preview);assert.equal(app.monthPreviewRun,run);
+ }
+ assert.equal(renders,0);assert.equal(messages.length,5);
+ ctx.wfSelectPeriodMonth('2026-12');assert.equal(renders,0);
+ ctx.wfSelectPeriodMonth('2026-11');assert.equal(renders,1);assert.equal(app.monthPreview,null);
+});

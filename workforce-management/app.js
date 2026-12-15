@@ -1925,7 +1925,16 @@ app.monthPreview=null;
 app.monthPreviewRun=null;
 let wfPeriodRequest=null;
 function wfResetMonthPreview(){app.monthPreview=null;app.monthPreviewRun=null;}
+function wfValidPeriodMonth(month){
+ return typeof month==='string'&&/^(?:20[0-9]{2}|21(?:[0-4][0-9]|50))-(?:0[1-9]|1[0-2])$/.test(month);
+}
 function wfSelectPeriodMonth(month){
+ if(!wfValidPeriodMonth(month)){
+  const picker=$('monthPicker');
+  if(picker)picker.value=app.monthSelected;
+  banner('請選擇有效月份，已保留原月份與結果。',true);
+  return;
+ }
  if(app.monthSelected===month)return;
  app.monthSelected=month;wfResetMonthPreview();render();
 }
@@ -1935,12 +1944,13 @@ function wfMonthPreviewState(){
 }
 function wfPeriodState(){
  const month=app.monthSelected;
+ if(!wfValidPeriodMonth(month))return {kind:'invalid'};
  if(app.mode==='demo'){
   const closure=(app.data?.closures||[]).find(x=>x.year===Number(month.slice(0,4))&&x.month===Number(month.slice(5,7)));
   return {kind:closure?'closed':'open',closure,adjustments:(app.data?.adjustments||[]).filter(x=>x.closure_id===closure?.id)};
  }
  if(!['owner','hr'].includes(role()))return {kind:'forbidden'};
- if(!/^20[0-9]{2}-(0[1-9]|1[0-2])$|^21([0-4][0-9]|50)-(0[1-9]|1[0-2])$/.test(month))return {kind:'invalid'};
+
  const key=[wfWorkspaceScope(),month,role()].join('|'),data=app.data;
  if(wfPeriodRequest?.key!==key||wfPeriodRequest.data!==data){
   const request={key,data,kind:'loading'},tenant=app.tenantId,user=app.user?.id,expectedRole=role();
@@ -2033,7 +2043,7 @@ function showPeriods(){
  let adjust=(period.adjustments||[]).map(x=>tr([
   x.staff?esc(x.staff.employee_code):personLabel(x.member_id),String(x.minutes_delta)+' 分',esc(x.reason),taiStamp(x.created_at)]));
  let tool='<div class="toolbar"><div class="field"><label for="monthPicker">選擇月份</label><input id="monthPicker" type="month" class="filter" value="'+esc(month)+'"></div>'+
- '<button class="btn" data-action="monthPreview" '+(app.busy?'disabled':'')+'>'+
+ '<button class="btn" data-action="monthPreview" '+(app.busy||period.kind==='invalid'?'disabled':'')+'>'+
  (previewState?.kind==='loading'?'試算中…':previewState?.kind==='error'?'重試月度試算':'試算所選月份工時')+'</button>'+
  (period.kind==='open'&&r?'<button class="btn primary" data-action="monthClose">確認鎖定月結</button>':'')+
  '<button class="btn" data-action="monthExport" '+(!r||['loading','error','invalid'].includes(period.kind)?'disabled':'')+'>匯出 CSV</button></div>';
