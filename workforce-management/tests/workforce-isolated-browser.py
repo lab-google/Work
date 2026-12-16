@@ -268,7 +268,7 @@ def check_new_shift_date(page, fixture):
     template.select_option(uid(51))
     assert start.input_value()==day(chosen)+"T22:00" and end.input_value()==day(chosen+timedelta(days=1))+"T06:00"
     start.fill(day(edit)+"T20:45");end.fill(day(edit+timedelta(days=1))+"T05:10")
-    template.select_option("")
+    assert template.input_value()=="", "Editing times switches the template to Custom"
     assert start.input_value()==day(edit)+"T20:45" and end.input_value()==day(edit+timedelta(days=1))+"T05:10"
     template.select_option(uid(51))
     assert start.input_value()==day(edit)+"T22:00" and end.input_value()==day(edit+timedelta(days=1))+"T06:00"

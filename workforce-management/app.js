@@ -3899,6 +3899,12 @@ showShift=function(){
   '<select id="shiftTemplate"><option value="">自訂</option>'+
   templates.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.name)+'</option>').join('')+'</select></div>');
 };
+// Editing either time switches to custom, so the same template can be applied again.
+$('overlay').addEventListener('input',e=>{
+ if(!e.target.matches?.('[name="starts_at"],[name="ends_at"]'))return;
+ const template=e.target.closest('form[data-form="shift"]')?.querySelector('#shiftTemplate');
+ if(template?.value)template.value='';
+});
 $('overlay').addEventListener('change',e=>{
  if(e.target.id!=='shiftTemplate')return;
  const t=(app.data?.templates||[]).find(x=>x.id===e.target.value);
