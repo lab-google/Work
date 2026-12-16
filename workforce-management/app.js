@@ -2208,6 +2208,7 @@ action=async function(name,data,submitForm=null){
  const gpsConfig=name==='branch_gps'?wfBranchGpsConfig(data):null;
  if(gpsConfig?.error)throw Error(gpsConfig.error.message);
  if(app.mode==='demo'&&['attendance_rule','branch_gps'].includes(name))return wfTrialSave(name,data,gpsConfig);
+ if(name==='schedule_rules')data=wfScheduleRuleConfig(data);
  const staffingConfig=name==='requirement'?wfStaffingRequirementConfig(data):null;
  const templateConfig=name==='template'?wfShiftTemplateConfig(data):null;
  if(templateConfig?.error)throw Error(templateConfig.error.message);
@@ -2313,10 +2314,12 @@ action=async function(name,data,submitForm=null){
     result=await wfCloseAttendanceCase(rpc,data.id,data.note);
    }
    else if(name==='assign_branch')result=await wfConfirmBranchAssignment(rpc,query,tenant_id,data,staleAssignment);
-   else if(name==='schedule_rules')result=await rpc('wm_save_schedule_rules',{
-    p_tenant:tenant_id,p_effective:data.effective_from,
-    p_min_rest:Number(data.min_rest_minutes),p_max_shift:Number(data.max_shift_minutes),
-    p_max_week:Number(data.max_week_minutes)});
+   else if(name==='schedule_rules'){
+    result=await rpc('wm_save_schedule_rules',{p_tenant:tenant_id,p_effective:data.effective_from,
+     p_min_rest:data.min_rest_minutes,p_max_shift:data.max_shift_minutes,p_max_week:data.max_week_minutes});
+    if(result?.saved!==true||result.effective_from!==data.effective_from)
+     throw Error('無法確認排班規則已儲存，請重新查詢該生效日，不要直接重送。');
+   }
    else if(name==='attendance_rule'){
     const values=wfAttendanceRulePayload(data);
     result=await rpc('wm_save_attendance_rule',{
@@ -2465,6 +2468,20 @@ function wfStaffingEndLabel(start,end){
  const seconds=clock=>{const [h,m,s='0']=clock.split(':');return Number(h)*3600+Number(m)*60+Number(s);};
  const from=seconds(start),to=seconds(end);
  return to===from?'（翌日結束，共 24 小時）':to<from?'（翌日結束）':'';
+}
+function wfScheduleRuleConfig(data){
+ const day=data.effective_from;
+ if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||day.startsWith('0000-')||
+    !Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day)
+  throw Error('請輸入有效的排班規則生效日');
+ const minutes=(key,limit)=>{
+  const raw=data[key];
+  if((typeof raw!=='number'&&typeof raw!=='string')||!/^\d+$/.test(String(raw).trim())||Number(raw)>limit)
+   throw Error('請填寫正確的排班規則分鐘數；不限制請明確填 0');
+  return Number(raw);
+ };
+ return {effective_from:day,min_rest_minutes:minutes('min_rest_minutes',1440),
+  max_shift_minutes:minutes('max_shift_minutes',1440),max_week_minutes:minutes('max_week_minutes',10080)};
 }
 function wfStaffingRequirementConfig(data){
  const clock=/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
