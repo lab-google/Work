@@ -2293,7 +2293,7 @@ action=async function(name,data,submitForm=null){
     const visible=await query('wm_attendance_anomalies',q.toString());check();
     if(!Array.isArray(visible)||visible.length!==1||visible[0].id!==data.id||
        visible[0].tenant_id!==tenant_id||visible[0].status!=='open')throw Error('無法確認此案件仍可結案');
-    result=await rpc('wm_resolve_attendance_anomaly',{p_id:data.id,p_note:data.note});
+    result=await wfCloseAttendanceCase(rpc,data.id,data.note);
    }
    else if(name==='assign_branch')result=await rpc('wm_assign_branch',{
     p_tenant:tenant_id,p_member:data.member_id,p_branch:data.branch_id,
@@ -2366,6 +2366,17 @@ action=async function(name,data,submitForm=null){
   throw e;
  }
 };
+async function wfCloseAttendanceCase(rpc,id,note){
+ const uncertain=()=>Error('無法確認出勤異常已結案。請先重新查詢原案件，不要直接重送。');
+ let result;
+ try{result=await rpc('wm_resolve_attendance_anomaly',{p_id:id,p_note:note});}
+ catch(error){
+  if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw uncertain();
+  throw error;
+ }
+ if(!result||result.id!==id||result.status!=='resolved')throw uncertain();
+ return result;
+}
 function showExtraForm(title,name,fields,submit){openModal(title,modalForm(name,fields,submit));}
 function wfAvailabilitySelf(){
  const user=app.user?.id,tenant=app.tenantId;
