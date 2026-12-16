@@ -888,3 +888,16 @@ test('cancelling a draft without publication retains the draft version fence',as
  await assert.rejects(denied.env.wfChangeVisibleShiftStatus(original.id,'cancelled','draft'),/找不到/);
  assert.equal(denied.writes.length,0);
 });
+
+test('Schedule exports reject impossible days and unknown views before reading or downloading',async()=>{
+ for(const input of [{date:'2027-02-29',view:'day'},{date:'2027-04-31',view:'week'},{date:'2027-01-20',view:'unknown'}]){
+  for(const mode of ['real','demo']){
+   const f=calendarExportFixture({...input,mode});
+   await assert.rejects(f.env.exportCalendar(),/排班日期或檢視無效/);
+   assert.equal(f.calls.length,0);assert.equal(f.downloads.length,0);
+  }
+ }
+ const valid=calendarExportFixture({date:'2028-02-29',view:'day',send:table=>table==='wm_shifts'?[]:undefined});
+ await valid.env.exportCalendar();
+ assert.equal(valid.downloads.length,1);
+});

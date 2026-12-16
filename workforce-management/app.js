@@ -4465,12 +4465,18 @@ async function wfVerifyScopedScheduleRole(tenant,user,expectedRole,check,label='
   return own[0];
 }
 function wfSchedulePeriod(date,view){
+ // Date.parse accepts impossible dates by rolling them into the next month.
+ // A report must never silently query a different period from the one shown.
+ if(!['day','week','month'].includes(view)||!/^\d{4}-\d{2}-\d{2}$/.test(date||'')||
+    date<'2000-01-01'||date>'2150-12-31'||!Number.isFinite(Date.parse(date))||dayAdd(date,0)!==date)
+  throw Error('排班日期或檢視無效，請重新選擇。');
  const days=wfStaffingDays(date,view);
  return {from:new Date(days[0]+'T00:00:00+08:00').toISOString(),
   to:new Date(dayAdd(days.at(-1),1)+'T00:00:00+08:00').toISOString()};
 }
 async function wfScheduleExportRows(context,check){
  const {date,view,tenant,user,snapshot,mode}=context;
+ const {from,to}=wfSchedulePeriod(date,view);
  const headers=['員工編號','姓名','門市','開始時間','結束時間','狀態'];
  if(mode==='demo'){
   if(!Array.isArray(snapshot?.shifts)||snapshot.shifts.some(s=>!s.id||!s.member_id||!Number.isFinite(Date.parse(s.starts_at))||!Number.isFinite(Date.parse(s.ends_at))))throw Error('示範資料快照不完整，未下載');
@@ -4481,7 +4487,6 @@ async function wfScheduleExportRows(context,check){
  const expectedRole=role();
  const verifyRole=()=>wfVerifyScopedScheduleRole(tenant,user,expectedRole,check);
  const own=await verifyRole(),staff=own.role==='employee';
- const {from,to}=wfSchedulePeriod(date,view);
  const filters=new URLSearchParams({select:'id,tenant_id,member_id,branch_id,starts_at,ends_at,status',
   status:staff?'eq.published':'in.(draft,published)'});
  filters.append('starts_at','gte.'+from);filters.append('starts_at','lt.'+to);
