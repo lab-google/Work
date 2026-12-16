@@ -17,3 +17,20 @@ test('shared schedule rejects foreign-week, inconsistent and partial receipts',(
   {label:'',rows:[]},{label,rows:{}}
  ])assert.equal(valid(bad,week),false);
 });
+
+test('shared week rerender restores only the week control actually focused',()=>{
+ const run=new Function('document','$','app','heading','esc','panel','dayAdd','wfWorkspaceScope','wfEmployeeScheduleView',
+  'wfEmployeeScheduleWeek','wfSharedScheduleKey','wfIsEmployeeTrial','wfSharedScheduleResult',
+  'wfTrialSharedSchedule','wfEmployeeScheduleTabs','wfSharedWeekFromDate','WF_SHARED_WEEK_MIN','WF_SHARED_WEEK_MAX',
+  extract('function wfRenderSharedSchedule(){','const wfBeforeEmployeeSchedule')+'return wfRenderSharedSchedule()');
+ for(const kind of ['step','disabled','date','other']){
+  const called=[],step={disabled:kind==='disabled',focus:()=>called.push('step')};
+  const date={focus:()=>called.push('date')};
+  const active={matches:()=>kind==='step'||kind==='disabled',id:kind==='date'?'wfSharedWeek':'',
+   dataset:{wfSharedWeek:'1'}};
+  const nodes={appContent:{contains:()=>kind!=='other',querySelector:()=>step},wfSharedWeek:date,pageDescription:{}};
+  run({activeElement:active},id=>nodes[id],{data:{}},()=>{},String,()=>'',()=>week,()=>'',()=> 'org',
+   ()=>week,()=> 'key',()=>true,null,()=>({label,rows:[]}),()=>'',()=>week,'2000-01-03','2150-12-31');
+  assert.deepEqual(called,kind==='other'?[]:[kind==='step'?'step':'date']);
+ }
+});

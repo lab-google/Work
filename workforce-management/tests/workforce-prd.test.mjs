@@ -933,3 +933,5 @@ test('Schedule cards show the actual Taiwan end date for overnight and cross-yea
  assert.match(card({starts_at:'2032-12-31T14:00:00Z',ends_at:'2032-12-31T22:00:00Z'}),/22:00–06:00.*結束日：2033-01-01/);
  assert.match(src.slice(end,src.indexOf("$('appContent').addEventListener",end)),/wfScheduleCardTime\(x\)/);
 });
+
+import "./workforce-shared-schedule-receipt.test.mjs";
