@@ -901,3 +901,15 @@ test('Schedule exports reject impossible days and unknown views before reading o
  await valid.env.exportCalendar();
  assert.equal(valid.downloads.length,1);
 });
+
+test('leave balance receipt cannot display a remaining amount that contradicts its ledger',()=>{
+ const start=app.indexOf('function wfValidateLeaveBalances('),end=app.indexOf('function wfLeaveBalanceContent(',start);
+ const validate=new Function('wfValidWeeklyDate',app.slice(start,end)+';return wfValidateLeaveBalances;')(day=>/^\d{4}-\d\d-\d\d$/.test(day));
+ const on='2026-12-16',row={policy_id:'00000000-0000-4000-8000-000000000001',kind:'annual',label:'特休',
+  yearly_basis:'calendar',starts_on:'2026-01-01',ends_before:'2027-01-01',year:2026,
+  granted_hours:0.3,carryover_hours:0,approved_hours:0.1,pending_hours:0.1,remaining_hours:0.1};
+ assert.deepEqual(validate([row],on),[row]);
+ assert.throws(()=>validate([{...row,remaining_hours:1}],on),/假額/);
+ assert.throws(()=>validate([{...row,granted_hours:1e308,carryover_hours:1e308}],on),/假額/);
+ assert.equal(validate([{...row,approved_hours:1,remaining_hours:0}],on)[0].remaining_hours,0);
+});

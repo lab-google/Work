@@ -3389,7 +3389,13 @@ function wfValidateLeaveBalances(rows,on){
   typeof r.label!=='string'||!r.label||!['calendar','anniversary'].includes(r.yearly_basis)||
   !day(r.starts_on)||!day(r.ends_before)||r.starts_on>on||r.ends_before<=on||
   r.year!==Number(r.starts_on.slice(0,4))||hours.some(k=>typeof r[k]!=='number'||!Number.isFinite(r[k])||r[k]<0))||
-  new Set(rows.map(r=>r.kind)).size!==rows.length)
+  new Set(rows.map(r=>r.kind)).size!==rows.length||rows.some(r=>{
+   // SQL uses exact numeric hours; allow only rounding noise from JSON doubles,
+   // not a different ledger balance. A negative balance is clamped to zero.
+   const expected=Math.max(0,r.granted_hours+r.carryover_hours-r.approved_hours-r.pending_hours);
+   const tolerance=Number.EPSILON*16*Math.max(1,...hours.map(k=>r[k]));
+   return !Number.isFinite(expected)||Math.abs(r.remaining_hours-expected)>tolerance;
+  }))
   throw Error('伺服器回傳的假額期間或時數無法確認，請重新查詢');
  return rows;
 }
