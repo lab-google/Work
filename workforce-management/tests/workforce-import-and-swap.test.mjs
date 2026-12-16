@@ -581,7 +581,7 @@ function activeCalendarFixture({canManage=true,confirmChange,patchResult}={}){
  const env=new Function('app','URLSearchParams','manager','today','taiDay','taiTime','taiStamp','dayAdd','personLabel','branch','status','rowButtons',
   'heading','panel','table','tr','esc','$','wfWorkspaceScope','confirm','call','action','document',
   'function wfCanEditSchedule(){return manager();}'+part('function schedule(){','// The status is inferred')+part('function calendarRows(){','// Explicit review before publishing')+
-  part('function dateCard(', "$('appContent').addEventListener('change'")+
+  part('function wfScheduleCardTime(', "$('appContent').addEventListener('change'")+
   ';function render(){schedule();} return {schedule,calendarRows,dateCard,wfStepScheduleDate,wfChangeVisibleShiftStatus,wfPatchSingleShiftStatus,wfSelectScheduleMonthDay,wfScheduleMonthFocus};')(
    state,URLSearchParams,()=>canManage,()=> '2027-01-20',
    x=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(x)),
@@ -688,7 +688,7 @@ function employeeCalendarFixture({onGet,adjustCount,roleValue='employee',mode='r
  const scheduleSrc=part('function schedule(){','// The status is inferred');
  const dates=part('function wfStaffingDays(','function wfStaffingWindows(');
  const roleCode=part('async function wfVerifyScopedScheduleRole(','async function wfScheduleExportRows(');
- const nodeSrc=calendar+dates+roleCode+scheduleSrc+part('function dateCard(', "$('appContent').addEventListener('change'");
+ const nodeSrc=calendar+dates+roleCode+scheduleSrc+part('function wfScheduleCardTime(', "$('appContent').addEventListener('change'");
  const f=new Function('app','URLSearchParams','manager','role','today','taiDay','taiTime','taiStamp','dayAdd','personLabel','branch','status','rowButtons',
   'heading','panel','table','tr','esc','$','wfWorkspaceScope','query','call','wfReadTenantKeyset','onDraw',
   'function wfCanEditSchedule(){return manager();}'+nodeSrc+' function render(){onDraw();schedule();} return {render,schedule,calendarRows,wfLoadPeriodCalendar,wfPeriodCalendarContext,wfPeriodCalendarCurrent,wfReadPeriodCalendarRows,drop:()=>{wfPeriodCalendarState=null;}};')(

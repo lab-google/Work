@@ -4546,6 +4546,11 @@ function wfCancelledPanel(){
  return '<div class="wf-cancelled-history">'+panel('已取消班次',body,'<button type="button" class="btn small" data-extra="readCancelledShifts" '+
   (result?.status==='loading'?'disabled':'')+'>查詢已取消班次</button>')+'</div>';
 }
+function wfScheduleCardTime(shift){
+ const start=taiDay(shift.starts_at),end=taiDay(shift.ends_at);
+ const times='<span>'+esc(taiTime(shift.starts_at)+'–'+taiTime(shift.ends_at))+'</span>';
+ return start===end?times:times+'<div class="muted" data-wf-shift-end-day>結束日：'+esc(end)+'</div>';
+}
 function dateCard(day,view,shifts,weekday,focus){
  const compact=view==='month',limit=compact?3:view==='day'?50:shifts.length;
  const padding=compact&&day.slice(0,7)!==app.date.slice(0,7);
@@ -4557,7 +4562,7 @@ function dateCard(day,view,shifts,weekday,focus){
  return '<div class="day '+(day===today()?'today ':'')+(padding?'month-padding':'')+'" data-schedule-day="'+esc(day)+'">'+head+
   (compact?'<div class="wf-month-card-list">':'')+
   shifts.slice(0,limit).map(x=>'<div class="shift-card '+esc(x.status)+'" '+(wfCanEditSchedule()?'draggable="true"':'')+
-   ' data-shift-id="'+esc(x.id)+'"><b>'+personLabel(x.member_id)+'</b><span>'+taiTime(x.starts_at)+'–'+taiTime(x.ends_at)+'</span>'+
+   ' data-shift-id="'+esc(x.id)+'"><b>'+personLabel(x.member_id)+'</b>'+wfScheduleCardTime(x)+
    '<div class="muted">'+(view==='week'?esc(branch(x.branch_id)?.name||'')+' · ':'')+
    esc(x.status==='draft'?'草稿':'已發布')+'</div></div>').join('')+
   (shifts.length>limit?'<small>另 '+(shifts.length-limit)+' 筆</small>':'')+

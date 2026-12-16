@@ -919,3 +919,17 @@ test('copying a week uses the focused calendar day and names both weeks before s
  focus='';await run('copyWeek');
  assert.deepEqual(calls,[['copy_week','2026-12-21T00:00:00+08:00'],['copy_week','2026-11-30T00:00:00+08:00']]);
 });
+
+test('Schedule cards show the actual Taiwan end date for overnight and cross-year shifts',()=>{
+ const start=src.indexOf('function wfScheduleCardTime(');
+ const end=src.indexOf('function dateCard(',start);
+ assert.ok(start>=0&&end>start);
+ const timeZone='Asia/Taipei';
+ const taiDay=x=>new Intl.DateTimeFormat('en-CA',{timeZone}).format(new Date(x));
+ const taiTime=x=>new Intl.DateTimeFormat('en-GB',{timeZone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(x));
+ const card=new Function('taiDay','taiTime','esc',src.slice(start,end)+';return wfScheduleCardTime')(taiDay,taiTime,String);
+ assert.equal(card({starts_at:'2032-12-31T01:00:00Z',ends_at:'2032-12-31T09:00:00Z'}),'<span>09:00–17:00</span>');
+ assert.match(card({starts_at:'2032-12-30T14:00:00Z',ends_at:'2032-12-30T22:00:00Z'}),/22:00–06:00.*結束日：2032-12-31/);
+ assert.match(card({starts_at:'2032-12-31T14:00:00Z',ends_at:'2032-12-31T22:00:00Z'}),/22:00–06:00.*結束日：2033-01-01/);
+ assert.match(src.slice(end,src.indexOf("$('appContent').addEventListener",end)),/wfScheduleCardTime\(x\)/);
+});
