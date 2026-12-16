@@ -356,7 +356,7 @@ async function demo(action='snapshot',data={}){
   wfValidateTrialShift(d.shifts,next);Object.assign(source,next);break;
  }
  case 'auto_draft':for(const x of data.assignments)add('shifts',{...x,status:'draft',updated_at:now});result={draft_count:data.assignments.length,published:false};break;
- case 'copy_week':{const start=Date.parse(data.week_start);for(const x of [...d.shifts].filter(x=>Date.parse(x.starts_at)>=start&&Date.parse(x.starts_at)<start+7*86400000&&x.status==='published')){const starts_at=new Date(Date.parse(x.starts_at)+7*86400000).toISOString(),ends_at=new Date(Date.parse(x.ends_at)+7*86400000).toISOString();if(!d.shifts.some(y=>y.member_id===x.member_id&&y.status!=='cancelled'&&Date.parse(y.starts_at)<Date.parse(ends_at)&&Date.parse(y.ends_at)>Date.parse(starts_at)))add('shifts',{member_id:x.member_id,branch_id:x.branch_id,starts_at,ends_at,status:'draft',notes:x.notes||'',updated_at:now});}break;}
+ case 'copy_week':{let created=0;const start=Date.parse(data.week_start);for(const x of [...d.shifts].filter(x=>Date.parse(x.starts_at)>=start&&Date.parse(x.starts_at)<start+7*86400000&&x.status!=='cancelled'&&d.members.some(m=>m.id===x.member_id&&m.status==='active'))){const starts_at=new Date(Date.parse(x.starts_at)+7*86400000).toISOString(),ends_at=new Date(Date.parse(x.ends_at)+7*86400000).toISOString();if(!d.shifts.some(y=>y.member_id===x.member_id&&y.status!=='cancelled'&&Date.parse(y.starts_at)<Date.parse(ends_at)&&Date.parse(y.ends_at)>Date.parse(starts_at))){add('shifts',{member_id:x.member_id,branch_id:x.branch_id,starts_at,ends_at,status:'draft',notes:x.notes||'',updated_at:now});created++;}}result={created,as_draft:true};break;}
  case 'availability':add('availability',{...data,available:data.available===true||data.available==='true',status:'approved'});break;
  case 'org_save_unit':{
   if(wfIsEmployeeTrial())throw Error('沒有組織設定權限');
@@ -501,6 +501,11 @@ async function reload(silent=false){
  }
  app.busy=false;
  render();
+}
+function wfCopyWeekMessage(result){
+ if(result?.as_draft!==true||!Number.isSafeInteger(result.created)||result.created<0)
+  throw Error('無法確認複製結果。請先檢查下週草稿，再決定是否重試。');
+ return result.created?'已複製 '+result.created+' 筆班次為下週草稿。':'未新增下週草稿：沒有可複製的班次，或班次已有衝突。';
 }
 async function action(name,data){
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
@@ -2324,13 +2329,14 @@ action=async function(name,data,submitForm=null){
    if(shown&&app.monthPreview===shown&&!staleMonth()&&app.monthSelected===monthRun.month)banner('所選月份工時試算完成');
    return result;
   }
+  const copied=name==='copy_week'?wfCopyWeekMessage(result):'';
   app.busy=false;if(withdrawScope===null)closeModal();
   if(['attendance_resolve','attendance_explain'].includes(name)){wfAttendanceCaseSearch=null;wfAttendanceCaseForm=null;}
   if(name!=='notify_read')app.autoSuggestions=null;
   if(name==='month_close')app.monthPreview=null;
   await reload(true);if(!staleMove()&&!staleAvailabilityScope()&&!staleWithdraw()&&(withdrawScope===null||app.tab==='requests')&&
    !(availabilityScope!==null&&submitForm&&$('overlay').querySelector('form'))&&
-   !['employee_import','auto_draft'].includes(name))banner('已儲存');
+   !['employee_import','auto_draft'].includes(name))banner(copied||'已儲存');
   return result;
  }catch(e){
   if(staleMonth()||staleMove()||staleAvailabilityScope()||staleWithdraw())return resumeWorkspace();
@@ -2626,7 +2632,7 @@ document.addEventListener('click',async e=>{
    if(!wfValidWeeklyDate(date))throw Error('請先選擇有效的班表日期。');
    const d=new Date(date+'T12:00:00Z');
    const mon=dayAdd(date,-((d.getUTCDay()+6)%7)),next=dayAdd(mon,7);
-   if(confirm('將 '+mon+'～'+dayAdd(mon,6)+' 的已發布班次複製為 '+next+'～'+dayAdd(next,6)+' 的草稿？有衝突的班別會保留原資料。'))
+   if(confirm('將 '+mon+'～'+dayAdd(mon,6)+' 的未取消班次（含草稿）複製為 '+next+'～'+dayAdd(next,6)+' 的草稿？有衝突的班別會保留原資料。'))
     await action('copy_week',{week_start:mon+'T00:00:00+08:00'});
   }
   else if(a==='openInbox')setTab('inbox');
