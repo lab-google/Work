@@ -555,10 +555,12 @@ function rowButtons(id,mode){if(!wfCanEditSchedule())return '';if(mode==='shift'
 function memberFilter(selected='',name='member_id'){let arr=app.data?.members||[];if(wfIsEmployeeTrial())arr=arr.filter(m=>m.id===getSelected());if(app.mode==='real'&&!manager())arr=arr.filter(m=>m.user_id===app.user?.id);return '<select name="'+name+'" required>'+options(arr,m=>m.display_name,selected)+'</select>';}
 function branchFilter(selected='',name='branch_id'){return '<select name="'+name+'" required>'+options(app.data?.branches||[],b=>b.name,selected)+'</select>';}
 function wfSelectMember(members,focus,mode,tenant,userId){
- if(members.some(m=>m.id===focus))return focus;
- const own=members.find(m=>m.tenant_id===tenant&&m.user_id===userId);
+ const available=mode==='real'?members.filter(m=>m.tenant_id===tenant):members;
+ const own=userId?available.find(m=>m.user_id===userId):null;
  const manages=mode==='demo'||['owner','hr','manager'].includes(own?.role);
- return (mode==='real'&&!manages?own:members.find(m=>m.role==='employee')||members[0])?.id||'';
+ if(mode==='real'&&!manages)return own?.id||'';
+ if(available.some(m=>m.id===focus))return focus;
+ return (available.find(m=>m.role==='employee')||available[0])?.id||'';
 }
 function getSelected(){
  if(wfIsEmployeeTrial())return wfTrialEmployee()?.id||'';
