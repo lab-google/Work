@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
+import {safeMiniLocation,waitForMiniStartup,runRequiredChecks} from './workforce-mini-live-diagnostics.mjs';
 import {runAdminFeatureAcceptance} from './workforce-admin-pages-acceptance.mjs';
 import {openFreshAdminTrial} from './workforce-trial-startup-diagnostics.mjs';
 import {ORG_QA_USERS,ORG_QA_COMPANY,ORG_QA_COMPANY_B} from './org-qa-accounts.mjs';
@@ -427,36 +428,58 @@ try{
    await query(staff.page);await card.getByText('正式QA主管確認結案',{exact:true}).waitFor();assert.equal(await card.locator('[data-extra="anomalyExplain"]').count(),0);await snap(staff.page,'anomaly-real-staff-resolved');
   }finally{await staff.ctx.close();if(owner)await owner.ctx.close();}
  });
- async function expectExternalMini(page){
-  const banner=page.locator('#wfMiniBanner');
-  await page.waitForFunction(()=>['external','error','timeout','ready'].includes(document.querySelector('#wfMiniBanner')?.dataset.startupState),null,{timeout:30000});
-  const state=await banner.getAttribute('data-startup-state');
-  const stage=await banner.getAttribute('data-startup-stage');
-  assert.equal(state,'external','LINE MINI startup: '+state+' ('+stage+')');
-  assert.equal(await banner.isVisible(),true);
+ async function expectExternalMini(page,target,observe){
+  await waitForMiniStartup(page,target,observe);
+  assert.equal(await page.locator('#wfMiniBanner').isVisible(),true);
   assert.equal(await page.locator('#wfMiniText').textContent(),'請在 LINE 內開啟工作怪獸。');
  }
- await check('獨立 MINI App',async()=>{const p=await browser.newPage({viewport:{width:390,height:844}});const r=await p.goto(base+'mini/');assert.equal(r.status(),200);await p.locator('#wfMiniBanner').waitFor({state:'visible',timeout:30000});await expectExternalMini(p);assert.equal(await p.locator('#nav button:visible').count(),0);await snap(p,'05-mini');await p.close();});
- for(const env of ['developing','review','published']){
-  await check('LINE 入口外部瀏覽器 '+env,async()=>{
+ const standalone=()=>check('獨立 MINI App',async()=>{
+  const p=await browser.newPage({viewport:{width:390,height:844}});
+  try{
+   const target=base+'mini/';
+   const r=await p.goto(target);assert.equal(r.status(),200);
+   await expectExternalMini(p,target,()=>{});
+   assert.equal(await p.locator('#nav button:visible').count(),0);
+   await snap(p,'05-mini');
+  }finally{await p.close();}
+ });
+ const lineEntry=env=>async()=>{
+  const name='LINE 入口外部瀏覽器 '+env;
+  const navigation=[];
+  await check(name,async()=>{
    const page=await browser.newPage({viewport:{width:390,height:844}});
    const scriptResponses=[];
+   const target=base+'mini/?line_env='+env+'&liff.state='+encodeURIComponent('?tab=punch');
+   const observe=location=>{
+    if(navigation.length<12&&JSON.stringify(navigation.at(-1))!==JSON.stringify(location))navigation.push(location);
+   };
+   page.on('framenavigated',frame=>{if(frame===page.mainFrame())observe(safeMiniLocation(frame.url(),target));});
    page.on('response',r=>{if(r.url().includes('/Work/mini/app.js'))scriptResponses.push(r.status());});
    try{
-    const target=base+'mini/?line_env='+env+'&liff.state='+encodeURIComponent('?tab=punch');
-    const response=await page.goto(target);assert.equal(response.status(),200);
-    await expectExternalMini(page);
-    assert.equal(new URL(await page.evaluate(()=>document.baseURI)).pathname,'/Work/mini/');
-    assert.equal(new URL(page.url()).pathname,new URL(target).pathname);
+    const response=await page.goto(target).catch(()=>null);
+    if(!response)throw Error('LINE MINI navigation failed: '+JSON.stringify(safeMiniLocation(page.url(),target)));
+    assert.equal(response.status(),200);
+    await expectExternalMini(page,target,observe);
+    const baseLocation=safeMiniLocation(await page.evaluate(()=>document.baseURI),target);
+    assert.equal(baseLocation.kind,'canonical');
     const finalParams=new URL(page.url()).searchParams;
-    // LIFF consumes liff.state during initialization. Verify either the original
-    // envelope or its restored application parameter; never require the envelope to persist.
-    assert.ok(finalParams.get('liff.state')==='?tab=punch'||finalParams.get('tab')==='punch','LIFF did not preserve or restore the requested tab: '+JSON.stringify([...finalParams.keys()]));
+    assert.ok(finalParams.get('liff.state')==='?tab=punch'||finalParams.get('tab')==='punch','LIFF did not preserve or restore the requested tab');
     assert.equal(await page.locator('#nav button:visible').count(),0);
     assert.ok(scriptResponses.some(status=>status===200||status===304),'Canonical Work application did not load');
     await snap(page,'06-line-endpoint-'+env);
+   }catch(error){
+    if(/^LINE MINI /.test(error.message))throw error;
+    throw Error('LINE MINI browser assertion or capture failed: '+JSON.stringify(safeMiniLocation(page.url(),target)));
    }finally{await page.close();}
+  }).finally(()=>{
+   const item=results.find(row=>row.name===name);
+   if(item)item.mainFrameNavigation=navigation;
   });
- }
- await runAdminFeatureAcceptance({browser,account:ORG_QA_USERS.find(x=>x.id==='owner'),company:ORG_QA_COMPANY,foreignCompany:ORG_QA_COMPANY_B,out,check});
+ };
+ await runRequiredChecks([
+  ['MINI standalone',standalone],
+  ...['developing','review','published'].map(env=>['LINE '+env,lineEntry(env)]),
+  ['admin features',()=>check('獨立管理員功能驗收（唯讀）',()=>runAdminFeatureAcceptance({browser,account:ORG_QA_USERS.find(x=>x.id==='owner'),company:ORG_QA_COMPANY,foreignCompany:ORG_QA_COMPANY_B,out,check}))],
+ ]);
+
 }finally{await writeFile(new URL('result.json',out),JSON.stringify(results,null,2));await browser.close();}
