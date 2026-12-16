@@ -6307,6 +6307,12 @@ function wfLocationCoordinateRequirement(form){
  form.querySelector('#wfLocationCoordinateHint').textContent=needed?
   '強制 GPS 打卡需同時填寫經度與緯度。':'未強制 GPS 時可不填座標；若填寫，經度與緯度請一併填寫。';
 }
+function wfLocationSaveReceipt(receipt,tenant,id,expected){
+ if(!Array.isArray(receipt)||receipt.length!==1)return false;
+ const row=receipt[0];
+ return !!row&&row.tenant_id===tenant&&typeof row.id==='string'&&/^[0-9a-f-]{36}$/i.test(row.id)&&
+  (!id||row.id===id)&&Object.entries(expected).every(([key,value])=>row[key]===value);
+}
 function wfOrgAddressEdit(id=''){
  if(!wfOrgCanEdit())throw Error('沒有地址管理權限');
  const b=id?branch(id):null;if(id&&!b)throw Error('找不到地址');
@@ -6441,7 +6447,16 @@ $('overlay').addEventListener('submit',async event=>{
     const name=String(f.name||'').trim(),address=String(f.address||'').trim();if(!name||name.length>120||address.length>200)throw Error('請確認地點名稱及地址');
     const config=wfBranchGpsConfig(f);if(config.error)throw Error(config.error.message);
     if(app.mode==='demo'){const d=wfTrialRead(),existing=d.branches.find(b=>b.id===f.p_branch);if(f.p_branch&&!existing)throw Error('找不到地址');if(d.branches.some(b=>b.id!==f.p_branch&&b.name===name))throw Error('地址名稱已存在');if(existing)Object.assign(existing,{name,address,...config.values});else d.branches.push({id:crypto.randomUUID(),tenant_id:DEMO_ID,name,address,...config.values});wfTrialPersist(d);}
-    else{const workspace=wfWorkspaceScope();if(f.p_branch){if(!branch(f.p_branch))throw Error('找不到地址');await call('/rest/v1/wm_branches?id=eq.'+encodeURIComponent(f.p_branch)+'&tenant_id=eq.'+encodeURIComponent(app.tenantId),'PATCH',{name,address:address||null,...config.values},app.token);}else await call('/rest/v1/wm_branches','POST',{tenant_id:app.tenantId,name,address:address||null,...config.values},app.token);if(workspace!==wfWorkspaceScope())return;}
+    else{
+     const workspace=wfWorkspaceScope(),tenant=app.tenantId,id=f.p_branch;
+     const values={name,address:address||null,...config.values};
+     if(id&&!branch(id))throw Error('找不到地址');
+     const receipt=id?await call('/rest/v1/wm_branches?id=eq.'+encodeURIComponent(id)+'&tenant_id=eq.'+encodeURIComponent(tenant),'PATCH',values,app.token):
+      await call('/rest/v1/wm_branches','POST',{tenant_id:tenant,...values},app.token);
+     if(workspace!==wfWorkspaceScope()||!form.isConnected)return;
+     if(!wfLocationSaveReceipt(receipt,tenant,id,values))
+      throw Error('無法確認地點是否已儲存。請先查核地點清單，再決定是否重送。');
+    }
     closeModal();await reload(true);banner('地點已儲存');return;
    }
    if(form.dataset.form==='wf_org_delete_rehome'){

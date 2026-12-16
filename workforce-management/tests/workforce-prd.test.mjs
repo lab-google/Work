@@ -1014,3 +1014,17 @@ test('leave amendment rejects unchanged or invalid periods locally without sendi
   p_request:'QA',p_start:'2099-05-02T01:00:00.000Z',p_end:'2099-05-02T04:00:00.000Z',p_reason:'行程有變',
  });
 });
+
+test('location save confirmation requires the returned row to match branch, tenant and saved values',()=>{
+ const srcPart=src.slice(src.indexOf('function wfLocationSaveReceipt('),src.indexOf('function wfOrgAddressEdit('));
+ const verify=vm.runInNewContext(srcPart+';wfLocationSaveReceipt');
+ const tenant='tenantA',id='11111111-1111-4111-8111-111111111111';
+ const values={name:'測試據點',address:null,gps_required:true,radius_m:120,latitude:25.033,longitude:121.565};
+ const actual={tenant_id:tenant,id,...values};
+ assert.equal(verify([actual],tenant,id,values),true);
+ assert.equal(verify([actual],tenant,'',values),true);
+ for(const invalid of [null,[],[null],[actual,actual],[{...actual,tenant_id:'other'}],[{...actual,id:'22222222-2222-4222-8222-222222222222'}],[{...actual,latitude:25.032}],[{...actual,address:''}]]){
+  assert.equal(verify(invalid,tenant,id,values),false);
+ }
+ assert.match(src,/const receipt=id\?await call[\s\S]+if\(!wfLocationSaveReceipt\(receipt,tenant,id,values\)\)[\s\S]+地點已儲存/);
+});
