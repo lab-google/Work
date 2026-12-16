@@ -975,3 +975,42 @@ test('calendar redraw keeps keyboard focus only within its own date navigation t
  controls.activeElement={dataset:{action:'unrelated'},closest:()=>true};ctx.schedule();
  assert.deepEqual(restored,[]);assert.match(content.innerHTML,/<label for="weekPicker">/);
 });
+
+test('leave amendment rejects unchanged or invalid periods locally without sending a request',async()=>{
+ const helper=src.slice(src.indexOf('function wfLeaveAmendPayload('),src.indexOf('function wfShowLeaveAmendment('));
+ const start=src.indexOf("$('overlay').addEventListener('submit',async event=>{\n const form=event.target;\n if(!['wf_leave_amend_request'");
+ const listener=src.slice(start,src.indexOf('\n},true);',start)+9);
+ assert.ok(start>=0);
+ const listeners=[],notices=[],calls=[];
+ const original={starts_at:'2099-05-01T01:00:00Z',ends_at:'2099-05-01T04:00:00Z'};
+ const context=vm.createContext({
+  $:()=>({addEventListener:(_,fn)=>listeners.push(fn)}),app:{mode:'real',token:'qa'},
+  FormData:class {constructor(form){this.form=form;} entries(){return Object.entries(this.form.values);}},
+  tzIso:value=>new Date(value+':00+08:00').toISOString(),
+  wfValidWeeklyDate:day=>Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day,
+  wfAssertOwnLeaveChange:()=>original,
+  call:async(...args)=>calls.push(args),banner:(...args)=>notices.push(args),closeModal(){},reload:async()=>{},
+ });
+ vm.runInContext(helper+listener,context);
+ const button={disabled:false},form={dataset:{form:'wf_leave_amend_request'},querySelector:()=>button};
+ const valid={p_request:'QA',p_start:'2099-05-02T09:00',p_end:'2099-05-02T12:00',p_reason:'  行程有變  '};
+ for(const [override,message] of [
+  [{p_start:'2099-05-01T09:00',p_end:'2099-05-01T12:00'},/新舊請假期間相同/],
+  [{p_start:'2099-02-31T09:00'},/起訖不正確/],
+  [{p_end:'2099-06-03T12:00'},/不得超過 31 天/],
+  [{p_start:'2001-05-02T09:00',p_end:'2001-05-02T12:00'},/晚於現在/],
+  [{p_reason:'   '},/3 至 500 字/],
+ ]){
+  form.values={...valid,...override};
+  await listeners[0]({target:form,preventDefault(){},stopImmediatePropagation(){}});
+  assert.equal(button.disabled,false);
+  assert.match(notices.at(-1)[0],message);
+ }
+ assert.equal(calls.length,0);
+ form.values=valid;
+ await listeners[0]({target:form,preventDefault(){},stopImmediatePropagation(){}});
+ assert.equal(calls.length,1);
+ assert.deepEqual(JSON.parse(JSON.stringify(calls[0][2])),{
+  p_request:'QA',p_start:'2099-05-02T01:00:00.000Z',p_end:'2099-05-02T04:00:00.000Z',p_reason:'行程有變',
+ });
+});

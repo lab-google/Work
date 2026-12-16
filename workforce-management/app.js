@@ -7082,6 +7082,22 @@ function wfLocalDateTime(iso){
  const out=Object.fromEntries(parts.filter(p=>p.type!=='literal').map(p=>[p.type,p.value]));
  return out.year+'-'+out.month+'-'+out.day+'T'+out.hour+':'+out.minute;
 }
+function wfLeaveAmendPayload(values, original, now=Date.now()){
+ const toIso=value=>{
+  const m=/^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d$/.exec(value||'');
+  return m&&wfValidWeeklyDate(m[1])?tzIso(value):'';
+ };
+ const start=toIso(values.p_start),end=toIso(values.p_end);
+ const from=Date.parse(start),through=Date.parse(end);
+ if(!start||!end||through<=from||through-from>31*86400000)
+  throw Error('新請假期間起訖不正確，且不得超過 31 天。');
+ if(from<=now)throw Error('新請假開始時間須晚於現在。');
+ if(from===Date.parse(original.starts_at)&&through===Date.parse(original.ends_at))
+  throw Error('新舊請假期間相同，無須申請變更。');
+ const reason=String(values.p_reason??'').trim(),length=Array.from(reason).length;
+ if(length<3||length>500)throw Error('請輸入 3 至 500 字的變更原因。');
+ return {p_request:values.p_request,p_start:start,p_end:end,p_reason:reason};
+}
 function wfShowLeaveAmendment(id){
  const r=wfAssertOwnLeaveChange(id,'amend');
  openModal('申請修改已核准請假日期',modalForm('wf_leave_amend_request',[
@@ -7130,11 +7146,8 @@ $('overlay').addEventListener('submit',async event=>{
   if(app.mode!=='real'||!app.token)throw Error('請先登入企業帳號');
   const values=Object.fromEntries(new FormData(form).entries());
   if(form.dataset.form==='wf_leave_amend_request'){
-   wfAssertOwnLeaveChange(values.p_request,'amend');
-   const start=tzIso(values.p_start),end=tzIso(values.p_end);
-   if(!start||!end||Date.parse(end)<=Date.parse(start))throw Error('新請假期間起訖不正確');
-   await call('/rest/v1/rpc/wm_request_leave_amendment','POST',{
-    p_request:values.p_request,p_start:start,p_end:end,p_reason:values.p_reason},app.token);
+   const original=wfAssertOwnLeaveChange(values.p_request,'amend');
+   await call('/rest/v1/rpc/wm_request_leave_amendment','POST',wfLeaveAmendPayload(values,original),app.token);
   }else{
    await call('/rest/v1/rpc/wm_review_leave_amendment','POST',{
     p_amendment:values.p_amendment,p_approved:values.p_approved==='true',p_note:values.p_note},app.token);
