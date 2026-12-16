@@ -1932,14 +1932,16 @@ function wfInboxUnreadParams(tenant,member){
 async function wfLoadUnreadInbox(direction='first'){
  if(wfIsEmployeeTrial()&&app.tab==='inbox'){
   const old=wfUnreadPage();if(direction==='next'&&!(old?.rows&&old.more)||direction==='prior'&&!(old?.rows&&old.cursors.length))return;
-  const cursors=direction==='next'?[...old.cursors,old.rows.at(-1)]:direction==='prior'?old.cursors.slice(0,-1):[],cursor=cursors.at(-1);
+  const cursors=direction==='next'?[...old.cursors,old.rows.at(-1)]:direction==='prior'?old.cursors.slice(0,-1):direction==='refresh'?(old?.cursors??[]):[],cursor=cursors.at(-1);
   const rows=(app.data.notifications||[]).filter(n=>n.recipient_member_id===getSelected()&&!n.read_at&&(!cursor||wfRequestHistoryOrder(cursor,n)<0)).sort(wfRequestHistoryOrder);
-  wfUnreadInbox={key:wfInboxScope(),data:app.data,cursors,rows:rows.slice(0,wfInboxPageSize),more:rows.length>wfInboxPageSize,error:null};render();return;
+  wfUnreadInbox={key:wfInboxScope(),data:app.data,cursors,rows:rows.slice(0,wfInboxPageSize),more:rows.length>wfInboxPageSize,error:null};
+  if(direction==='refresh'&&cursors.length&&!rows.length)return wfLoadUnreadInbox('prior');
+  render();return;
  }
  if(app.mode!=='real'||app.tab!=='inbox'||!app.token||!app.user?.id||!app.tenantId)throw Error('請先確認企業登入');
  const old=wfUnreadPage();
  if(direction==='next'&&!(old?.rows&&old.more)||direction==='prior'&&!(old?.rows&&old.cursors.length))return;
- const cursors=direction==='next'?[...old.cursors,old.rows.at(-1)]:direction==='prior'?old.cursors.slice(0,-1):[];
+ const cursors=direction==='next'?[...old.cursors,old.rows.at(-1)]:direction==='prior'?old.cursors.slice(0,-1):direction==='refresh'?(old?.cursors??[]):[];
  const state={key:wfInboxScope(),data:app.data,cursors,rows:null,error:null};
  wfUnreadInbox=state;
  const tenant=app.tenantId,user=app.user.id,acting=role(),cursor=cursors.at(-1);
@@ -1963,6 +1965,7 @@ async function wfLoadUnreadInbox(direction='first'){
   if((await verify()).id!==own.id)throw Error('收件人已變更，請重新查詢');
   state.rows=rows.slice(0,wfInboxPageSize);state.more=rows.length>wfInboxPageSize;
  }catch(error){if(current())state.error=error.message;}
+ if(current()&&direction==='refresh'&&state.rows?.length===0&&state.cursors.length)return wfLoadUnreadInbox('prior');
  if(current())render();
 }
 async function wfMarkInboxRead(id){
@@ -1972,7 +1975,7 @@ async function wfMarkInboxRead(id){
  if(app.mode==='demo'){
   const page=wfIsEmployeeTrial()?wfUnreadPage():null,key=wfInboxScope();
   await action('notify_read',{id});
-  if(page&&wfUnreadInbox===page&&wfInboxScope()===key&&wfIsEmployeeTrial())await wfLoadUnreadInbox();
+  if(page&&wfUnreadInbox===page&&wfInboxScope()===key&&wfIsEmployeeTrial())await wfLoadUnreadInbox('refresh');
   return;
  }
  if(!app.token||!app.user?.id||!app.tenantId)throw Error('請先確認企業登入');
@@ -1993,7 +1996,7 @@ async function wfMarkInboxRead(id){
     visible[0].recipient_member_id!==own.id||visible[0].read_at!==null)throw Error('無法確認已讀，請重新查詢');
   const result=await call('/rest/v1/rpc/wm_mark_notification_read','POST',{p_id:id},app.token);check();
   if(result!==true)throw Error('無法確認已讀，請重新查詢');
-  if(page)await wfLoadUnreadInbox();else await reload(true);
+  if(page)await wfLoadUnreadInbox('refresh');else await reload(true);
   if(scopeCurrent())banner('已標記已讀');
  }catch(error){if(scopeCurrent())banner(error.message,true);}
  finally{if(wfInboxMark===pending){wfInboxMark=null;if(key===wfInboxScope()&&app.data===data)render();}}

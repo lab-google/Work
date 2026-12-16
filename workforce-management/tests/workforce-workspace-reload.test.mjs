@@ -145,7 +145,7 @@ function inboxFixture({rpcResult=true,alterRows=x=>x,stall,getScope}={}){
   created_at:i<40?'2027-01-10T00:00:00.999998+00:00':'2027-01-10T00:00:00.999997+00:00',read_at:null}));
  const app={tab:'inbox',mode:'real',tenantId:tenant,user:{id:user},token:'mock',data:{notifications:rows.slice(0,4)},epoch:0};
  const reads=[],writes=[],notices=[];
- const env=vm.createContext({app,URLSearchParams,role:()=>app.role||'employee',
+ const env=vm.createContext({app,URLSearchParams,wfIsEmployeeTrial:()=>false,role:()=>app.role||'employee',
   wfWorkspaceScope:()=>[app.tenantId,app.user.id,app.epoch].join('|'),person:()=>own,render(){},reload:async()=>{},
   banner:(text,bad)=>notices.push([text,Boolean(bad)]),
   wfVerifyScopedScheduleRole:async(t,u,r,check)=>{
@@ -199,6 +199,18 @@ test('old unread marks require an exact scoped row, Boolean true and no optimist
    assert.deepEqual(f.notices,[['無法確認已讀，請重新查詢',true]]);assert.equal(f.rows.find(x=>x.id===id).read_at,null);
   }
  }
+});
+test('marking unread preserves the current page and steps back if the last row is read',async()=>{
+ const f=inboxFixture();await f.env.wfLoadUnreadInbox();
+ await f.env.wfLoadUnreadInbox('next');await f.env.wfLoadUnreadInbox('next');
+ const lastPage=f.env.wfUnreadPage();
+ const ids=Array.from(lastPage.rows,r=>r.id);
+ await f.env.wfMarkInboxRead(ids[0]);
+ assert.deepEqual(Array.from(f.env.wfUnreadPage().rows,r=>r.id),ids.slice(1));
+ for(const id of ids.slice(1))await f.env.wfMarkInboxRead(id);
+ assert.equal(f.env.wfUnreadPage().cursors.length,1);
+ assert.equal(f.env.wfUnreadPage().rows.length,30);
+ assert.deepEqual(f.writes,ids);
 });
 test('other recipient, tenant or duplicate rows are rejected rather than displayed',async()=>{
  for(const patch of [r=>({...r,recipient_member_id:'different'}),r=>({...r,tenant_id:'other'}),r=>r]){
