@@ -7627,6 +7627,11 @@ function wfSharedWeekFromDate(date){
  if(!wfValidWeeklyDate(date)||date<WF_SHARED_WEEK_MIN||date>WF_SHARED_WEEK_MAX)return null;
  return dayAdd(date,-((new Date(date+'T12:00:00Z').getUTCDay()+6)%7));
 }
+function wfFocusEmployeeScheduleTab(view){
+ const group=$('appContent')?.querySelector('[role="group"][aria-label="班表類型"]');
+ const button=group?.querySelector('[data-wf-employee-schedule="'+view+'"][aria-pressed="true"]');
+ button?.focus({preventScroll:true});
+}
 function wfEmployeeScheduleWeek(){return wfSharedWeekFromDate(app.date)||wfSharedWeekFromDate(today())||WF_SHARED_WEEK_MIN;}
 function wfTrialSharedSchedule(week,view){
  if(view==='org'&&app.data.scheduleVisibility?.enabled){
@@ -7676,6 +7681,7 @@ function wfRenderSharedSchedule(){
  const state=wfSharedScheduleResult?.key===key&&wfSharedScheduleResult.snapshot===snapshot?wfSharedScheduleResult:null;
  const result=trial?wfTrialSharedSchedule(week,view):state?.result;
  const active=document.activeElement, content=$('appContent');
+ const scheduleTabFocused=content?.contains(active)&&active.matches('button[data-wf-employee-schedule][aria-pressed="true"]');
  const weekStep=content?.contains(active)&&active.matches('button[data-wf-shared-week]')?active.dataset.wfSharedWeek:null;
  const weekDate=content?.contains(active)&&active.id==='wfSharedWeek';
  const retryFocus=content?.contains(active)&&active.matches('[data-wf-shared-retry]');
@@ -7687,6 +7693,7 @@ function wfRenderSharedSchedule(){
   const next=content.querySelector('[data-wf-shared-week="'+weekStep+'"]');
   (next&&!next.disabled?next:$('wfSharedWeek'))?.focus({preventScroll:true});
  }else if(weekDate||retryFocus)$('wfSharedWeek')?.focus({preventScroll:true});
+ else if(scheduleTabFocused)wfFocusEmployeeScheduleTab(view);
  if(!trial&&!state&&app.token){
   const request={key,snapshot};wfSharedScheduleResult=request;
   void (async()=>{try{const data=await call('/rest/v1/rpc/wm_employee_schedule','POST',{p_tenant:app.tenantId,p_week:week,p_view:view},app.token);if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;if(!wfSharedScheduleReceipt(data,week))throw Error('無法核對班表資料');request.result=data;}catch(e){if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;request.error=true;}if(wfSharedScheduleResult===request&&wfSharedScheduleActive(key,snapshot))render();})();
@@ -7728,7 +7735,7 @@ document.addEventListener('click',async e=>{
  const toggle=e.target.closest('[data-wf-employee-schedule]');
  if(toggle&&wfMiniMode&&app.tab==='schedule'){
   const view=toggle.dataset.wfEmployeeSchedule;if(!['mine','org','manage'].includes(view)||view==='manage'&&(wfIsEmployeeTrial()||!manager()))return;
-  wfSelectEmployeeSchedule(view);render();return;
+  wfSelectEmployeeSchedule(view);render();wfFocusEmployeeScheduleTab(view);return;
  }
  const step=e.target.closest('[data-wf-shared-week]');
  if(step&&wfMiniMode&&app.tab==='schedule'){

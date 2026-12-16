@@ -578,28 +578,41 @@ export async function runAdminFeatureAcceptance({browser,account,company,foreign
     await writeFile(new URL('21-admin-simulated-staffing-coverage.png',out),png);
    }finally{guard.observed.staffing=null;}
   });
-  await check('企業員工組織單位：兩個管理入口使用相同據點與跨據點範圍（唯讀，未儲存）',async()=>{
-   await nav(p,'org');
-   const edit=p.locator('#appContent .org-tree [data-org="edit"]').first();
+  await check('企業員工組織單位：表格與圖形入口使用相同據點與跨據點範圍（唯讀，未儲存）',async()=>{
+   await nav(p,'employees');
+   const modes=p.getByRole('group',{name:'編輯模式'});
+   await modes.getByRole('button',{name:'表格',exact:true}).click();
+   const edit=p.locator('#appContent .wf-manage-employee-table [data-org="edit"]').first();
    const id=await edit.getAttribute('data-id');
    assert.match(id,/^[a-f0-9-]{36}$/i);
    await edit.click();
-   let form=p.locator('#overlay form[data-form="wf_org_edit"]');
+   const form=p.locator('#overlay form[data-form="wf_org_edit"]'), field=form.locator('#p_department');
    const note='可選所屬據點及跨據點組織單位，跨店支援不改變所屬組織。';
    await form.getByText(note,{exact:true}).waitFor();
-   const readOptions=(form,selector)=>form.locator(selector+' option').evaluateAll(rows=>
-    rows.map(el=>[el.value,el.disabled,el.selected]));
-   const orgOptions=await readOptions(form,'#p_department');
-   assert.ok(orgOptions.some(([value,disabled])=>value===''&&!disabled));
+   const readOptions=()=>field.locator('option').evaluateAll(rows=>rows.map(el=>[el.value,el.disabled,el.selected]));
+   const tableOptions=await readOptions(),home=await field.inputValue();
+   assert.ok(tableOptions.some(([value,disabled])=>value===''&&!disabled));
+   if(home)assert.match(home,/^[a-f0-9-]{36}$/i);
    await form.getByRole('button',{name:'取消'}).click();
-   await nav(p,'employees');
-   await p.locator('[data-action="employeeEdit"][data-id="'+id+'"]').click();
-   form=p.locator('#overlay form[data-form="assign_department"]');
+   await modes.getByRole('button',{name:'圖形',exact:true}).click();
+   const chart=p.locator('#appContent .wf-org-workspace');
+   if(home){
+    const unit=chart.locator('.wf-org-tree-name[data-id="'+home+'"]');
+    const roots=chart.locator('.wf-org-tabs .wf-org-tab[data-org="selectUnit"]');
+    const count=await roots.count();
+    for(let i=0;i<count&&!(await unit.count());i++)await roots.nth(i).click();
+    await unit.click();
+   }else{
+    await chart.locator('[data-org="unassigned"]').click();
+   }
+   const chartEdit=chart.locator('[data-org="edit"][data-id="'+id+'"]');
+   await chartEdit.click();
    await form.getByText(note,{exact:true}).waitFor();
-   assert.deepEqual(await readOptions(form,'#department_id'),orgOptions);
-   const field=form.locator('.field').filter({has:p.locator('#department_id')});
-   await shot('22-admin-department-home-branch',{target:field,mask:[form.locator('#department_id')]});
+   assert.deepEqual(await readOptions(),tableOptions);
+   const group=form.locator('.field').filter({has:field});
+   await shot('22-admin-department-home-branch',{target:group,mask:[field]});
    await form.getByRole('button',{name:'取消'}).click();
+   assert.deepEqual(guard.blocked,[],'Organization parity is read-only');
   });
   await check('企業出勤明細：部門選單遵守所選分店（唯讀）',async()=>{
    await nav(p,'reports');

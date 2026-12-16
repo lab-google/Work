@@ -43,9 +43,24 @@ with m.sync_playwright() as pw:
   page.goto(m.ORIGIN+'/mini/?line_env=developing')
   page.wait_for_function("document.querySelector('#connectionLabel')?.textContent.includes('資料已同步')")
   m.go(page,'schedule')
-  page.locator('[data-wf-employee-schedule="org"]').click()
+  if not old:
+   page.locator('[data-wf-employee-schedule="org"]').press('Space')
+  else:
+   page.locator('[data-wf-employee-schedule="org"]').click()
   row=page.get_by_text('林店員',exact=False).first
   row.wait_for()
+  if not old:
+   focus=lambda: page.evaluate("document.activeElement.dataset.wfEmployeeSchedule")
+   assert focus()=='org', (width,'organization view after receipt',focus())
+   page.keyboard.press('Shift+Tab')
+   assert focus()=='mine', (width,'previous tab',focus())
+   page.keyboard.press('Enter')
+   assert focus()=='mine', (width,'own schedule view',focus())
+   page.keyboard.press('Tab')
+   assert focus()=='org', (width,'next tab',focus())
+   page.keyboard.press('Space')
+   row.wait_for()
+   assert focus()=='org', (width,'organization view after repeat receipt',focus())
   wrap=page.locator('#appContent .table-wrap').first
   sunday=page.get_by_text('週末門市測試（隔離資料）')
   assert '01-03 06:00' in sunday.locator('..').inner_text()
