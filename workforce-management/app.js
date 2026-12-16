@@ -4143,9 +4143,14 @@ async function wfReadShiftAudit(id,stillOpen=()=>true){
 async function wfOpenShiftAudit(id){
  const shift=wfCurrentAuditShift(id);
  if(!shift)throw Error('沒有此已發布班次的查閱權限');
- openModal('班次異動明細','<div id="wfShiftAuditBody" role="status">正在查詢這個班次已記錄的改期與換班…</div>');
- const body=$('wfShiftAuditBody'),scope=wfWorkspaceScope();
+ openModal('班次異動明細','<div id="wfShiftAuditBody" role="status">正在查詢這個班次已記錄的改期與換班…</div><button type="button" class="btn" id="wfShiftAuditRetry" hidden>重新查詢異動</button>');
+ const body=$('wfShiftAuditBody'),retry=$('wfShiftAuditRetry'),scope=wfWorkspaceScope();
  const live=()=>body?.isConnected&&$('wfShiftAuditBody')===body&&scope===wfWorkspaceScope();
+ let busy=false;
+ async function load(){
+ if(!live()||busy)return;
+ busy=true;retry.setAttribute('aria-disabled','true');
+ body.textContent='正在查詢這個班次已記錄的改期與換班…';
  try{
   const rows=await wfReadShiftAudit(id,live);
   if(!live())return;
@@ -4153,7 +4158,13 @@ async function wfOpenShiftAudit(id){
    (rows.length?table(['異動時間（台灣）','項目','原資料','新資料'],
     rows.map(r=>tr([esc(taiStamp(r.when)),esc(r.event),esc(r.old),esc(r.next)]))):
     '<p>這個班次沒有已記錄的改期或換班分配。</p>');
- }catch(error){if(live())body.textContent=wfUserError(error);}
+  if(document.activeElement===retry){body.tabIndex=-1;body.focus();}
+  retry.hidden=true;
+ }catch(error){if(live()){body.textContent=wfUserError(error);retry.hidden=false;}}
+ finally{busy=false;retry.removeAttribute('aria-disabled');}
+ }
+ retry.addEventListener('click',load);
+ await load();
 }
 
 function calendarRows(){
