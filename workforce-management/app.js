@@ -5537,7 +5537,7 @@ function attendanceRows(events,from,to,findMember=person,malformedStarts=null){
  }
  for(const [memberId,items] of byMember){
   const member=findMember(memberId);if(!member)continue;
-  items.sort((a,b)=>a.punched_at.localeCompare(b.punched_at));
+  items.sort((a,b)=>Date.parse(a.punched_at)-Date.parse(b.punched_at));
   let started=null,segment=null,minutes=0;
   const finish=(last,incomplete)=>{
    if(!started)return;
