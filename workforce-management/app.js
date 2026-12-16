@@ -2203,6 +2203,8 @@ action=async function(name,data,submitForm=null){
   const start=Date.parse(data.starts_at),end=Date.parse(data.ends_at);
   if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)throw Error('時段結束時間必須晚於開始時間');
  }
+ if(name==='swap_create'&&!wfSwapOptions().targets(data.source_shift_id).some(s=>s.id===data.target_shift_id))
+  throw Error('班次已變更，請重新選擇本人和另一位在職員工尚未開始的班次');
  if(name==='assign_branch')wfValidateBranchSupport(data);
  if(name==='department')data=wfDepartmentConfig(data,app.data?.branches,app.mode==='demo'?null:app.tenantId);
  const gpsConfig=name==='branch_gps'?wfBranchGpsConfig(data):null;
@@ -2781,23 +2783,41 @@ async function wfCurrentSwapSnapshot(){
  return {shifts:upcoming(shifts),members,isDemo:false,userId,scope};
 }
 window.wfSwapContext={snapshot:wfCurrentSwapSnapshot,scope:wfWorkspaceScope};
+function wfSwapOptions(){
+ const demo=app.mode==='demo',tenant=app.tenantId;
+ const memberId=wfIsEmployeeTrial()?(getSelected()||''):demo?null:(wfAvailabilitySelf()?.id||'');
+ const active=new Set((app.data?.members||[]).filter(m=>m.status==='active'&&(demo||m.tenant_id===tenant)).map(m=>m.id));
+ const now=Date.now();
+ const all=(app.data?.shifts||[]).filter(s=>s.status==='published'&&Date.parse(s.starts_at)>now&&active.has(s.member_id)&&(demo||s.tenant_id===tenant));
+ const sources=memberId===null?all:all.filter(s=>s.member_id===memberId);
+ return {sources,targets:id=>{
+  const source=sources.find(s=>s.id===id);
+  return source?all.filter(s=>s.member_id!==source.member_id):[];
+ }};
+}
 function showSwapDialog(){
- let sourceShifts=(app.data?.shifts||[]).filter(s=>s.status==='published'&&Date.parse(s.starts_at)>Date.now());
- if(wfIsEmployeeTrial())sourceShifts=sourceShifts.filter(s=>s.member_id===getSelected()&&taiDay(s.starts_at)>=today());
- else if(app.mode!=='demo'){
-  sourceShifts=sourceShifts.filter(s=>person(s.member_id)?.user_id===app.user?.id);
- }
+ const {sources:sourceShifts,targets}=wfSwapOptions();
  if(!sourceShifts.length)throw Error('你目前沒有可供交換的已發布班表');
- const other=(app.data?.shifts||[]).filter(s=>s.status==='published'&&Date.parse(s.starts_at)>Date.now()&&s.member_id!==sourceShifts[0].member_id&&(!wfIsEmployeeTrial()||taiDay(s.starts_at)>=today()));
- if(!other.length)throw Error('目前沒有其他員工可供交換的已發布班表');
- const choice=(all,filtered=false)=>all.map(s=>'<option value="'+esc(s.id)+'">'+
+ if(!sourceShifts.some(s=>targets(s.id).length))throw Error('目前沒有其他員工可供交換的已發布班表');
+ const choice=all=>all.map(s=>'<option value="'+esc(s.id)+'">'+
   personLabel(s.member_id)+' · '+taiDay(s.starts_at)+' '+taiTime(s.starts_at)+'—'+taiTime(s.ends_at)+
   '</option>').join('');
  showExtraForm('提出換班申請','swap_create',[
   {name:'source_shift_id',label:'我原本的班次',wide:true,html:selectField('source_shift_id',choice(sourceShifts))},
-  {name:'target_shift_id',label:'想交換的班次（另一位員工）',wide:true,html:selectField('target_shift_id',choice(other))},
+  {name:'target_shift_id',label:'想交換的班次（另一位員工）',wide:true,html:selectField('target_shift_id','<option value="">請選擇另一位員工的班次</option>')},
   {name:'reason',label:'原因',wide:true,html:'<textarea id="reason" name="reason" maxlength="500"></textarea>'}
  ],'送出換班申請');
+ const form=$('overlay').querySelector('form[data-form="swap_create"]');
+ const source=form?.querySelector('#source_shift_id'),target=form?.querySelector('#target_shift_id');
+ if(source&&target){
+  const sync=()=>{
+   const selected=target.value,options=wfSwapOptions().targets(source.value);
+   target.innerHTML='<option value="">請選擇另一位員工的班次</option>'+choice(options);
+   if(options.some(s=>s.id===selected))target.value=selected;
+  };
+  source.addEventListener('change',sync);
+  sync();
+ }
 }
 const priorApprove=approve;
 approve=async function(id,approved){
