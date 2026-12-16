@@ -7612,12 +7612,16 @@ function wfSharedScheduleActive(key,snapshot){return app.tab==='schedule'&&wfSha
 function wfSharedScheduleTable(result,week){
  const days=Array.from({length:7},(_,i)=>dayAdd(week,i)),staff=new Map();
  for(const s of result.rows||[]){if(!staff.has(s.member_id))staff.set(s.member_id,{name:s.name,department:s.department,shifts:[]});staff.get(s.member_id).shifts.push(s);}
- const rows=[...staff.values()].sort((a,b)=>String(a.name).localeCompare(String(b.name),'zh-TW')).map(m=>tr([esc(m.name)+(m.department?'<br><small class="muted">'+esc(m.department)+'</small>':''),...days.map(day=>{
+ const rows=[...staff.values()].sort((a,b)=>String(a.name).localeCompare(String(b.name),'zh-TW')).map(m=>'<tr><th scope="row">'+esc(m.name)+(m.department?'<br><small class="muted">'+esc(m.department)+'</small>':'')+'</th>'+days.map(day=>{
   const from=Date.parse(day+'T00:00:00+08:00'),to=Date.parse(dayAdd(day,1)+'T00:00:00+08:00');
   const items=m.shifts.filter(s=>Date.parse(s.starts_at)<to&&Date.parse(s.ends_at)>from).sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at));
   return items.length?items.map(s=>'<div>'+esc((taiDay(s.starts_at)===day?taiTime(s.starts_at):taiDay(s.starts_at).slice(5)+' '+taiTime(s.starts_at))+'–'+(taiDay(s.ends_at)===day?taiTime(s.ends_at):taiDay(s.ends_at).slice(5)+' '+taiTime(s.ends_at)))+'<br><small class="muted">'+esc(s.branch||'')+'</small></div>').join(''):'—';
- })]));
- return table(['員工',...days.map((d,i)=>d.slice(5)+'（'+['一','二','三','四','五','六','日'][i]+'）')],rows);
+ }).map(cell=>'<td>'+cell+'</td>').join('')+'</tr>');
+ const columns=['員工',...days.map((d,i)=>d.slice(5)+'（'+['一','二','三','四','五','六','日'][i]+'）')];
+ return '<p class="muted wf-shared-week-scroll-note" id="wfSharedWeekScrollNote">左右滑動查看其他日期，員工姓名會固定在左側。</p>'+
+  '<div class="table-wrap wf-shared-week-table" tabindex="0" role="region" aria-label="每週班表" aria-describedby="wfSharedWeekScrollNote">'+
+  '<table class="data-table"><thead><tr>'+columns.map(label=>'<th scope="col">'+esc(label)+'</th>').join('')+
+  '</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
 }
 function wfSharedScheduleReceipt(data,week){
  if(typeof data?.label!=='string'||!data.label.trim()||!Array.isArray(data.rows))return false;

@@ -5,3 +5,9 @@
 .mini-entry-mark{font-size:12px;white-space:nowrap;font-weight:650;color:var(--wm-purple)}
 .mini-entry #wfMiniText{flex:1 1 200px}.mini-entry #wfMiniOpen{margin-left:auto}
 @media(max-width:760px){.topbar{height:58px;padding:0 12px}.workspace main{padding:15px 13px calc(72px + env(safe-area-inset-bottom,0px))}.mini-entry #wfMiniOpen{width:100%;text-align:center}.sidebar{padding-top:calc(19px + env(safe-area-inset-top,0px))}}
+
+/* Keep a person's identity attached to their shifts while the week scrolls. */
+.wf-shared-week-table .data-table {border-collapse:separate;border-spacing:0}
+.wf-shared-week-table th:first-child {position:sticky;left:0;z-index:1;max-width:clamp(100px,30vw,180px);white-space:normal;overflow-wrap:anywhere;box-shadow:1px 0 #dde8ea}
+.wf-shared-week-table tbody th {background:#fff;color:#355460;border-top:1px solid #eef2f3}
+.wf-shared-week-table:focus-visible {outline:2px solid #166e61;outline-offset:2px}
