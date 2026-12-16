@@ -865,16 +865,23 @@ test('availability defaults follow the displayed schedule date, not a stale or i
 });
 
 test('availability rejects impossible intervals before trial or signed write but accepts an explicit overnight interval',async()=>{
+ const self=src.slice(src.indexOf('function wfAvailabilitySelf('),src.indexOf('function showAvailability('));
  const start=src.indexOf('const extraNames=new Set'),end=src.indexOf('function showExtraForm(',start);
  for(const mode of ['real','demo']){
   const writes=[];
-  const ctx=vm.createContext({app:{mode,token:'fixture',tenantId:'qa'},action:()=>{throw Error('wrong action');},
+  const ctx=vm.createContext({app:{mode,token:'fixture',tenantId:'qa',user:{id:'account'},data:{members:[{id:'qa-user',user_id:'account',tenant_id:'qa',status:'active'}]}},action:()=>{throw Error('wrong action');},
    wfWorkspaceScope:()=> 'qa',demo:(name,data)=>writes.push([name,data]),call:(url,method,data)=>{writes.push([url,method,data]);return [{...data,id:'ffffffff-1111-4222-8333-444444444444',status:'pending'}];},
    reload:()=>{},banner:()=>{},closeModal:()=>{}});
-  new vm.Script(src.slice(start,end)).runInContext(ctx);
+  new vm.Script(self+src.slice(start,end)).runInContext(ctx);
   const submit=(ends_at)=>ctx.action('availability',{member_id:'qa-user',starts_at:'2026-12-23T14:00:00.000Z',ends_at,available:true});
   for(const bad of [undefined,'invalid','2026-12-23T13:59:00.000Z','2026-12-23T14:00:00.000Z']){
    await assert.rejects(submit(bad),/時段結束時間必須晚於開始時間/);
+  }
+  if(mode==='real'){
+   await assert.rejects(ctx.action('availability',{member_id:'old-member'}),/在職身分已變更/);
+   ctx.app.data.members[0].status='inactive';
+   await assert.rejects(submit('2026-12-23T19:00:00.000Z'),/在職身分已變更/);
+   ctx.app.data.members[0].status='active';
   }
   assert.equal(writes.length,0);
   await submit('2026-12-23T19:00:00.000Z');

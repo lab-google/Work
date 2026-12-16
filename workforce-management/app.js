@@ -2154,6 +2154,8 @@ action=async function(name,data,submitForm=null){
  if(!extraNames.has(name))return baseAction(name,data);
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
  if(name==='availability'){
+  if(app.mode==='real'&&(!data.member_id||data.member_id!==wfAvailabilitySelf()?.id))
+   throw Error('登入或在職身分已變更，請重新開啟可排班時段表單');
   const start=Date.parse(data.starts_at),end=Date.parse(data.ends_at);
   if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)throw Error('時段結束時間必須晚於開始時間');
  }
@@ -2311,13 +2313,20 @@ action=async function(name,data,submitForm=null){
  }
 };
 function showExtraForm(title,name,fields,submit){openModal(title,modalForm(name,fields,submit));}
+function wfAvailabilitySelf(){
+ const user=app.user?.id,tenant=app.tenantId;
+ if(!user||!tenant)return null;
+ const matches=(app.data?.members||[]).filter(m=>m.user_id===user&&m.tenant_id===tenant&&m.status==='active');
+ return matches.length===1&&matches[0].id?matches[0]:null;
+}
 function showAvailability(){
  const selected=app.tab==='schedule'?(wfScheduleMonthFocus()||app.date):'';
  const day=wfValidWeeklyDate(selected)?selected:today();
+ const self=app.mode==='real'?wfAvailabilitySelf():null;
+ if(app.mode==='real'&&!self)throw Error('目前企業沒有可確認的在職本人帳號，無法提供可排班時段');
  showExtraForm('提供可排班時段','availability',[
-  {name:'member_id',label:'員工',html:app.mode==='demo'?memberFilter(getSelected()):
-   '<select name="member_id" required><option value="'+esc((app.data?.members||[]).find(m=>m.user_id===app.user?.id)?.id||'')+'">'+
-   esc((app.data?.members||[]).find(m=>m.user_id===app.user?.id)?.display_name||'本人')+'</option></select>'},
+  {name:'member_id',label:'員工',html:self?'<select id="member_id" name="member_id" required><option value="'+esc(self.id)+'">'+
+   esc(self.display_name||'本人')+'</option></select>':memberFilter(getSelected())},
   {name:'available',label:'狀態',html:selectField('available','<option value="true">可上班</option><option value="false">不可上班／排休</option>')},
   {name:'starts_at',label:'開始',html:input('starts_at','datetime-local',day+'T09:00')},
   {name:'ends_at',label:'結束',html:input('ends_at','datetime-local',day+'T18:00')},
