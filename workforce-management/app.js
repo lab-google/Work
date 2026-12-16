@@ -3716,8 +3716,9 @@ function wfAttendanceCaseItems(period=wfTrialAttendanceCasePeriod()){
  });
 }
 async function wfLoadAttendanceCases(){
- const result={key:wfAttendanceCaseKey(),data:app.data,rows:null,error:null};
  if(app.mode!=='real'||app.tab!=='anomalies'||!app.user?.id||!app.token||!app.tenantId||!app.data)return;
+ if(wfAttendanceResult()?.loading)return;
+ const result={key:wfAttendanceCaseKey(),data:app.data,rows:null,error:null,loading:true};
  wfAttendanceCaseSearch=result;
  const tenant=app.tenantId,user=app.user.id,acting=role();
  const current=()=>wfAttendanceResult()===result;
@@ -3726,6 +3727,7 @@ async function wfLoadAttendanceCases(){
  try{
   const {begin,end}=wfAttendanceCaseDates(app.anomalyFrom,app.anomalyThrough);
   const own=await wfVerifyScopedScheduleRole(tenant,user,acting,check,'出勤異常');
+  check();
   await call('/rest/v1/rpc/wm_refresh_attendance','POST',{p_tenant:tenant,p_from:app.anomalyFrom,p_to:app.anomalyThrough},app.token);check();
   const params=new URLSearchParams({tenant_id:'eq.'+tenant,'shift.tenant_id':'eq.'+tenant,
    'shift.and':'(starts_at.gte.'+begin+',starts_at.lt.'+end+')'});
@@ -3745,6 +3747,7 @@ async function wfLoadAttendanceCases(){
   if(confirmed.id!==own.id)throw Error('出勤異常查閱身分已變更，請重新查詢');
   result.rows=rows.sort((a,b)=>Date.parse(b.expected_at)-Date.parse(a.expected_at)||a.id.localeCompare(b.id));
  }catch(err){if(current())result.error=err.message;}
+ finally{result.loading=false;}
  if(current())render();
 }
 function wfOwnOpenAnomaly(id){
