@@ -7289,10 +7289,16 @@ document.addEventListener('click',event=>{
     wfShowLeaveAmendDecision(button.dataset.id,button.dataset.ok==='true');
  }catch(err){banner(err.message||'操作失敗',true);}
 });
+const wfLeaveAmendFlights=new WeakSet();
 $('overlay').addEventListener('submit',async event=>{
  const form=event.target;
  if(!['wf_leave_amend_request','wf_leave_amend_review'].includes(form?.dataset?.form))return;
  event.preventDefault();event.stopImmediatePropagation();
+ if(wfLeaveAmendFlights.has(form))return;
+ const scope=wfWorkspaceScope();
+ const current=()=>wfWorkspaceScope()===scope&&$('overlay').contains(form);
+ if(!current())return;
+ wfLeaveAmendFlights.add(form);
  const submit=form.querySelector('button[type="submit"]');if(submit)submit.disabled=true;
  try{
   if(app.mode!=='real'||!app.token)throw Error('請先登入企業帳號');
@@ -7304,8 +7310,22 @@ $('overlay').addEventListener('submit',async event=>{
    await call('/rest/v1/rpc/wm_review_leave_amendment','POST',{
     p_amendment:values.p_amendment,p_approved:values.p_approved==='true',p_note:values.p_note},app.token);
   }
-  closeModal();await reload(true);banner('已由資料庫保存，請依簽核結果查看是否生效');
- }catch(err){banner(err.message||'操作失敗',true);if(submit)submit.disabled=false;}
+ }catch(err){
+  wfLeaveAmendFlights.delete(form);
+  if(current()){banner(err.message||'操作失敗',true);if(submit)submit.disabled=false;}
+  return;
+ }
+ if(!current())return;
+ closeModal();
+ const refreshWarning='已保存，但畫面未能更新；請重新載入確認，無須再送出。';
+ try{await reload(true);}catch{
+  if(wfWorkspaceScope()===scope)banner(refreshWarning,true);
+  return;
+ }
+ if(wfWorkspaceScope()===scope){
+  const syncFailed=!!$('appContent').querySelector('#retryLoad');
+  banner(syncFailed?refreshWarning:'已由資料庫保存，請依簽核結果查看是否生效',syncFailed);
+ }
 },true);
 
 
