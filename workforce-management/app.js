@@ -606,7 +606,7 @@ function schedule(){
   '<button class="btn" data-action="prevWeek">上'+stepLabel+'</button>'+
   '<button class="btn" data-action="nextWeek">下'+stepLabel+'</button><button class="btn" data-action="todayWeek">今天</button></div>'+
   (calendarReady?grid:wfPeriodCalendarNotice(current))+'</div>'+
-  (calendarReady?'<div id="wfScheduleDetails">'+panel(details,
+  (calendarReady?'<div id="wfScheduleDetails" tabindex="-1">'+panel(details,
    (view==='month'?'<p class="muted" role="status">'+(focus?'該日 ':'本月 ')+shown.length+' 筆班次</p>':'')+
    (view==='month'?wfScheduleMonthTable(rows):table(['員工','分店','開始','結束','狀態','操作'],rows.map(tr))),header)+'</div>':'');
  if(signedScope&&!current)void wfLoadPeriodCalendar();
@@ -4565,7 +4565,9 @@ function dateCard(day,view,shifts,weekday,focus){
    ' data-shift-id="'+esc(x.id)+'"><b>'+personLabel(x.member_id)+'</b>'+wfScheduleCardTime(x)+
    '<div class="muted">'+(view==='week'?esc(branch(x.branch_id)?.name||'')+' · ':'')+
    esc(x.status==='draft'?'草稿':'已發布')+'</div></div>').join('')+
-  (shifts.length>limit?'<small>另 '+(shifts.length-limit)+' 筆</small>':'')+
+  (shifts.length>limit?(view==='day'
+   ?'<a class="btn small" href="#wfScheduleDetails">查看其餘 '+(shifts.length-limit)+' 筆班次</a>'
+   :'<small>另 '+(shifts.length-limit)+' 筆</small>'):'')+
   (!shifts.length&&!padding?'<small class="muted">無班次</small>':'')+(compact?'</div>':'')+'</div>';
 }
 $('appContent').addEventListener('change',e=>{
