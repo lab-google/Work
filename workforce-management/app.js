@@ -4371,9 +4371,13 @@ async function wfRunStaffingCoverage(){
   if(windows.length){
    const left=new Date(Math.min(...windows.map(w=>w.start))).toISOString();
    const right=new Date(Math.max(...windows.map(w=>w.end))).toISOString();
+   const overlaps=row=>{
+    const start=Date.parse(row.starts_at),end=Date.parse(row.ends_at);
+    return Number.isFinite(start)&&Number.isFinite(end)&&start<end&&start<Date.parse(right)&&end>Date.parse(left);
+   };
    const shifts=await page('wm_shifts',{select:'id,tenant_id,branch_id,member_id,status,starts_at,ends_at',
     branch_id:'eq.'+branch.id,status:'eq.published',starts_at:'lt.'+right,ends_at:'gt.'+left});
-   if(shifts.some(s=>s.branch_id!==branch.id||s.status!=='published'||!s.member_id))
+   if(shifts.some(s=>s.branch_id!==branch.id||s.status!=='published'||!s.member_id||!overlaps(s)))
     throw Error('已發布班表不符合查詢範圍');
    const members=[...new Set(shifts.map(s=>s.member_id))];
    if(members.some(id=>!/^[a-f0-9-]{36}$/i.test(id)))throw Error('班表人員範圍無法確認');
@@ -4385,7 +4389,7 @@ async function wfRunStaffingCoverage(){
      throw Error('分店人員資料不完整，未產生人力統計');
     const approved=await page('wm_requests',{select:'id,tenant_id,member_id,kind,status,starts_at,ends_at',
      member_id:selected,kind:'eq.leave',status:'eq.approved',starts_at:'lt.'+right,ends_at:'gt.'+left});
-    if(approved.some(x=>!membership.has(x.member_id)||x.kind!=='leave'||x.status!=='approved'))
+    if(approved.some(x=>!membership.has(x.member_id)||x.kind!=='leave'||x.status!=='approved'||!overlaps(x)))
      throw Error('核准請假不符合查詢範圍');
     leaves.push(...approved);
     if(leaves.length>5000)throw Error('核准請假超過 5,000 筆，請縮小排班檢視');

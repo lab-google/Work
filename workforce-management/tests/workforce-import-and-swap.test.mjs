@@ -913,3 +913,22 @@ test('leave balance receipt cannot display a remaining amount that contradicts i
  assert.throws(()=>validate([{...row,granted_hours:1e308,carryover_hours:1e308}],on),/假額/);
  assert.equal(validate([{...row,approved_hours:1,remaining_hours:0}],on)[0].remaining_hours,0);
 });
+
+test('staffing rejects shift or approved leave receipts wholly outside the requested interval',async()=>{
+ for(const kind of ['shift','leave']){
+  let f;
+  const inside=staffingSpan(draftId(3),'2026-03-29T21:30:00+08:00','2026-03-30T06:00:00+08:00');
+  const outside=staffingSpan(draftId(3),'2026-03-30T01:00:00+08:00','2026-03-30T02:00:00+08:00');
+  f=staffingFixture({answer:(table,q)=>{
+   if(q.getAll('id').some(x=>x.startsWith('gt.')))return [];
+   if(table==='wm_members'&&q.has('user_id'))return [{id:draftId(1),tenant_id:f.tenant,user_id:f.user,status:'active',role:'owner'}];
+   if(table==='wm_staffing_requirements')return [{...staffingRule,id:draftId(2),tenant_id:f.tenant,branch_id:f.branch}];
+   if(table==='wm_shifts')return [{...(kind==='shift'?outside:inside),id:draftId(4),tenant_id:f.tenant,branch_id:f.branch,status:'published'}];
+   if(table==='wm_members')return [{id:draftId(3),tenant_id:f.tenant}];
+   if(table==='wm_requests')return [{...outside,id:draftId(5),tenant_id:f.tenant,kind:'leave',status:'approved'}];
+   throw Error('unexpected query '+table);
+  }});
+  await assert.rejects(f.helpers.wfRunStaffingCoverage(),/不符合查詢範圍/);
+  assert.equal(f.helpers.value(),null);
+ }
+});
