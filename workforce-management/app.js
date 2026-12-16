@@ -2193,6 +2193,20 @@ function wfAvailabilityReceipt(result,tenant,payload){
        row.available!==payload.available||Date.parse(row.starts_at)!==Date.parse(payload.starts_at)||
        Date.parse(row.ends_at)!==Date.parse(payload.ends_at));
 }
+function wfPeriodAdjustmentPayload(data){
+ const input=String(data.minutes_delta??'').trim(),minutes=Number(input);
+ const reason=String(data.reason??'').trim(),length=Array.from(reason).length;
+ if(!/^-?\d+$/.test(input)||!Number.isSafeInteger(minutes)||minutes===0||Math.abs(minutes)>43200)
+  throw Error('請輸入正負 43,200 以內且非零的整數分鐘。');
+ if(length<3||length>500)throw Error('更正原因請填寫 3 至 500 字。');
+ return {...data,minutes_delta:minutes,reason};
+}
+function wfAssertPeriodAdjustmentReceipt(result,closure){
+ const id=result?.adjustment_id;
+ if(result?.closure_id!==closure||typeof id!=='string'||!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)||
+    id==='00000000-0000-0000-0000-000000000000')
+  throw Error('無法確認月結更正已儲存，請先重新查詢原月份，不要直接重送。');
+}
 const baseAction=action;
 action=async function(name,data,submitForm=null){
  if(!extraNames.has(name))return baseAction(name,data);
@@ -2222,6 +2236,7 @@ action=async function(name,data,submitForm=null){
   const p=wfPeriodState();
   if(p.kind!=='closed'||p.closure.id!==data.closure_id||!Array.isArray(p.adjustments)||
     wfPeriodFormScope!==[wfWorkspaceScope(),app.monthSelected,p.closure.id].join('|'))throw Error('月結或企業已變更，請重新開啟更正表單');
+  data=wfPeriodAdjustmentPayload(data);
  }
  if(name==='attendance_resolve'&&app.mode==='real'&&(!wfAttendanceCaseForm||!manager()||
    wfAttendanceCaseForm.result!==wfAttendanceResult()||wfAttendanceCaseForm.id!==data.id||
@@ -2286,7 +2301,10 @@ action=async function(name,data,submitForm=null){
    else if(name==='withdraw')result=await wfWithdrawRequestReceipt(data.id,withdrawScope,()=>rpc('wm_withdraw_request',{p_request:data.id}));
    else if(name==='month_report')result=await rpc('wm_month_report',{p_tenant:tenant_id,p_year:Number(data.year),p_month:Number(data.month)});
    else if(name==='month_close')result=await rpc('wm_close_month',{p_tenant:tenant_id,p_year:Number(data.year),p_month:Number(data.month)});
-   else if(name==='period_adjustment')result=await rpc('wm_adjust_closed_month',{p_close_id:data.closure_id,p_member_id:data.member_id,p_minutes:Number(data.minutes_delta),p_reason:data.reason});
+   else if(name==='period_adjustment'){
+    result=await rpc('wm_adjust_closed_month',{p_close_id:data.closure_id,p_member_id:data.member_id,p_minutes:data.minutes_delta,p_reason:data.reason});
+    wfAssertPeriodAdjustmentReceipt(result,data.closure_id);
+   }
    else if(name==='copy_week')result=await rpc('wm_copy_week',{p_tenant:tenant_id,p_week_start:data.week_start});
    else if(name==='employee_import')result=await rpc('wm_import_employees',{p_tenant:tenant_id,p_rows:data.rows});
    else if(name==='auto_draft')result=await rpc('wm_insert_draft_schedule',{p_tenant:tenant_id,p_assignments:data.assignments});
@@ -2637,7 +2655,7 @@ function showPeriodAdjustment(id){
  showExtraForm('月結更正單','period_adjustment',[
   {name:'closure_id',label:'月結 ID',html:'<input id="closure_id" name="closure_id" value="'+esc(id)+'" readonly>'},
   {name:'member_id',label:'員工',html:memberFilter(getSelected())},
-  {name:'minutes_delta',label:'調整分鐘（可為負數）',html:input('minutes_delta','number','30','min="-43200" max="43200"')},
+  {name:'minutes_delta',label:'調整分鐘（可正可負，不可為零）',html:input('minutes_delta','number','30','min="-43200" max="43200"')},
   {name:'reason',label:'更正原因',wide:true,html:'<textarea id="reason" name="reason" minlength="3" maxlength="500" required></textarea>'}
  ],'確認新增更正');
 }
