@@ -609,7 +609,7 @@ export async function runAdminFeatureAcceptance({browser,account,company,foreign
    await chartEdit.click();
    await form.getByText(note,{exact:true}).waitFor();
    assert.deepEqual(await readOptions(),tableOptions);
-   const group=form.locator('.field').filter({has:field});
+   const group=form.locator('.field').filter({has:p.locator('#p_department')});
    await shot('22-admin-department-home-branch',{target:group,mask:[field]});
    await form.getByRole('button',{name:'取消'}).click();
    assert.deepEqual(guard.blocked,[],'Organization parity is read-only');

@@ -934,19 +934,35 @@ function wfChangeHistoryCriteria(patch){
 async function wfOpenHistoryReason(id){
  const currentPage=wfRequestHistoryPage(),r=currentPage?.rows.find(row=>row.id===id);
  if(!r)throw Error('請在已查詢的申請中選擇紀錄');
- openModal('申請說明','<p id="wfHistoryReason" role="status">正在載入申請說明…</p>');
- const body=$('wfHistoryReason');
+ openModal('申請說明','<p id="wfHistoryReason" role="status" tabindex="-1"></p>'+
+  '<button type="button" class="btn" id="wfHistoryReasonRetry" hidden>重新載入說明</button>');
+ const body=$('wfHistoryReason'),retry=$('wfHistoryReasonRetry');
  const live=()=>body?.isConnected&&$('wfHistoryReason')===body&&wfRequestHistoryPage()===currentPage;
- try{
-  const filters=wfRequestHistoryParams(currentPage.criteria,currentPage.member);
-  filters.set('id','eq.'+id);filters.set('select','id,tenant_id,member_id,kind,created_at,reason');filters.set('limit','2');
-  const data=await query('wm_requests',filters.toString());
-  if(!live())return;
-  const row=Array.isArray(data)&&data.length===1?data[0]:null;
-  if(!row||row.id!==id||row.tenant_id!==r.tenant_id||row.member_id!==r.member_id||row.kind!==r.kind||row.created_at!==r.created_at)
-   throw Error('查不到已授權的這筆申請');
-  body.textContent=row.reason||'此筆申請沒有說明。';
- }catch{if(live())body.textContent='無法讀取申請說明，請重新查詢。';}
+ let busy=false;
+ async function load(){
+  if(!live()||busy)return;
+  busy=true;retry.disabled=true;
+  body.textContent='正在載入申請說明…';
+  try{
+   const filters=wfRequestHistoryParams(currentPage.criteria,currentPage.member);
+   filters.set('id','eq.'+id);filters.set('select','id,tenant_id,member_id,kind,created_at,reason');filters.set('limit','2');
+   const data=await query('wm_requests',filters.toString());
+   if(!live())return;
+   const row=Array.isArray(data)&&data.length===1?data[0]:null;
+   if(!row||row.id!==id||row.tenant_id!==r.tenant_id||row.member_id!==r.member_id||row.kind!==r.kind||row.created_at!==r.created_at)
+    throw Error('查不到已授權的這筆申請');
+   body.textContent=row.reason||'此筆申請沒有說明。';
+   if(!retry.hidden)body.focus();
+   retry.hidden=true;
+  }catch{
+   if(live()){
+    body.textContent='無法讀取申請說明。';
+    retry.disabled=false;retry.hidden=false;retry.focus();
+   }
+  }finally{busy=false;}
+ }
+ retry.addEventListener('click',load);
+ await load();
 }
 // The existing recent-panel action stays unchanged. Only fill the gap for older
 // own pending requests that are present in a freshly scoped history page.

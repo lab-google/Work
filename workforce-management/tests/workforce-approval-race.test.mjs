@@ -116,7 +116,8 @@ function timelineFixture({review=false,own=true,read,count,seed=true,confirmWith
  const request={id:timelineRequest,tenant_id:timelineTenant,member_id:timelineMember,kind:'leave',status:'approved',created_at:'2026-12-01T01:00:00+00:00',starts_at:'2026-12-04T00:00:00+00:00',ends_at:'2026-12-04T04:00:00+00:00'};
  const app={mode:'real',token:'fixture',tenantId:timelineTenant,user:{id:user},tab:review?'approvals':'requests',
   data:{members:own?[{id:timelineMember,tenant_id:timelineTenant,user_id:user,status:'active'}]:[],requests:[request]}};
- const body={isConnected:true,textContent:'',innerHTML:''};
+ const body={isConnected:true,textContent:'',innerHTML:'',focus(){this.focused=true;}};
+ const retry={hidden:true,disabled:false,focus(){this.focused=true;},addEventListener(type,fn){assert.equal(type,'click');this.click=fn;}};
  const calls=[],countCalls=[],sent=[],confirmations=[];let generation=0;
  const ctx=vm.createContext({
   app,URLSearchParams,wfWorkspaceScope:()=>app.tenantId+'|'+app.user.id+'|'+generation,wfCanReview:id=>review&&id===timelineMember,
@@ -127,7 +128,7 @@ function timelineFixture({review=false,own=true,read,count,seed=true,confirmWith
   call:async(url,method)=>{assert.equal(method,'HEAD');const q=new URLSearchParams(url.split('?')[1]);countCalls.push(q);
    return count?.(q)??1;},
   status:String,esc:String,taiStamp:String,table:(_headers,rows)=>rows.join(''),tr:cells=>cells.join('|'),
-  openModal:()=>{},$:()=>body,
+  openModal:()=>{},$:id=>id==='wfHistoryReasonRetry'?retry:body,
   query:async(name,url)=>{
    const q=new URLSearchParams(url);calls.push([name,q]);
    if(q.get('id')?.startsWith('gt.'))return [];
@@ -147,7 +148,7 @@ function timelineFixture({review=false,own=true,read,count,seed=true,confirmWith
   ctx.fixtureRequest=request;ctx.fixtureMember=timelineMember;
   vm.runInContext("wfHistoryState={key:wfRequestHistoryKey(),criteria:wfHistoryCriteria(),data:app.data,status:'ready',rows:[fixtureRequest],member:fixtureMember,counts:{leave:1},cursors:[],more:false};",ctx);
  }
- return {ctx,app,calls,body,request,countCalls,sent,confirmations,scopeChanged:()=>{generation++;}};
+ return {ctx,app,calls,body,retry,request,countCalls,sent,confirmations,scopeChanged:()=>{generation++;}};
 }
 
 test('authorized reviewer receives exact records, same-time stage before final, and no wire actor or notes',async()=>{
@@ -417,4 +418,36 @@ test('swap filter retrieves only the permitted worker swaps and reports its sepa
  assert.equal(page.counts.swap,1);assert.equal(page.counts.correction,1);assert.equal(page.counts.all,2);
  assert.match(f.ctx.wfHistoryFiltersMarkup(page),/data-kind="swap" aria-pressed="true"[^>]*>換班 <span>1<\/span>/);
  assert.equal(f.countCalls.length,5);
+});
+
+test('history explanation retries the exact selected application, suppresses double reads, and ignores late results',async()=>{
+ let reads=0,release;
+ const f=timelineFixture({read:(_table,_q,row)=>{
+  if(++reads===1)return Promise.reject(Error('temporary outage'));
+  if(reads===2)return new Promise(r=>{release=()=>r([{...row,reason:'隔離說明'}]);});
+  throw Error('unexpected duplicate request');
+ }});
+ await f.ctx.wfOpenHistoryReason(timelineRequest);
+ assert.equal(f.retry.hidden,false);
+ assert.equal(f.retry.focused,true);
+ const pending=f.retry.click();
+ assert.equal(f.retry.disabled,true);
+ await f.retry.click();
+ assert.equal(reads,2);
+ release();await pending;
+ assert.equal(f.body.textContent,'隔離說明');
+ assert.equal(f.body.focused,true);
+ assert.equal(f.retry.hidden,true);
+ assert.ok(f.calls.every(([,q])=>q.get('id')==='eq.'+timelineRequest));
+
+ let resume,attempts=0;
+ const stale=timelineFixture({read:(_table,_q,row)=>++attempts===1?Promise.reject(Error('temporary outage')):
+  new Promise(r=>{resume=()=>r([{...row,reason:'舊頁面私人說明'}]);})});
+ await stale.ctx.wfOpenHistoryReason(timelineRequest);
+ const late=stale.retry.click();
+ stale.ctx.wfChangeHistoryCriteria({type:'overtime'});
+ resume();await late;
+ assert.doesNotMatch(stale.body.textContent,/私人/);
+ await stale.retry.click();
+ assert.equal(attempts,2);
 });
