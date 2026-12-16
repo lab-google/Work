@@ -4996,17 +4996,42 @@ document.addEventListener('click',e=>{
 /* HR-ORG-03: explicitly authorized cross-store support period. */
 extraNames.add('assign_branch');
 const beforeCrossShopEmployees=employees;
+const wfBranchSupportPageSize=100;
+let wfBranchSupportPage=null;
 employees=function(){
  beforeCrossShopEmployees();
- const canAssign=manager(),rows=(app.data?.memberBranches||[]).slice(0,100).map(a=>tr([
+ const canAssign=manager(),source=app.data?.memberBranches||[],scope=wfWorkspaceScope();
+ const pageCount=Math.max(1,Math.ceil(source.length/wfBranchSupportPageSize));
+ const page=wfBranchSupportPage?.scope===scope&&wfBranchSupportPage.snapshot===app.data
+  ?Math.min(wfBranchSupportPage.page,pageCount-1):0;
+ const start=page*wfBranchSupportPageSize;
+ const rows=source.slice(start,start+wfBranchSupportPageSize).map(a=>tr([
   personLabel(a.member_id),esc(branch(a.branch_id)?.name||'—'),
   esc(a.active_from),esc(a.active_until||'無設定期限')]));
  $('appContent').insertAdjacentHTML('beforeend',
   panel('員工跨店支援授權',
    '<div class="notice">只有已經被主管指派支援該門市的在職員工，才能建立跨店班次。職務與排班日期仍須符合企業規則。</div>'+
-   table(['員工','獲授權支援的門市','生效日','結束日'],rows),
+   table(['員工','獲授權支援的門市','生效日','結束日'],rows)+
+   (pageCount>1?'<div class="toolbar" aria-label="跨店授權分頁">'+
+    '<button type="button" class="btn small" data-wf-branch-support-step="-1" '+(!page?'disabled':'')+'>上一頁授權</button>'+
+    '<span role="status">第 '+(page+1)+'／'+pageCount+' 頁（本次載入 '+source.length+' 筆）</span>'+
+    '<button type="button" class="btn small" data-wf-branch-support-step="1" '+(page===pageCount-1?'disabled':'')+'>下一頁授權</button></div>':''),
    canAssign?'<button class="btn small" data-extra="showBranchSupport">新增跨店支援</button>':''));
 };
+$('appContent').addEventListener('click',e=>{
+ const button=e.target.closest('button[data-wf-branch-support-step]');
+ if(!button||button.disabled||app.tab!=='employees')return;
+ const scope=wfWorkspaceScope(),snapshot=app.data;
+ const page=wfBranchSupportPage?.scope===scope&&wfBranchSupportPage.snapshot===snapshot?wfBranchSupportPage.page:0;
+ const step=Number(button.dataset.wfBranchSupportStep),next=page+step;
+ const total=(snapshot?.memberBranches||[]).length;
+ if(![-1,1].includes(step)||next<0||next*wfBranchSupportPageSize>=total)return;
+ wfBranchSupportPage={scope,snapshot,page:next};
+ render();
+ const selector='[data-wf-branch-support-step="'+step+'"]';
+ const nextButton=$('appContent').querySelector(selector);
+ (nextButton&&!nextButton.disabled?nextButton:$('appContent').querySelector('[data-wf-branch-support-step="'+(-step)+'"]'))?.focus({preventScroll:true});
+});
 const wfBranchSupportDateError='結束日期不能早於開始日期。';
 function wfBranchSupportOptions(){
  const belongs=x=>app.mode==='demo'||x.tenant_id===app.tenantId;
