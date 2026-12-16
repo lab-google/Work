@@ -125,7 +125,7 @@ function leavePolicyFormFixture(){
  vm.runInContext(part('function taiDay(','function status(')+
   part('const wfBuiltinLeaveChoices=',"function showRequest("),env);
  env.fixtureForm=form;
- vm.runInContext('wfLeaveFormScopes.set(fixtureForm,wfWorkspaceScope());',env);
+ vm.runInContext('wfRequestFormScopes.set(fixtureForm,wfWorkspaceScope());',env);
  const policy=(kind,day,label,is_active,tenant=app.tenantId)=>({tenant_id:tenant,leave_kind:kind,effective_from:day,label,is_active});
  return {env,app,fields,form,status,policy,changeScope:()=>{scope='test-tenant|user-b|1';}};
 }
@@ -942,3 +942,18 @@ test('Schedule cards show the actual Taiwan end date for overnight and cross-yea
 });
 
 import "./workforce-shared-schedule-receipt.test.mjs";
+
+test('leave, overtime and correction drafts share the same pre-submit workspace guard',()=>{
+ const f=leavePolicyFormFixture();
+ for(const kind of ['leave','overtime','correction']){
+  f.form.dataset={form:'request',requestKind:kind};
+  assert.doesNotThrow(()=>f.env.wfCheckRequestFormScope(f.form));
+ }
+ f.changeScope();
+ for(const kind of ['leave','overtime','correction']){
+  f.form.dataset={form:'request',requestKind:kind};
+  assert.throws(()=>f.env.wfCheckRequestFormScope(f.form),/請重新開啟申請/);
+ }
+ assert.match(src,/if\(form.dataset.form==='request'\)\{\s*wfCheckRequestFormScope\(form\);/);
+ assert.match(src,/querySelector\('form\[data-form="request"\]'\)[\s\S]*?wfRequestFormScopes.set\(form,wfWorkspaceScope\(\)\)/);
+});

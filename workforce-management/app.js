@@ -1228,7 +1228,7 @@ const REQUEST_KINDS={
  correction:{title:'補卡申請',action:'送出補卡申請',start:'出勤區間開始時間',end:'出勤區間結束時間',reason:'補卡原因'}
 };
 const wfBuiltinLeaveChoices=[['annual','特休'],['sick','病假'],['personal','事假'],['other','其他假']];
-const wfLeaveFormScopes=new WeakMap();
+const wfRequestFormScopes=new WeakMap();
 function wfLeaveStartDay(local){
  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local||''))return '';
  try{
@@ -1257,7 +1257,7 @@ function wfLeavePolicyOptionsHtml(options){
 function wfRefreshLeavePolicyChoices(form){
  const date=form.elements.starts_at?.value,select=form.elements.leave_kind;
  if(!select)return;
- const day=wfLeaveStartDay(date),before=select.value,scope=wfLeaveFormScopes.get(form);
+ const day=wfLeaveStartDay(date),before=select.value,scope=wfRequestFormScopes.get(form);
  const live=scope===wfWorkspaceScope();
  const options=live?wfLeavePolicyOptions(day):[];
  const keep=options.some(([kind])=>kind===before);
@@ -1269,8 +1269,11 @@ function wfRefreshLeavePolicyChoices(form){
   !options.length?'這個日期沒有可確認的假別，請更新資料或詢問人資。':
   '依台灣請假起日 '+day+' 列出假別；實際額度仍由送出時確認。';
 }
+function wfCheckRequestFormScope(form){
+ if(wfRequestFormScopes.get(form)!==wfWorkspaceScope())throw Error('企業或登入已變更，請重新開啟申請');
+}
 function wfCheckLeavePolicyChoice(form,local,selected){
- if(wfLeaveFormScopes.get(form)!==wfWorkspaceScope())throw Error('企業或登入已變更，請重新開啟申請');
+ wfCheckRequestFormScope(form);
  if(!wfLeavePolicyOptions(wfLeaveStartDay(local)).some(([kind])=>kind===selected)){
   wfRefreshLeavePolicyChoices(form);
   throw Error('請先依這個開始日期選擇有效假別');
@@ -1304,11 +1307,13 @@ function showRequest(requestKind='leave',missing=null){
    '</time>。這不是實際打卡時間；請自行填寫真實出勤區間與原因。</p>':'')+
   '<div class="form-grid">'+formFields(fields)+'</div>'+tip+
   '<div class="modal-actions"><button type="button" class="btn" data-action="closeModal">取消</button><button type="submit" class="btn primary">'+esc(config.action)+'</button></div></form>';
- openModal(config.title,body);updateRequestDuration();
- if(requestKind==='leave'){
-  const form=$('overlay')?.querySelector('form[data-request-kind="leave"]');
-  if(form?.elements){wfLeaveFormScopes.set(form,wfWorkspaceScope());wfRefreshLeavePolicyChoices(form);}
+ openModal(config.title,body);
+ const form=$('overlay')?.querySelector('form[data-form="request"]');
+ if(form?.elements){
+  wfRequestFormScopes.set(form,wfWorkspaceScope());
+  if(requestKind==='leave')wfRefreshLeavePolicyChoices(form);
  }
+ updateRequestDuration();
 }
 // Use the same +08:00 instants as the existing overtime payload, never device DST.
 function wfOvertimeWindow(startLocal,endLocal){
@@ -1776,7 +1781,10 @@ $('overlay').addEventListener('submit',async e=>{
   }else if(form.dataset.form==='request_rejection'){
    await wfReviewRequest(f.request_id,false,f.note,form);
   }else{
-   if(form.dataset.form==='request'&&form.dataset.requestKind==='leave')wfCheckLeavePolicyChoice(form,f.starts_at,f.leave_kind);
+   if(form.dataset.form==='request'){
+    wfCheckRequestFormScope(form);
+    if(form.dataset.requestKind==='leave')wfCheckLeavePolicyChoice(form,f.starts_at,f.leave_kind);
+   }
    const overtime=form.dataset.form==='request'&&form.dataset.requestKind==='overtime'?wfOvertimeWindow(f.starts_at,f.ends_at):null;
    if(overtime){
     f.starts_at=overtime.startIso;f.ends_at=overtime.endIso;
