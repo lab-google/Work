@@ -41,9 +41,10 @@ test('day and month cards show overflow from the scoped visible shift set',()=>{
  const one=f.env.dateCard('2027-01-20','day',many,0);
  const month=f.env.dateCard('2027-01-20','month',many,0);
  assert.equal((one.match(/data-shift-id=/g)||[]).length,50);
- assert.match(one,/另 1 筆/);
+ assert.match(one,/<a[^>]+href="#wfScheduleDetails"[^>]*>查看其餘 1 筆班次<\/a>/);
  assert.equal((month.match(/data-shift-id=/g)||[]).length,3);
- assert.match(month,/另 48 筆/);
+ assert.match(month,/<small>另 48 筆<\/small>/);
+ assert.doesNotMatch(month,/href="#wfScheduleDetails"/);
 });
 
 test('Failed shift-refresh keeps the old swap form disabled',async()=>{
