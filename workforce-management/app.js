@@ -959,7 +959,7 @@ async function wfOpenHistoryReason(id){
  let busy=false;
  async function load(){
   if(!live()||busy)return;
-  busy=true;retry.disabled=true;
+  busy=true;retry.setAttribute('aria-disabled','true');
   body.textContent='正在載入申請說明…';
   try{
    const filters=wfRequestHistoryParams(currentPage.criteria,currentPage.member);
@@ -970,14 +970,14 @@ async function wfOpenHistoryReason(id){
    if(!row||row.id!==id||row.tenant_id!==r.tenant_id||row.member_id!==r.member_id||row.kind!==r.kind||row.created_at!==r.created_at)
     throw Error('查不到已授權的這筆申請');
    body.textContent=row.reason||'此筆申請沒有說明。';
-   if(!retry.hidden)body.focus();
+   if(!retry.hidden&&document.activeElement===retry)body.focus();
    retry.hidden=true;
   }catch{
    if(live()){
     body.textContent='無法讀取申請說明。';
-    retry.disabled=false;retry.hidden=false;retry.focus();
+    retry.hidden=false;
    }
-  }finally{busy=false;}
+  }finally{busy=false;retry.removeAttribute('aria-disabled');}
  }
  retry.addEventListener('click',load);
  await load();

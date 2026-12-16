@@ -214,3 +214,26 @@ test('raw attendance export rejects nonexistent civil dates before querying',()=
  assert.throws(()=>check('2026-03-02','2026-03-01'),/起訖日期不正確/);
  assert.throws(()=>check('2020-01-01','2025-01-02'),/最多匯出連續五年/);
 });
+
+test('loading historical explanations preserves user focus and hands off a hidden retry',async()=>{
+ const start=source.indexOf('async function wfOpenHistoryReason('),end=source.indexOf('// The existing recent-panel',start);
+ assert.ok(start>=0&&end>start);
+ const fn=source.slice(start,end);
+ const doc={activeElement:null};let load,pending=[];
+ const close={focus(){doc.activeElement=this;}};
+ const body={isConnected:true,focus(){doc.activeElement=this;}};
+ const retry={hidden:true,setAttribute(){},removeAttribute(){},focus(){doc.activeElement=this;},addEventListener(_name,cb){load=cb;}};
+ const row={id:'A',tenant_id:'T',member_id:'M',kind:'leave',created_at:'time',reason:'測試說明'};
+ const page={rows:[row]};
+ const open=new Function('$','openModal','wfRequestHistoryPage','wfRequestHistoryParams','query','document',fn+'\nreturn wfOpenHistoryReason;')(
+  id=>id==='wfHistoryReason'?body:retry,()=>close.focus(),()=>page,()=>new URLSearchParams(),
+  ()=>new Promise((resolve,reject)=>pending.push({resolve,reject})),doc);
+ const initial=open('A');pending.shift().reject(new Error('test'));
+ await initial;assert.equal(doc.activeElement,close);assert.equal(retry.hidden,false);
+ retry.focus();
+ const firstRetry=load();close.focus();pending.shift().resolve([row]);await firstRetry;
+ assert.equal(doc.activeElement,close);assert.equal(retry.hidden,true);
+ const reopen=open('A');pending.shift().reject(new Error('test'));await reopen;
+ retry.focus();const secondRetry=load();pending.shift().resolve([row]);await secondRetry;
+ assert.equal(doc.activeElement,body);assert.equal(retry.hidden,true);
+});
