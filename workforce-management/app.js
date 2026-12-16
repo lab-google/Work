@@ -2678,14 +2678,39 @@ async function showInvite(memberId){
  '<div class="field"><label>邀請網址</label><textarea readonly id="inviteUrl" rows="4">'+esc(href)+'</textarea></div>'+
  '<div class="modal-actions"><button class="btn primary" data-extra="copyInvite">複製邀請連結</button></div>');
 }
+const wfInviteAcceptFlights=new Set();
 async function acceptPendingInvite(){
- const token=new URLSearchParams(location.hash.slice(1)).get('invite');
- if(!token)throw Error('網址沒有邀請憑證');
+ const hash=location.hash,token=new URLSearchParams(hash.slice(1)).get('invite');
+ if(!/^[0-9a-f]{48}$/.test(token||''))throw Error('無效的邀請憑證');
  if(!app.token){showAuth();return;}
- const accepted=await call('/rest/v1/rpc/wm_accept_invite','POST',{p_token:token},app.token);
- history.replaceState(null,'',location.pathname+location.search);
- app.mode='real';app.tenantId=accepted.tenant_id;
- await reload(true);banner('已加入企業：'+accepted.name);
+ const scope=wfWorkspaceScope(),key=scope+'|'+token;
+ const current=()=>wfWorkspaceScope()===scope&&location.hash===hash;
+ if(wfInviteAcceptFlights.has(key))return;
+ wfInviteAcceptFlights.add(key);
+ try{
+  let accepted;
+  try{accepted=await call('/rest/v1/rpc/wm_accept_invite','POST',{p_token:token},app.token);}
+  catch(error){if(current())throw error;return;}
+  if(!current())return;
+  const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s)&&s!=='00000000-0000-0000-0000-000000000000';
+  if(!uuid(accepted?.tenant_id)||!uuid(accepted?.member_id))
+   throw Error('無法確認邀請結果，請先重新載入並查看企業清單，不要直接重送。');
+  history.replaceState(null,'',location.pathname+location.search);
+  wfWorkspaceGeneration++;
+  app.attendanceDetail=null;app.attendanceDetailDraft=null;app.monthPreview=null;app.monthPreviewRun=null;
+  app.data=null;app.focusMember='';app.mode='real';app.tenantId=accepted.tenant_id;
+  const joinedScope=wfWorkspaceScope();
+  $('appContent').innerHTML='<div class="loading">正在讀取新企業資料...</div>';
+  $('pageActions').innerHTML='';
+  try{await reload(true);}catch{
+   if(wfWorkspaceScope()===joinedScope)banner('已接受邀請，但資料尚未載入；請重新整理。',true);
+   return;
+  }
+  if(wfWorkspaceScope()===joinedScope){
+   const failed=!!$('appContent').querySelector('#retryLoad');
+   banner(failed?'已接受邀請，但資料尚未載入；請重新整理。':'已接受員工邀請',failed);
+  }
+ }finally{wfInviteAcceptFlights.delete(key);}
 }
 const originalNoTenant=noTenant;
 noTenant=function(){
