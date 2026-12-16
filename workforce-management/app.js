@@ -1375,7 +1375,7 @@ function csvSave(){
  let report=wfCurrentWeeklyReport();
  if(!report&&app.mode==='demo')return wfQueryWeeklyReport().then(()=>{const ready=wfCurrentWeeklyReport();if(ready)wfDownloadWeeklyCsv(ready);else throw Error('查詢條件已變更，請重新匯出');});
  if(!report)throw Error('請先查詢目前企業及日期的七日工時');
- return app.mode==='real'&&wfAdminMode?wfExportVerifiedWeekly(report):wfDownloadWeeklyCsv(report);
+ return app.mode==='real'?wfExportVerifiedWeekly(report):wfDownloadWeeklyCsv(report);
 }
 async function wfExportVerifiedWeekly(report){
  if(wfWeeklyDownload?.report===report)return;

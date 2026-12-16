@@ -358,7 +358,7 @@ test('comparison rejects unauthorized, draft or repeated published shift data in
 });
 
 const weeklyId=n=>n.toString(16).padStart(8,'0')+'-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-function weeklyFixture({employee=false,respond,onPunch,expectedMode='real'}={}){
+function weeklyFixture({employee=false,respond,onPunch,verifiedMember,expectedMode='real'}={}){
  const who={...staff,id:weeklyId(1),employee_code:'=QA-001',role:employee?'employee':'manager',status:'active'};
  const other={...staff,id:weeklyId(2),employee_code:'QA-002',user_id:'different-fake',display_name:'Assigned QA employee'};
  const key='2026-10-01',app={mode:expectedMode,tenantId:reportTenant,user:{id:who.user_id},token:'test',date:'2026-08-15',weeklyReportDate:key,tab:'reports',
@@ -372,7 +372,7 @@ function weeklyFixture({employee=false,respond,onPunch,expectedMode='real'}={}){
    const q=new URLSearchParams(raw);calls.push([table,q]);
    assert.equal(q.get('tenant_id'),'eq.'+reportTenant);
    if(table==='wm_members'){
-    if(q.get('status'))return [who];
+    if(q.get('status'))return verifiedMember?verifiedMember(who):[who];
     if(q.get('id'))return [];
     if(employee)assert.equal(q.get('user_id'),'eq.'+who.user_id);
     return employee?[who]:[who,other];
@@ -407,9 +407,9 @@ test('weekly exact scoped history overrides 600 newer cached events and pairs an
  await w.ctx.wfQueryWeeklyReport();
  assert.match(w.page.innerHTML,/QA Employee\|QA branch\|1\|7\.50 小時/);
  assert.match(w.page.innerHTML,/Assigned QA employee\|QA branch\|1\|—\|有/);
- w.ctx.csvSave();assert.match(w.files[0],/'=QA-001.*"7\.50"/);assert.match(w.files[0],/Assigned QA employee","QA branch","1","","有"/);
- assert.equal(w.calls.filter(([t,q])=>t==='wm_members'&&q.has('status')).length,2);
- w.app.date='2026-10-10';w.ctx.csvSave();assert.equal(w.ctx.wfCurrentWeeklyReport().from,'2026-10-01');
+ await w.ctx.csvSave();assert.match(w.files[0],/'=QA-001.*"7\.50"/);assert.match(w.files[0],/Assigned QA employee","QA branch","1","","有"/);
+ assert.equal(w.calls.filter(([t,q])=>t==='wm_members'&&q.has('status')).length,3);
+ w.app.date='2026-10-10';await w.ctx.csvSave();assert.equal(w.ctx.wfCurrentWeeklyReport().from,'2026-10-01');
  w.app.weeklyReportDate='2026-10-10';assert.throws(()=>w.ctx.csvSave(),/請先查詢/);
 });
 test('weekly employee may query only their own IDs and rejects an event outside response scope',async()=>{
@@ -418,6 +418,19 @@ test('weekly employee may query only their own IDs and rejects an event outside 
  const invalid=weeklyFixture({employee:true,respond:(q,who,other)=>q.has('id')?[]:[weeklyPunch(10,other,'IN','2026-10-02T08:00:00Z')]});
  await assert.rejects(invalid.ctx.wfQueryWeeklyReport(),/超出員工範圍/);
  assert.throws(()=>invalid.ctx.csvSave(),/請先查詢/);
+});
+test('weekly employee rechecks active status before CSV and clears stale report when status changes',async()=>{
+ let active=true;
+ const w=weeklyFixture({employee:true,verifiedMember:who=>active?[who]:[]});
+ await w.ctx.wfQueryWeeklyReport();
+ await w.ctx.csvSave();
+ assert.equal(w.files.length,1);
+ assert.equal(w.calls.filter(([t,q])=>t==='wm_members'&&q.has('status')).length,3);
+ active=false;
+ await assert.rejects(w.ctx.csvSave(),/無法再次確認週報查閱權限，未下載/);
+ assert.equal(w.files.length,1);
+ assert.equal(w.ctx.wfCurrentWeeklyReport(),null);
+ assert.match(w.page.innerHTML,/尚未取得/);
 });
 test('incomplete paging and an in-flight date change never export a partial week',async()=>{
  const capped=weeklyFixture({respond:(q,who)=>Array.from({length:251},(_,i)=>weeklyPunch(i+10,who,'IN','2026-10-02T08:00:00Z'))});
@@ -440,7 +453,7 @@ test('changing only the calendar date does not invalidate an in-flight authorize
  pending.app.date='2026-12-15';finish();await request;
  const confirmed=pending.ctx.wfCurrentWeeklyReport();
  assert.equal(confirmed.from,'2026-10-01');assert.equal(confirmed.to,'2026-10-07');
- assert.doesNotThrow(()=>pending.ctx.csvSave());
+ await pending.ctx.csvSave();
 });
 
 test('weekly CSV separates no events from a later valid same-day pair on an incomplete day and preserves other clean days',async()=>{
@@ -452,7 +465,7 @@ test('weekly CSV separates no events from a later valid same-day pair on an inco
    weeklyPunch(12,who,'OUT','2026-10-01T12:00:00+08:00')
   ];
  };
- const unknown=weeklyFixture({respond:rs});await unknown.ctx.wfQueryWeeklyReport();unknown.ctx.csvSave();
+ const unknown=weeklyFixture({respond:rs});await unknown.ctx.wfQueryWeeklyReport();await unknown.ctx.csvSave();
  const lines=unknown.files[0].split('\r\n');
  assert.match(lines[1],/,"3","","有"$/);
  assert.match(lines[2],/,"0","0\.00",""$/);
@@ -461,7 +474,7 @@ test('weekly CSV separates no events from a later valid same-day pair on an inco
   return [...rs(q,who),weeklyPunch(13,who,'IN','2026-10-02T08:00:00+08:00'),
    weeklyPunch(14,who,'OUT','2026-10-02T10:00:00+08:00')];
  }});
- await subtotal.ctx.wfQueryWeeklyReport();subtotal.ctx.csvSave();
+ await subtotal.ctx.wfQueryWeeklyReport();await subtotal.ctx.csvSave();
  assert.match(subtotal.files[0].split('\r\n')[1],/,"5","2\.00","有"$/);
 });
 
@@ -472,7 +485,7 @@ test('weekly successfully follows authorized keyset through exact continuation a
   const size=Math.min(250,Math.max(0,count-start+1));
   return Array.from({length:size},(_,i)=>weeklyPunch(start+i,who,'IN','2026-10-02T08:00:00+08:00'));
  }});
- const completed=fixtureOf(251);await completed.ctx.wfQueryWeeklyReport();completed.ctx.csvSave();
+ const completed=fixtureOf(251);await completed.ctx.wfQueryWeeklyReport();await completed.ctx.csvSave();
  assert.equal(completed.calls.filter(([t])=>t==='wm_punches').length,3);
  assert.match(completed.files[0],/,"251","","有"$/);
  const tooMany=fixtureOf(5001);
