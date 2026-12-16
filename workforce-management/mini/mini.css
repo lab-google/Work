@@ -8,6 +8,6 @@
 
 /* Keep a person's identity attached to their shifts while the week scrolls. */
 .wf-shared-week-table .data-table {border-collapse:separate;border-spacing:0}
-.wf-shared-week-table th:first-child {position:sticky;left:0;z-index:1;max-width:clamp(100px,30vw,180px);white-space:normal;overflow-wrap:anywhere;box-shadow:1px 0 #dde8ea}
+.wf-shared-week-table th:first-child {position:sticky;left:0;z-index:1;min-width:100px;max-width:clamp(100px,30vw,180px);white-space:normal;overflow-wrap:anywhere;box-shadow:1px 0 #dde8ea}
 .wf-shared-week-table tbody th {background:#fff;color:#355460;border-top:1px solid #eef2f3}
 .wf-shared-week-table:focus-visible {outline:2px solid #166e61;outline-offset:2px}

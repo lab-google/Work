@@ -63,6 +63,7 @@ with m.sync_playwright() as pw:
    wrap.evaluate('(el)=>el.scrollLeft=el.scrollWidth')
    x1=row.evaluate('(el)=>el.getBoundingClientRect().left')
    assert (abs(x0-x1)<3)==(not old),(width,x0,x1)
+   if not old: assert row.evaluate('(el)=>el.getBoundingClientRect().width')>=100
    assert sunday.evaluate('(el)=>{const a=el.getBoundingClientRect();return a.right<=window.innerWidth&&a.left>0;}')
   page.screenshot(path=str(Path(sys.argv[1]+'-'+str(width)+'.png').resolve()))
   assert not f.errors and not f.writes,(f.errors,f.writes)
