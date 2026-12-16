@@ -21,6 +21,9 @@ class TemplateFixture(admin.AdminLeaveFixture):
     def _route(self, route):
         req = route.request
         url = urlparse(req.url)
+        if (url.hostname == "unapiwajmgqqtdkixaab.supabase.co" and req.method == "POST"
+                and url.path in ("/rest/v1/rpc/wm_org_list_delegations", "/rest/v1/rpc/wm_org_list_plans")):
+            return route.fulfill(headers=self.headers, json=[])
         if url.hostname == "unapiwajmgqqtdkixaab.supabase.co" and url.path == "/rest/v1/wm_shift_templates" and req.method == "POST":
             self.templates.append(json.loads(req.post_data))
             return route.fulfill(headers=self.headers, status=201, json=[])
@@ -46,7 +49,14 @@ def check(browser, role, width):
         start, end, pause = (form.locator("#"+key) for key in ("starts_local", "ends_local", "break_minutes"))
         save = form.get_by_role("button", name="儲存班型")
         name = form.locator('input[name="name"]')
-        name.fill("隔離短班")
+        hint = form.locator("#wfTemplateDurationHint")
+        name.fill("   ")
+        save.click()
+        assert hint.inner_text() == "請輸入班型名稱。"
+        assert not f.templates, "Whitespace-only names must never be submitted"
+        if os.getenv("WM_EVIDENCE"):
+            page.screenshot(path=str(Path(os.environ["WM_EVIDENCE"]) / f"template-name-{width}.png"))
+        name.fill("  隔離短班  ")
         start.fill("09:00")
         end.fill("09:30")
         pause.fill("60")

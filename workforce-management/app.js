@@ -2340,6 +2340,8 @@ function wfShiftTemplateConfig(data){
  };
  const start=minute(data.starts_local),end=minute(data.ends_local),break_minutes=Number(data.break_minutes||0);
  const invalid=(field,message)=>({error:{field,message}});
+ const name=String(data.name??'').trim();
+ if(!name||Array.from(name).length>80)return invalid('name','請輸入班型名稱'+(name?'，最多 80 個字':'')+'。');
  if(start===null||end===null)return invalid(start===null?'starts_local':'ends_local','請填寫有效的開始與結束時間。');
  // The existing template application interprets an end at or before start as the next day.
  const duration=end+(end<=start?24*60:0)-start;
@@ -2347,20 +2349,20 @@ function wfShiftTemplateConfig(data){
   return invalid('break_minutes','休息時間須為 0 到 240 分鐘的整數。');
  if(break_minutes>=duration)
   return invalid('break_minutes','休息時間須短於班型長度（'+duration+' 分鐘）。');
- return {values:{name:data.name,starts_local:data.starts_local,ends_local:data.ends_local,break_minutes}};
+ return {values:{name,starts_local:data.starts_local,ends_local:data.ends_local,break_minutes}};
 }
 function showTemplate(){
  showExtraForm('建立班型範本','template',[
-  {name:'name',label:'班型名稱',html:input('name','text',app.mode==='demo'?'示範班型':'','maxlength="80"')},
+  {name:'name',label:'班型名稱',html:input('name','text',app.mode==='demo'?'示範班型':'','maxlength="80" aria-describedby="wfTemplateDurationHint"')},
   {name:'break_minutes',label:'休息分鐘',html:input('break_minutes','number','60','min="0" max="240" step="1" aria-describedby="wfTemplateDurationHint"')},
   {name:'starts_local',label:'開始時間',html:input('starts_local','time','09:00','required aria-describedby="wfTemplateDurationHint"')},
   {name:'ends_local',label:'結束時間',html:input('ends_local','time','18:00','required aria-describedby="wfTemplateDurationHint"')+
    '<p class="muted" id="wfTemplateDurationHint" role="status"></p>'}
  ],'儲存班型');
  const start=$('starts_local'),end=$('ends_local'),pause=$('break_minutes'),hint=$('wfTemplateDurationHint');
- const fields=[start,end,pause];
+ const name=$('name'),fields=[name,start,end,pause];
  const update=()=>{
-  const {error}=wfShiftTemplateConfig({starts_local:start.value,ends_local:end.value,break_minutes:pause.value});
+  const {error}=wfShiftTemplateConfig({name:name.value,starts_local:start.value,ends_local:end.value,break_minutes:pause.value});
   for(const field of fields)field.setCustomValidity(error?.field===field.name?error.message:'');
   hint.textContent=error?.message||'';
  };

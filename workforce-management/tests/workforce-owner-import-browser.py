@@ -5,6 +5,7 @@ import io
 import os
 import re
 from pathlib import Path
+from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
 spec=importlib.util.spec_from_file_location("workforce_isolated", Path(__file__).with_name("workforce-isolated-browser.py"))
@@ -15,6 +16,15 @@ class OwnerImportFixture(fixture.Fixture):
     def __init__(self):
         super().__init__()
         self.fixture_branches=list(super().rows("wm_branches","owner"))
+
+    def _route(self, route):
+        path=urlparse(route.request.url).path
+        if route.request.method=="POST" and path in {
+            "/rest/v1/rpc/wm_org_list_delegations",
+            "/rest/v1/rpc/wm_org_list_plans",
+        }:
+            return route.fulfill(headers=self.headers,json=[])
+        return super()._route(route)
 
     def rows(self, endpoint, role):
         return self.fixture_branches if endpoint=="wm_branches" else super().rows(endpoint,role)
@@ -27,6 +37,11 @@ def check_employee_import_template(browser,width):
     f.fixture_branches[0]["name"]="+中山分店"
     context,page=sign_in(browser,f,"owner",width)
     go(page,"employees")
+    tools=page.locator('#appContent details.wf-org-settings')
+    download_btn=tools.get_by_role("button",name="下載範例 CSV",include_hidden=True)
+    assert not download_btn.is_visible(), "Employee tools should start collapsed"
+    tools.get_by_text("批次匯入及跨店支援",exact=True).click()
+    assert download_btn.is_visible()
     data=download(page,'[data-extra="sampleCsv"]')
     sample=list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
     assert len(sample)==3 and all(row[2]=="'+中山分店" for row in sample[1:])
@@ -45,10 +60,17 @@ def check_employee_import_template(browser,width):
     page.reload()
     page.wait_for_function("document.querySelector('#connectionLabel')?.textContent.includes('資料已同步')")
     go(page,"employees")
+    tools=page.locator('#appContent details.wf-org-settings')
+    download_btn=tools.get_by_role("button",name="下載範例 CSV",include_hidden=True)
+    assert not download_btn.is_visible(), "Employee tools should start collapsed"
+    tools.get_by_text("批次匯入及跨店支援",exact=True).click()
+    assert download_btn.is_visible()
     out=inspect_sample()
     assert page.locator("#wfCsvConfirm").is_disabled()
     assert out.get_by_text(re.compile("分店名稱相近，無法判斷應使用哪一家")).count()>=1
     assert not f.writes and not f.errors,(f.writes,f.errors)
+    if out_dir:=os.getenv("WM_EVIDENCE"):
+        out.screenshot(path=str(Path(out_dir)/f"work-csv-preview-{width}.png"))
     context.close()
     print("PASS: Owner employee template",width,"px; spreadsheet-safe branch label round trips, ambiguity blocked, no staff writes")
 

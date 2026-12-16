@@ -20,6 +20,18 @@ function dateShift(days){
 const nav=async(p,name)=>{const item=p.locator('#nav [data-tab="'+name+'"]'),group=item.locator('xpath=ancestor::details[1]');if(await group.count()&&await group.getAttribute('open')===null)await group.locator('summary').click();await item.click();};
 const click=(p,action)=>p.locator('[data-action="'+action+'"]').click();
 const waitEnabled=(p,selector)=>p.waitForFunction(s=>document.querySelector(s)?.disabled===false,selector);
+// Use the same collapsed employee-tools entry point that administrators see.
+async function openEmployeeTools(p){
+ await nav(p,'employees');
+ const panel=p.locator('#appContent details.wf-org-settings').filter({has:p.getByText('批次匯入及跨店支援',{exact:true})});
+ if(await panel.getAttribute('open')===null)await panel.locator(':scope > summary').click();
+ assert.notEqual(await panel.getAttribute('open'),null,'Employee tools must be expanded');
+}
+async function downloadFrom(p,control){
+ await control.waitFor({state:'visible'});
+ const [file]=await Promise.all([p.waitForEvent('download'),control.click()]);
+ return file;
+}
 
 async function readonlyRoute(context,company,forward){
  const blocked=[];
@@ -224,9 +236,7 @@ export async function runAdminFeatureAcceptance({browser,account,company,foreign
    await input.dispatchEvent("change");
    await click(p,'refreshReport');
    await waitEnabled(p,csv);
-   const downloading=p.waitForEvent('download');
-   await p.locator(csv).click();
-   const file=await downloading;
+   const file=await downloadFrom(p,p.locator(csv));
    try{
     assert.equal(file.suggestedFilename(),'LINE-Workforce-'+selected+'.csv');
     assert.match((await readFile(await file.path(),'utf8')).split(/\r?\n/,1)[0],/員工編號.+配對工時/);
@@ -255,10 +265,8 @@ export async function runAdminFeatureAcceptance({browser,account,company,foreign
   });
 
   await check('企業 CSV：範本回讀與計時分類預覽，未執行匯入',async()=>{
-   await nav(p,'employees');
-   const downloading=p.waitForEvent('download');
-   await p.locator('[data-extra="sampleCsv"]').click();
-   const file=await downloading;
+   await openEmployeeTools(p);
+   const file=await downloadFrom(p,p.locator('[data-extra="sampleCsv"]'));
    let buffer;
    try{assert.equal(file.suggestedFilename(),'workforce-employee-template.csv');buffer=await readFile(await file.path());}
    finally{await file.delete();}
@@ -286,9 +294,7 @@ export async function runAdminFeatureAcceptance({browser,account,company,foreign
    await waitEnabled(p,'[data-action="monthExport"]');
    assert.equal(await p.getByRole('row').filter({hasText:'SIM-QA'}).getByRole('cell').last().innerText(),'—');
    assert.equal(await p.getByRole('row').filter({hasText:'SIM-ZERO'}).getByRole('cell').last().innerText(),'NT$ 0');
-   const exporting=p.waitForEvent('download');
-   await click(p,'monthExport');
-   const csv=await exporting;
+   const csv=await downloadFrom(p,p.locator('[data-action="monthExport"]'));
    try{
     assert.equal(csv.suggestedFilename(),'LINE-Workforce-'+month+'.csv');
     const content=await readFile(await csv.path(),'utf8');
@@ -307,7 +313,7 @@ export async function runAdminFeatureAcceptance({browser,account,company,foreign
    await shot('10-admin-simulated-month-error');
   });
   await check('跨店支援：錯序日期在送出前攔下（未儲存）',async()=>{
-   await nav(p,'employees');
+   await openEmployeeTools(p);
    await p.locator('[data-extra="showBranchSupport"]').click();
    const form=p.locator('#overlay form[data-form="assign_branch"]');
    const from=form.locator('#active_from'),until=form.locator('#active_until'),branch=form.locator('[name="branch_id"]');
@@ -506,9 +512,7 @@ export async function runAdminFeatureAcceptance({browser,account,company,foreign
    await result.getByText('未完成',{exact:true}).waitFor();
    assert.deepEqual((await cells.allTextContents()).slice(-2),['—','未完成']);
    assert.equal(guard.observed.pairedPunches,1);
-   const downloading=p.waitForEvent('download');
-   await p.locator('[data-extra="exportAttendanceDetail"]').click();
-   const file=await downloading;
+   const file=await downloadFrom(p,p.locator('[data-extra="exportAttendanceDetail"]'));
    try{
     assert.equal(file.suggestedFilename(),'workforce-attendance-'+pairedPunchDay+'-'+pairedPunchDay+'.csv');
     assert.match((await readFile(await file.path(),'utf8')).split(/\r?\n/).at(-1),/,"","未完成"$/);
