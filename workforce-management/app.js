@@ -1078,7 +1078,7 @@ function requests(){
   [['all','全部'],['leave','請假'],['overtime','加班'],['correction','補卡']].map(([k,label])=>
   '<button type="button" class="request-filter '+(filter===k?'active':'')+'" aria-pressed="'+(filter===k)+'" data-action="filterRequests" data-kind="'+k+'">'+label+' <span>'+counts[k]+'</span></button>').join('')+'</div>':wfHistoryFiltersMarkup(info);
  heading(requestShortcutButtons());
- const rows=req.map(x=>tr([personLabel(x.member_id),esc(kind(x.kind))+(x.kind==='leave'?' · '+esc(kind(x.leave_kind)):'')+(x.kind==='overtime'?' · '+(x.overtime_timing==='advance'?'事前申請':x.overtime_timing==='retroactive'?'事後補提':'未分類'):'')+(x.kind==='correction'?' · '+esc(x.correction_type||(String(x.reason||'').match(/^【([^】]+)】/)||[])[1]||'未分類'):'') ,
+ const rows=req.map(x=>tr([personLabel(x.member_id),esc(kind(x.kind))+(x.kind==='leave'?' · '+esc(wfLeaveRecordLabel(x)):'')+(x.kind==='overtime'?' · '+(x.overtime_timing==='advance'?'事前申請':x.overtime_timing==='retroactive'?'事後補提':'未分類'):'')+(x.kind==='correction'?' · '+esc(x.correction_type||(String(x.reason||'').match(/^【([^】]+)】/)||[])[1]||'未分類'):'') ,
  taiStamp(x.starts_at),taiStamp(x.ends_at),status(x.status),demoMode?esc(x.reason||'—'):
  '<button type="button" class="btn small" data-extra="requestHistoryReason" data-id="'+esc(x.id)+'">查看說明</button>',wfRequestTimelineButton(x)+wfHistoricWithdrawalButton(x)]));
  const verifiedBalances=(app.data.leaveBalances||{})[sel]||[];
@@ -1098,7 +1098,7 @@ function requests(){
 function approvals(){
  heading();
  const req=(app.data.requests||[]);const pending=req.filter(x=>x.status==='pending');
- const rows=req.map(x=>tr([personLabel(x.member_id),esc(kind(x.kind)),esc(kind(x.leave_kind||'')),taiStamp(x.starts_at),taiStamp(x.ends_at),status(x.status),
+ const rows=req.map(x=>tr([personLabel(x.member_id),esc(kind(x.kind)),esc(wfLeaveRecordLabel(x)),taiStamp(x.starts_at),taiStamp(x.ends_at),status(x.status),
  x.status==='pending'&&manager()?'<div class="flex"><button class="btn small primary" data-action="approve" data-id="'+x.id+'">核准</button><button class="btn small danger" data-action="reject" data-id="'+x.id+'">駁回</button></div>':'<span class="muted">'+esc(x.decision_note||'已處理')+'</span>',wfRequestTimelineButton(x)]));
  $('appContent').innerHTML='<div class="cards">'+stat('待審件數',pending.length,'待處理的全部申請')+stat('已核准',req.filter(x=>x.status==='approved').length,'累計件數')+stat('已駁回',req.filter(x=>x.status==='rejected').length,'累計件數')+stat('申請總量',req.length,'全部申請')+'</div>'+panel('簽核工作清單',table(['員工','申請','假別','開始','結束','狀態','操作','歷程'],rows))+
  (!manager()?'<div class="notice warning">只有主管或人資可以執行審核。</div>':'');
@@ -3646,7 +3646,7 @@ approvals=function(){
   const version=(app.data.leavePolicies||[]).find(p=>p.id===r.leave_policy_id);
   const required=Number(version?.approval_levels||1);
   const completed=steps.filter(x=>x.request_id===r.id).length;
-  return tr([personLabel(r.member_id),esc(kind(r.leave_kind)),
+  return tr([personLabel(r.member_id),esc(wfLeaveRecordLabel(r)),
    esc(completed)+' / '+esc(required)]);
  });
  if(list.length)$('appContent').insertAdjacentHTML('beforeend',
@@ -3666,12 +3666,17 @@ document.addEventListener('click',e=>{
 
 /* PRD HR-LVE: display configured custom leave names without changing statuses. */
 const oldLeaveKind=kind;
-kind=function(v){
- if(typeof v!=='string')return oldLeaveKind(v);
- const current=(app.data?.leavePolicies||[]).filter(p=>p.leave_kind===v)
-   .sort((a,b)=>b.effective_from.localeCompare(a.effective_from))[0];
+function wfLeaveRecordLabel(record,policies=app.data?.leavePolicies||[]){
+ const v=record?.leave_kind;
+ if(typeof v!=='string'||!v)return oldLeaveKind(v);
+ const versions=policies.filter(p=>p.leave_kind===v&&(app.mode!=='real'||p.tenant_id===app.tenantId));
+ if(record.leave_policy_id)return versions.find(p=>p.id===record.leave_policy_id)?.label||oldLeaveKind(v);
+ const day=Number.isFinite(Date.parse(record.starts_at))?taiDay(record.starts_at):today();
+ const current=versions.filter(p=>wfValidWeeklyDate(p.effective_from)&&p.effective_from<=day)
+  .sort((a,b)=>b.effective_from.localeCompare(a.effective_from))[0];
  return current?.label||oldLeaveKind(v);
-};
+}
+kind=function(v){return wfLeaveRecordLabel({leave_kind:v});};;
 
 
 
@@ -3935,7 +3940,7 @@ requests=function(){
   const current=(d.leavePolicies||[]).find(p=>p.id===r.leave_policy_id);
   const proofRequired=r.kind==='leave'&&current?.requires_document;
   return tr([
-   personLabel(r.member_id),esc(kind(r.kind))+(r.kind==='leave'?' · '+esc(kind(r.leave_kind)):''),
+   personLabel(r.member_id),esc(kind(r.kind))+(r.kind==='leave'?' · '+esc(wfLeaveRecordLabel(r)):''),
    status(r.status)+(proofRequired?'<span class="chip pending">須證明</span>':''),
    esc(docs.length)+' 件',
    '<div class="flex">'+
@@ -5843,7 +5848,7 @@ async function wfRunAttendanceQuery(weekly=null){
  const rows=isLeave?entries.sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at)||a.id.localeCompare(b.id)).map(r=>{
   const m=permitted.get(r.member_id);
   const overlapMinutes=Math.round((Math.min(Date.parse(r.ends_at),endMs)-Math.max(Date.parse(r.starts_at),startMs))/60000);
-  return {code:m.employee_code,name:m.display_name,jobTitle:m.job_title||'',leaveLabel:leaveLabels.get(r.leave_policy_id)||kind(r.leave_kind),
+  return {code:m.employee_code,name:m.display_name,jobTitle:m.job_title||'',leaveLabel:leaveLabels.get(r.leave_policy_id)||wfLeaveRecordLabel(r),
    inAt:taiStamp(r.starts_at),outAt:taiStamp(r.ends_at),overlapMinutes};
  }):isRaw?wfRawPunchRows(entries,permitted):extended?wfCompareReportRows(entries,published,from,to,permitted):
   mode==='real'&&wfAdminMode?wfAdminPairedPunchRows(entries,from,to,permitted):attendanceRows(entries,from,to,id=>permitted.get(id));
@@ -6915,12 +6920,12 @@ requests=function(){
  const now=Date.now();
  const eligible=(app.data.requests||[]).filter(r=>wfEligibleOwnLeaveChange(r,own.id,'cancel',now));
  const requestRows=eligible.map(r=>tr([
-  esc(kind(r.leave_kind)),taiStamp(r.starts_at),taiStamp(r.ends_at),
+  esc(wfLeaveRecordLabel(r)),taiStamp(r.starts_at),taiStamp(r.ends_at),
   wfHasPendingLeaveChange(app.data,own.id,r.id)?'<span class="chip pending">有待審變更／取消</span>':
    '<button type="button" class="btn small" data-wf-lifecycle="requestCancel" data-id="'+esc(r.id)+'">申請取消</button>'
  ]));
  const history=cancels.map(c=>tr([
-  esc(kind(c.leave_kind)),taiStamp(c.starts_at),
+  esc(wfLeaveRecordLabel(c)),taiStamp(c.starts_at),
   c.status==='pending'?'<span class="chip pending">待審核</span>':
    c.status==='approved'?'<span class="chip approved">已同意取消</span>':'<span class="chip rejected">取消遭駁回</span>',
   esc(c.reason),esc(c.decision_note||'—')
@@ -6939,7 +6944,7 @@ approvals=function(){
  const pending=(app.data?.leaveCancellations||[]).filter(c=>
   c.status==='pending'&&wfCanReview(c.member_id,'leave_cancellation'));
  const rows=pending.map(c=>tr([
-  personLabel(c.member_id),esc(kind(c.leave_kind)),
+  personLabel(c.member_id),esc(wfLeaveRecordLabel(c)),
   taiStamp(c.starts_at)+'～'+taiStamp(c.ends_at),
   esc(c.reason),
   '<div class="flex">'+
@@ -6969,7 +6974,7 @@ employees=function(){
 function wfOpenLeaveCancelRequest(id){
  const r=wfAssertOwnLeaveChange(id,'cancel');
  openModal('申請取消已核准請假',modalForm('wf_leave_cancel',[
-  {name:'p_request',label:'原申請',wide:true,html:'<input name="p_request" type="hidden" value="'+esc(id)+'"><p>'+esc(kind(r.leave_kind))+' · '+taiStamp(r.starts_at)+'～'+taiStamp(r.ends_at)+'</p>'},
+  {name:'p_request',label:'原申請',wide:true,html:'<input name="p_request" type="hidden" value="'+esc(id)+'"><p>'+esc(wfLeaveRecordLabel(r))+' · '+taiStamp(r.starts_at)+'～'+taiStamp(r.ends_at)+'</p>'},
   {name:'p_reason',label:'取消原因（3–500 字）',wide:true,html:'<textarea name="p_reason" required minlength="3" maxlength="500" rows="4"></textarea>'}
  ],'送出取消申請')+'<p class="muted">送出後原請假仍為「已核准」，主管同意取消才會變更。</p>');
 }
@@ -7255,7 +7260,7 @@ requests=function(){
  const requestsForMember=(app.data?.requests||[]).filter(r=>wfEligibleOwnLeaveChange(r,me.id,'amend',now));
  const amendments=(app.data?.leaveAmendments||[]).filter(a=>a.member_id===me.id);
  const rows=requestsForMember.map(r=>tr([
-  esc(kind(r.leave_kind)),esc(taiStamp(r.starts_at)),esc(taiStamp(r.ends_at)),
+  esc(wfLeaveRecordLabel(r)),esc(taiStamp(r.starts_at)),esc(taiStamp(r.ends_at)),
   wfHasPendingLeaveChange(app.data,me.id,r.id)?
    '<span class="chip pending">有待審變更／取消</span>':
    '<button type="button" class="btn small" data-wf-leave-amend="submit" data-id="'+esc(r.id)+'">修改請假日期</button>'
@@ -7321,7 +7326,7 @@ function wfShowLeaveAmendment(id){
  openModal('申請修改已核准請假日期',modalForm('wf_leave_amend_request',[
   {name:'p_request',label:'原核准假期',wide:true,html:
    '<input type="hidden" name="p_request" value="'+esc(id)+'">'+
-   '<p>'+esc(kind(r.leave_kind))+' · '+esc(taiStamp(r.starts_at))+'～'+esc(taiStamp(r.ends_at))+'</p>'},
+   '<p>'+esc(wfLeaveRecordLabel(r))+' · '+esc(taiStamp(r.starts_at))+'～'+esc(taiStamp(r.ends_at))+'</p>'},
   {name:'p_start',label:'新請假開始',html:input('p_start','datetime-local',wfLocalDateTime(r.starts_at))},
   {name:'p_end',label:'新請假結束',html:input('p_end','datetime-local',wfLocalDateTime(r.ends_at))},
   {name:'p_reason',label:'變更原因（3–500 字）',wide:true,
@@ -8132,7 +8137,7 @@ function wfEmployeeTrialRender(){
   return tr([esc(startDay),esc(branch(x.branch_id)?.name||'—'),esc(time),status(x.status)]);
  });
  const punchRows=xs=>xs.map(x=>tr([esc(taiStamp(x.punched_at)),esc(kind(x.kind)),esc(wfPunchSourceLabel(x.source))]));
- const requestRows=xs=>xs.map(x=>tr([esc(kind(x.kind)+(x.kind==='leave'?' · '+kind(x.leave_kind):'')),esc(taiStamp(x.starts_at)),esc(x.reason||'—'),personLabel(x.reviewer_member_id||me.reports_to),status(x.status),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':'—']));
+ const requestRows=xs=>xs.map(x=>tr([esc(kind(x.kind)+(x.kind==='leave'?' · '+wfLeaveRecordLabel(x):'')),esc(taiStamp(x.starts_at)),esc(x.reason||'—'),personLabel(x.reviewer_member_id||me.reports_to),status(x.status),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':'—']));
  const shortcut=(tab,label)=>'<button type="button" class="btn" data-employee-trial-tab="'+tab+'">'+label+'</button>';
  if(app.tab==='overview'){
   const todays=ownShifts.filter(x=>taiDay(x.starts_at)===today());
