@@ -2232,6 +2232,8 @@ action=async function(name,data,submitForm=null){
  const withdrawScope=name==='withdraw'&&app.mode==='real'?wfWorkspaceScope():null;
  const staleWithdraw=()=>withdrawScope!==null&&withdrawScope!==wfWorkspaceScope();
  const availabilityScope=name==='availability'&&app.mode==='real'?wfWorkspaceScope():null;
+ const branchScope=name==='assign_branch'&&app.mode==='real'?wfWorkspaceScope():null;
+ const staleBranchAssignment=()=>branchScope!==null&&(branchScope!==wfWorkspaceScope()||!manager());
  const staleAvailabilityScope=()=>availabilityScope!==null&&availabilityScope!==wfWorkspaceScope();
  const staleAvailabilityForm=()=>availabilityScope!==null&&submitForm&&
   (!submitForm.isConnected||$('overlay').querySelector('form')!==submitForm);
@@ -2295,9 +2297,7 @@ action=async function(name,data,submitForm=null){
        visible[0].tenant_id!==tenant_id||visible[0].status!=='open')throw Error('無法確認此案件仍可結案');
     result=await wfCloseAttendanceCase(rpc,data.id,data.note);
    }
-   else if(name==='assign_branch')result=await rpc('wm_assign_branch',{
-    p_tenant:tenant_id,p_member:data.member_id,p_branch:data.branch_id,
-    p_from:data.active_from,p_until:data.active_until||null});
+   else if(name==='assign_branch')result=await wfConfirmBranchAssignment(rpc,query,tenant_id,data,staleBranchAssignment);
    else if(name==='schedule_rules')result=await rpc('wm_save_schedule_rules',{
     p_tenant:tenant_id,p_effective:data.effective_from,
     p_min_rest:Number(data.min_rest_minutes),p_max_shift:Number(data.max_shift_minutes),
@@ -2328,7 +2328,7 @@ action=async function(name,data,submitForm=null){
     if(!wfAvailabilityReceipt(result,tenant_id,payload))throw availabilityUnconfirmed();
    }
   }
-  if(staleMonth()||staleMove()||staleAvailabilityScope()||staleWithdraw())return resumeWorkspace();
+  if(staleMonth()||staleMove()||staleAvailabilityScope()||staleBranchAssignment()||staleWithdraw())return resumeWorkspace();
   if(staleAvailabilityForm()){app.busy=false;if(app.reloadQueued)return resumeWorkspace();return;}
   if(monthScope){
    app.busy=false;
@@ -2347,12 +2347,12 @@ action=async function(name,data,submitForm=null){
   if(['attendance_resolve','attendance_explain'].includes(name)){wfAttendanceCaseSearch=null;wfAttendanceCaseForm=null;}
   if(name!=='notify_read')app.autoSuggestions=null;
   if(name==='month_close')app.monthPreview=null;
-  await reload(true);if(!staleMove()&&!staleAvailabilityScope()&&!staleWithdraw()&&(withdrawScope===null||app.tab==='requests')&&
+  await reload(true);if(!staleMove()&&!staleAvailabilityScope()&&!staleBranchAssignment()&&!staleWithdraw()&&(withdrawScope===null||app.tab==='requests')&&
    !(availabilityScope!==null&&submitForm&&$('overlay').querySelector('form'))&&
    !['employee_import','auto_draft'].includes(name))banner(copied||'已儲存');
   return result;
  }catch(e){
-  if(staleMonth()||staleMove()||staleAvailabilityScope()||staleWithdraw())return resumeWorkspace();
+  if(staleMonth()||staleMove()||staleAvailabilityScope()||staleBranchAssignment()||staleWithdraw())return resumeWorkspace();
   if(staleAvailabilityForm()){app.busy=false;if(app.reloadQueued)return resumeWorkspace();return;}
   app.busy=false;
   if(monthRun){
@@ -5151,6 +5151,27 @@ function wfBranchSupportOptions(){
  const belongs=x=>app.mode==='demo'||x.tenant_id===app.tenantId;
  return {staff:(app.data?.members||[]).filter(m=>belongs(m)&&m.status==='active'),
   branches:(app.data?.branches||[]).filter(belongs)};
+}
+async function wfConfirmBranchAssignment(rpc,query,tenant,data,stale){
+ const expected={tenant_id:tenant,member_id:data.member_id,branch_id:data.branch_id,
+  active_from:data.active_from,active_until:data.active_until||null};
+ const uncertain=()=>Error('無法確認跨店支援已儲存，請先重新查詢原企業的授權清單，不要直接重送。');
+ if(stale())throw uncertain();
+ let receipt;
+ try{receipt=await rpc('wm_assign_branch',{p_tenant:tenant,p_member:expected.member_id,
+  p_branch:expected.branch_id,p_from:expected.active_from,p_until:expected.active_until});}
+ catch(error){
+  if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw uncertain();
+  throw error;
+ }
+ if(stale()||typeof receipt?.id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(receipt.id))throw uncertain();
+ const params=new URLSearchParams({select:'id,tenant_id,member_id,branch_id,active_from,active_until',
+  id:'eq.'+receipt.id,tenant_id:'eq.'+tenant,limit:'2'});
+ let rows;
+ try{rows=await query('wm_member_branches',params.toString());}catch{throw uncertain();}
+ if(stale()||!Array.isArray(rows)||rows.length!==1||rows[0]?.id!==receipt.id||
+    Object.entries(expected).some(([key,value])=>rows[0][key]!==value))throw uncertain();
+ return receipt;
 }
 function wfValidateBranchSupport(data){
  if(!manager())throw Error('需要主管權限');
