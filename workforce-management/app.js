@@ -7577,7 +7577,7 @@ render=function(){
    const pending=(app.data.requests||[]).filter(x=>x.member_id===own?.id&&x.status==='pending').length;
    const punches=(app.data.punches||[]).filter(x=>x.member_id===own?.id);
    $('pageActions').innerHTML=requestShortcutButtons();$('pageDescription').textContent='查看自己的班表、打卡及申請進度。';
-   main.innerHTML='<div class="cards">'+stat('今日班次',shifts.length)+stat('待審申請',pending)+'</div>'+panel('今日班表',table(['門市','時間'],shifts.map(x=>tr([esc(branch(x.branch_id)?.name||'—'),taiTime(x.starts_at)+'–'+taiTime(x.ends_at)]))))+panel('最近打卡',table(['時間','類型'],punches.slice(0,5).map(x=>tr([taiStamp(x.punched_at),esc(kind(x.kind))]))));return;
+   main.innerHTML='<div class="cards">'+stat('今日班次',shifts.length)+stat('待審申請',pending)+'</div>'+panel('今日班表',table(['門市','時間'],shifts.map(x=>tr([esc(branch(x.branch_id)?.name||'—'),wfScheduleCardTime(x)]))))+panel('最近打卡',table(['時間','類型'],punches.slice(0,5).map(x=>tr([taiStamp(x.punched_at),esc(kind(x.kind))]))));return;
   }
   for(const p of main.querySelectorAll('.panel')){
    const title=p.querySelector('.section-title h2')?.textContent.trim();
