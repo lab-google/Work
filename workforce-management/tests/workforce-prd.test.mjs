@@ -978,13 +978,13 @@ test('calendar redraw keeps keyboard focus only within its own date navigation t
 
 test('leave amendment rejects unchanged or invalid periods locally without sending a request',async()=>{
  const helper=src.slice(src.indexOf('function wfLeaveAmendPayload('),src.indexOf('function wfShowLeaveAmendment('));
- const start=src.indexOf("$('overlay').addEventListener('submit',async event=>{\n const form=event.target;\n if(!['wf_leave_amend_request'");
+ const start=src.indexOf('const wfLeaveAmendFlights=new WeakSet();');
  const listener=src.slice(start,src.indexOf('\n},true);',start)+9);
  assert.ok(start>=0);
  const listeners=[],notices=[],calls=[];
  const original={starts_at:'2099-05-01T01:00:00Z',ends_at:'2099-05-01T04:00:00Z'};
  const context=vm.createContext({
-  $:()=>({addEventListener:(_,fn)=>listeners.push(fn)}),app:{mode:'real',token:'qa'},
+  $:()=>({addEventListener:(_,fn)=>listeners.push(fn),contains:()=>true,querySelector:()=>null}),wfWorkspaceScope:()=> 'qa',app:{mode:'real',token:'qa'},
   FormData:class {constructor(form){this.form=form;} entries(){return Object.entries(this.form.values);}},
   tzIso:value=>new Date(value+':00+08:00').toISOString(),
   wfValidWeeklyDate:day=>Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day,
