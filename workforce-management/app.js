@@ -2032,7 +2032,8 @@ function showInbox(){
   n.read_at?'':'<button type="button" class="btn small" data-action="readNotice" data-id="'+esc(n.id)+'" '+
    (wfInboxMark?.key===wfInboxScope()?'disabled':'')+'>標記已讀</button>'
  ]));
- const content=page&&!page.rows?'<p role="status" class="notice">'+esc(page.error?wfUserError(page.error):'正在查詢未讀通知…')+'</p>':
+ const content=page&&!page.rows?'<p role="status" class="notice">'+esc(page.error?wfUserError(page.error):'正在查詢未讀通知…')+'</p>'+
+  (page.error?'<button type="button" class="btn small" data-extra="inboxRetry">重試這一頁</button>':''):
   table(['通知','內容','產生時間','狀態','操作'],rows);
  const nav=page?.rows?'<div class="toolbar" aria-label="未讀通知分頁">'+
   (page.cursors.length?'<button type="button" class="btn small" data-extra="inboxPrior">上一頁</button>':'')+
@@ -2754,6 +2755,7 @@ document.addEventListener('click',async e=>{
   else if(a==='readNotice')await wfMarkInboxRead(b.dataset.id);
   else if(a==='inboxRecent'){wfUnreadInbox=null;render();}
   else if(a==='inboxUnread')await wfLoadUnreadInbox();
+  else if(a==='inboxRetry'&&wfUnreadPage()?.error)await wfLoadUnreadInbox('refresh');
   else if(a==='inboxPrior')await wfLoadUnreadInbox('prior');
   else if(a==='inboxNext')await wfLoadUnreadInbox('next');
   else if(a==='monthPreview')await action('month_report',{year:Number(app.monthSelected.slice(0,4)),month:Number(app.monthSelected.slice(5,7))});

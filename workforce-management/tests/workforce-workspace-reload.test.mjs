@@ -421,3 +421,18 @@ test('leave balance coalesces duplicate clicks and does not mislabel last midnig
  pending.resolve([f.latest]);await first;
  assert.match(f.dom.wfBalanceOutput.innerHTML,/55 小時/);
 });
+
+test('retrying the failed third unread page preserves the exact cursor and recipient',async()=>{
+ let fail=false;const f=inboxFixture({getScope:()=>{if(fail)throw Error('暫時失敗');}});
+ await f.env.wfLoadUnreadInbox();await f.env.wfLoadUnreadInbox('next');
+ fail=true;await f.env.wfLoadUnreadInbox('next');
+ const cursor=f.reads.at(-1).get('or');assert.ok(cursor);
+ assert.equal(f.env.wfUnreadPage().cursors.length,2);assert.match(f.env.wfUnreadPage().error,/暫時失敗/);
+ fail=false;
+ const click=source.split('\n').find(l=>l.includes("else if(a==='inboxRetry'"));
+ assert.ok(click);f.env.a='inboxRetry';
+ await vm.runInContext('(async()=>{if(false){}'+click+'})()',f.env);
+ assert.equal(f.reads.at(-1).get('or'),cursor);
+ assert.deepEqual(Array.from(f.env.wfUnreadPage().rows,r=>r.id),f.rows.slice(60).map(r=>r.id));
+ assert.deepEqual(f.writes,[]);
+});
