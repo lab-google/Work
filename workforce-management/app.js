@@ -7417,7 +7417,7 @@ reports=function(){
  ));
 };
 function wfHistoryRange(from,to){
- if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||from>to)
+ if(!wfValidWeeklyDate(from)||!wfValidWeeklyDate(to)||from>to)
   throw Error('出勤匯出起訖日期不正確');
  const years=new Date(from+'T00:00:00Z');
  years.setUTCFullYear(years.getUTCFullYear()+5);

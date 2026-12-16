@@ -203,3 +203,14 @@ test('GPS map clicks and drags store canonical longitude across world copies',as
  point={lat:24.1,lng:121.52};handlers.drag();assert.equal(values.longitude.value,'121.5200000');assert.equal(values.latitude.value,'24.1000000');
  assert.equal(options.worldCopyJump,true);
 });
+
+test('raw attendance export rejects nonexistent civil dates before querying',()=>{
+ const lines=source.split('\n');
+ const range=source.slice(source.indexOf('function wfHistoryRange('),source.indexOf('async function wfHistoryPages('));
+ const check=new Function(lines.find(x=>x.startsWith('function dayAdd('))+'\n'+lines.find(x=>x.startsWith('function wfValidWeeklyDate('))+'\n'+range+'\nreturn wfHistoryRange;')();
+ assert.throws(()=>check('2026-02-30','2026-03-01'),/起訖日期不正確/);
+ assert.throws(()=>check('2026-02-26','2026-02-30'),/起訖日期不正確/);
+ assert.deepEqual(check('2024-02-29','2024-02-29'),{begin:'2024-02-28T16:00:00.000Z',end:'2024-02-29T16:00:00.000Z'});
+ assert.throws(()=>check('2026-03-02','2026-03-01'),/起訖日期不正確/);
+ assert.throws(()=>check('2020-01-01','2025-01-02'),/最多匯出連續五年/);
+});
