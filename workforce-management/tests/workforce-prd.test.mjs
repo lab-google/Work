@@ -421,7 +421,9 @@ test('HR-RPT-05 range validation uses Taipei date boundaries and rejects over-fi
  const end=src.indexOf('async function wfHistoryPages(',start);
  assert.ok(start>0&&end>start);
  const dayAdd=(s,n)=>{const d=new Date(s+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
- const fn=new Function('dayAdd',src.slice(start,end)+';return wfHistoryRange;')(dayAdd);
+ const validate=src.split('\n').find(line=>line.startsWith('function wfValidWeeklyDate('));
+ assert.ok(validate);
+ const fn=new Function('dayAdd',validate+'\n'+src.slice(start,end)+';return wfHistoryRange;')(dayAdd);
  const good=fn('2026-11-11','2031-11-11');
  assert.equal(good.begin,'2026-11-10T16:00:00.000Z');
  assert.equal(good.end,'2031-11-11T16:00:00.000Z');

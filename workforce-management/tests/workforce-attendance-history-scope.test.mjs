@@ -42,6 +42,7 @@ function fixture({pause,recordCount=1}={}){
  const start=source.indexOf('function wfWorkspaceScope(){');
  assert.ok(start>=0);
  vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2)+
+  '\n'+source.split('\n').find(line=>line.startsWith('function wfValidWeeklyDate('))+'\n'+
   between('function wfHistoryRange(', "$('appContent').addEventListener('submit',async event=>{"),ctx);
  return {app,ctx,gate,pages,downloads,begin:()=>ctx.wfExportAttendanceHistory(firstDay,secondDay,member),
   switchTo:id=>{app.tenantId=id;ctx.wfWorkspaceGeneration++;}};
