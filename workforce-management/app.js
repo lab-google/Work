@@ -336,7 +336,8 @@ async function demo(action='snapshot',data={}){
  case 'branch':add('branches',{name:data.name,gps_required:false,latitude:null,longitude:null,radius_m:200});break;
  case 'department':find('branches',data.branch_id);add('departments',{name:data.name,branch_id:data.branch_id});break;
  case 'template':add('templates',wfShiftTemplateConfig(data).values);break;
- case 'requirement':find('branches',data.branch_id);upsert('requirements',x=>x.branch_id===data.branch_id&&x.weekday===Number(data.weekday)&&x.starts_local===data.starts_local&&x.ends_local===data.ends_local,{branch_id:data.branch_id,weekday:Number(data.weekday),starts_local:data.starts_local,ends_local:data.ends_local,needed:Number(data.needed)});break;
+ case 'requirement':{const requirement=wfStaffingRequirementConfig(data);find('branches',requirement.branch_id);
+  upsert('requirements',x=>x.branch_id===requirement.branch_id&&x.weekday===requirement.weekday&&x.starts_local===requirement.starts_local&&x.ends_local===requirement.ends_local,requirement);break;}
  case 'schedule_rules':d.scheduleRules={effective_from:data.effective_from,min_rest_minutes:Number(data.min_rest_minutes),max_shift_minutes:Number(data.max_shift_minutes),max_week_minutes:Number(data.max_week_minutes)};break;
  case 'leave_policy':upsert('leavePolicies',x=>x.leave_kind===data.leave_kind&&x.effective_from===data.effective_from,{leave_kind:data.leave_kind,label:data.label,effective_from:data.effective_from,yearly_basis:data.yearly_basis,balance_required:data.balance_required==='true',carryover_hours:Number(data.carryover_hours),approval_levels:Number(data.approval_levels),requires_document:data.requires_document==='true',is_active:data.is_active==='true'});break;
  case 'leave_grant':find('members',data.member_id);upsert('entitlements',x=>x.member_id===data.member_id&&x.leave_kind===data.leave_kind&&x.year===Number(data.year),{member_id:data.member_id,leave_kind:data.leave_kind,year:Number(data.year),hours:Number(data.hours)});break;
@@ -2206,6 +2207,7 @@ action=async function(name,data,submitForm=null){
  const gpsConfig=name==='branch_gps'?wfBranchGpsConfig(data):null;
  if(gpsConfig?.error)throw Error(gpsConfig.error.message);
  if(app.mode==='demo'&&['attendance_rule','branch_gps'].includes(name))return wfTrialSave(name,data,gpsConfig);
+ const staffingConfig=name==='requirement'?wfStaffingRequirementConfig(data):null;
  const templateConfig=name==='template'?wfShiftTemplateConfig(data):null;
  if(templateConfig?.error)throw Error(templateConfig.error.message);
  if(name==='leave_policy')wfCheckLeavePolicyEditor(data);
@@ -2257,7 +2259,7 @@ action=async function(name,data,submitForm=null){
     if(!wfShiftTemplateReceipt(result,tenant_id,templateConfig.values))
      throw Error('班型範本的儲存結果無法確認，請先重新查詢，不要直接重送。');
    }
-   else if(name==='requirement')result=await insert('wm_staffing_requirements',{branch_id:data.branch_id,weekday:Number(data.weekday),starts_local:data.starts_local,ends_local:data.ends_local,needed:Number(data.needed)});
+   else if(name==='requirement')result=await insert('wm_staffing_requirements',staffingConfig);
    else if(name==='assign_department')result=await patch('wm_members',data.member_id,{department_id:data.department_id||null});
    else if(name==='employee_status')result=await patch('wm_members',data.member_id,{status:data.status});
    else if(name==='branch_gps')result=await patch('wm_branches',data.branch_id,gpsConfig.values);
@@ -2438,18 +2440,28 @@ function wfStaffingEndLabel(start,end){
  const from=seconds(start),to=seconds(end);
  return to===from?'（翌日結束，共 24 小時）':to<from?'（翌日結束）':'';
 }
+function wfStaffingRequirementConfig(data){
+ const clock=/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+ const branch=String(data.branch_id??'').trim();
+ const weekday=String(data.weekday??'');
+ const count=String(data.needed??'');
+ if(!branch||!/^[0-6]$/.test(weekday))throw Error('請選擇門市與星期。');
+ if(!clock.test(data.starts_local)||!clock.test(data.ends_local))throw Error('請輸入有效的開始與結束時間。');
+ if(!/^\d{1,3}$/.test(count)||Number(count)<1||Number(count)>100)throw Error('最低人數須為 1 到 100 的整數。');
+ return {branch_id:branch,weekday:Number(weekday),starts_local:data.starts_local,ends_local:data.ends_local,needed:Number(count)};
+}
 function showRequirement(){
  showExtraForm('設定分店最低人力需求','requirement',[
   {name:'branch_id',label:'門市',html:selectField('branch_id',options(app.data?.branches||[],b=>b.name))},
   {name:'weekday',label:'星期',html:selectField('weekday',Array.from({length:7},(_,i)=>'<option value="'+i+'">週'+['日','一','二','三','四','五','六'][i]+'</option>').join(''))},
-  {name:'starts_local',label:'開始時間',html:input('starts_local','time','09:00')},
-  {name:'ends_local',label:'結束時間',html:input('ends_local','time','18:00','aria-describedby="wfRequirementWindow"')+
+  {name:'starts_local',label:'開始時間',html:input('starts_local','time','09:00','required')},
+  {name:'ends_local',label:'結束時間',html:input('ends_local','time','18:00','required aria-describedby="wfRequirementWindow"')+
    '<p class="muted" id="wfRequirementWindow" role="status"></p>'},
-  {name:'needed',label:'最低人數',html:input('needed','number','2','min="1" max="100"'),wide:true}
+  {name:'needed',label:'最低人數',html:input('needed','number','2','required min="1" max="100" step="1"'),wide:true}
  ],'儲存人力需求');
  const from=$('starts_local'),to=$('ends_local'),detail=$('wfRequirementWindow');
  const update=()=>{
-  detail.textContent=from.validity.valid&&to.validity.valid
+  detail.textContent=from.value&&to.value&&from.validity.valid&&to.validity.valid
    ?'臺灣時間：'+from.value+' 至 '+to.value+(wfStaffingEndLabel(from.value,to.value)||'（同日結束）')
    :'請輸入開始及結束時間。';
  };
