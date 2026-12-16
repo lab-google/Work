@@ -572,6 +572,12 @@ function overview(){
  $('appContent').innerHTML=cards+'<div class="panels">'+panel('今日排班',table(['員工','分店','時間','狀態'],shiftRows),'<button class="btn small" data-action="gotoSchedule">完整班表</button>')+panel('最近打卡','<ul class="activity">'+act+'</ul>')+'</div>'+panel('待審核申請',table(['員工','項目','開始日期','狀態'],reqRows),'<button class="btn small" data-action="gotoApprovals">進入審核</button>');
 }
 function schedule(){
+ const control=$('appContent').ownerDocument?.activeElement;
+ const action=control?.dataset?.action;
+ const navigationFocus=control?.closest?.('#appContent')?
+  control.id==='weekPicker'?'#weekPicker':
+  ['prevWeek','nextWeek','todayWeek'].includes(action)?'[data-action="'+action+'"]':null
+  :null;
  const date=app.date,view=app.scheduleView||'week',signedScope=wfPeriodCalendarContext();
  const current=signedScope?wfPeriodCalendarCurrent():null,calendarReady=!signedScope||current?.status==='ready';
  const visible=calendarRows(),focus=wfScheduleMonthFocus();
@@ -601,7 +607,7 @@ function schedule(){
  const details=focus?focus+' 班表明細':(view==='day'?'當日':view==='month'?'本月':'本週')+'班表明細';
  const header=focus?'<button type="button" class="btn small" data-extra="allMonthSchedule">顯示整月</button>':'';
  const stepLabel=view==='day'?'一天':view==='month'?'個月':'一週';
- $('appContent').innerHTML='<div class="panel"><div class="toolbar"><div class="field"><label>'+
+ $('appContent').innerHTML='<div class="panel"><div class="toolbar"><div class="field"><label for="weekPicker">'+
   (view==='week'?'查看週次':'查看日期')+'</label><input id="weekPicker" class="filter" type="date" value="'+esc(date)+'"></div>'+
   '<button class="btn" data-action="prevWeek">上'+stepLabel+'</button>'+
   '<button class="btn" data-action="nextWeek">下'+stepLabel+'</button><button class="btn" data-action="todayWeek">今天</button></div>'+
@@ -609,6 +615,7 @@ function schedule(){
   (calendarReady?'<div id="wfScheduleDetails" tabindex="-1">'+panel(details,
    (view==='month'?'<p class="muted" role="status">'+(focus?'該日 ':'本月 ')+shown.length+' 筆班次</p>':'')+
    (view==='month'?wfScheduleMonthTable(rows):table(['員工','分店','開始','結束','狀態','操作'],rows.map(tr))),header)+'</div>':'');
+ if(navigationFocus)$('appContent').querySelector(navigationFocus)?.focus({preventScroll:true});
  if(signedScope&&!current)void wfLoadPeriodCalendar();
 }
 // A selected month day filters display only; export, batching and drag/drop still use the full verified period.

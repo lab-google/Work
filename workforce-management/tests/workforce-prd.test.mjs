@@ -957,3 +957,21 @@ test('leave, overtime and correction drafts share the same pre-submit workspace 
  assert.match(src,/if\(form.dataset.form==='request'\)\{\s*wfCheckRequestFormScope\(form\);/);
  assert.match(src,/querySelector\('form\[data-form="request"\]'\)[\s\S]*?wfRequestFormScopes.set\(form,wfWorkspaceScope\(\)\)/);
 });
+
+test('calendar redraw keeps keyboard focus only within its own date navigation toolbar',()=>{
+ const start=src.indexOf('function schedule(){');
+ const end=src.indexOf('// A selected month day filters display only',start);
+ assert.ok(start>=0&&end>start);
+ let restored=[],controls={activeElement:null},content={ownerDocument:controls,querySelector:s=>({focus:o=>restored.push([s,o.preventScroll])})};
+ const ctx=vm.createContext({document:controls,$:()=>content,app:{date:'2026-12-16'},wfPeriodCalendarContext:()=>null,
+  calendarRows:()=>[],wfScheduleMonthFocus:()=>'',dayAdd:()=> '2026-12-16',heading:()=>{},wfCanEditSchedule:()=>false,
+  dateCard:()=>'',esc:x=>x,panel:()=>'',table:()=>'',tr:x=>x});
+ vm.runInContext(src.slice(start,end),ctx);
+ for(const [control,selector] of [[{id:'weekPicker'},'#weekPicker'],[{dataset:{action:'nextWeek'}},'[data-action="nextWeek"]'],
+   [{dataset:{action:'todayWeek'}},'[data-action="todayWeek"]']]){
+  controls.activeElement={...control,closest:()=>true};ctx.schedule();assert.deepEqual(restored.pop(),[selector,true]);
+ }
+ controls.activeElement={dataset:{action:'nextWeek'},closest:()=>false};ctx.schedule();
+ controls.activeElement={dataset:{action:'unrelated'},closest:()=>true};ctx.schedule();
+ assert.deepEqual(restored,[]);assert.match(content.innerHTML,/<label for="weekPicker">/);
+});
