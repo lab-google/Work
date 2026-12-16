@@ -179,3 +179,27 @@ test('Mini schedule falls back after same-workspace role downgrade',()=>{
  trial(false);assert.equal(current(),'mine');
  select('org');rights(false);assert.equal(current(),'org');
 });
+
+test('GPS map clicks and drags store canonical longitude across world copies',async()=>{
+ const start=source.indexOf('function wfLocationRadius('),end=source.indexOf('function wfLocationCoordinateRequirement(',start);
+ assert.ok(start>=0&&end>start);
+ const handlers={},values={latitude:{value:'25.03'},longitude:{value:'121.56'},radius_m:{value:'200'}};
+ const fields={wfLocationMap:{},wfLocationMapNote:{},wfLocationReset:{}};
+ const form={isConnected:true,querySelector:key=>fields[key.slice(1)],elements:{namedItem:key=>values[key]}};
+ let options,point;
+ const map={on:(k,f)=>handlers[k]=f,setView(){return this;},invalidateSize(){},wrapLatLng:({lat,lng})=>({lat,lng:((lng+180)%360+360)%360-180})};
+ const tile={on(){},addTo(){return this;}};
+ const marker={addTo(){return this;},on:(k,f)=>handlers[k]=f,getLatLng:()=>point,setLatLng(){}};
+ const circle={addTo(){return this;},setLatLng(){},setRadius(){}};
+ const leaflet={map:(_box,o)=>(options=o,map),tileLayer:()=>tile,divIcon:()=>({}),marker:()=>marker,circle:()=>circle};
+ const sync=new Function('wfLoadLocationLeaflet',`let wfLocationMap=null;
+ function wfDisposeLocationMap(){wfLocationMap=null;}
+ function wfLocationPoint(form){return ['latitude','longitude'].map(k=>Number(form.elements.namedItem(k).value));}
+ ${source.slice(start,end)};return wfSyncLocationMap;`)(async()=>leaflet);
+ await sync(form);
+ handlers.click({latlng:{lat:25.03,lng:481.56}});assert.equal(values.longitude.value,'121.5600000');
+ await Promise.resolve();
+ point={lat:24.1,lng:-238.43};handlers.drag();assert.equal(values.longitude.value,'121.5700000');
+ point={lat:24.1,lng:121.52};handlers.drag();assert.equal(values.longitude.value,'121.5200000');assert.equal(values.latitude.value,'24.1000000');
+ assert.equal(options.worldCopyJump,true);
+});

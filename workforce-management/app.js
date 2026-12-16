@@ -6474,18 +6474,18 @@ async function wfSyncLocationMap(form,{center=false,baseline=false}={}){
  p=wfLocationPoint(form);if(!p){box.hidden=true;return;}
  if(wfLocationMap?.form!==form){
   wfDisposeLocationMap();
-  const map=L.map(box,{scrollWheelZoom:false}).setView(p,18);
+  const map=L.map(box,{scrollWheelZoom:false,worldCopyJump:true}).setView(p,18);
   const st=wfLocationMap={form,map,marker:null,circle:null};
   const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>'}).addTo(map);
   tiles.on('tileerror',()=>{if(form.isConnected)note.textContent='部分圖資暫時無法載入，仍可手動輸入座標。';});
-  map.on('click',e=>{if(!form.isConnected||!wfLocationPoint(form))return;wfLocationSetPoint(form,[e.latlng.lat,e.latlng.lng]);wfSyncLocationMap(form);});
+  map.on('click',e=>{if(!form.isConnected||!wfLocationPoint(form))return;const q=map.wrapLatLng(e.latlng);wfLocationSetPoint(form,[q.lat,q.lng]);wfSyncLocationMap(form);});
  }
  const st=wfLocationMap;
  if(!st.marker){
   const icon=L.divIcon({className:'wf-location-pin',html:'<svg viewBox="0 0 32 44" width="32" height="44" aria-hidden="true"><path d="M16 42S2 25 2 16a14 14 0 0 1 28 0c0 9-14 26-14 26Z" fill="#63429e" stroke="white" stroke-width="2"/><circle cx="16" cy="16" r="5" fill="white"/></svg>',iconSize:[32,44],iconAnchor:[16,42]});
   st.marker=L.marker(p,{draggable:true,icon,autoPan:true,title:'打卡位置'}).addTo(st.map);
   st.circle=L.circle(p,{radius:wfLocationRadius(form),color:'#63429e',weight:2,fillOpacity:.12,interactive:false}).addTo(st.map);
-  st.marker.on('drag',()=>{const q=st.marker.getLatLng();wfLocationSetPoint(form,[q.lat,q.lng]);st.circle.setLatLng(q);});
+  st.marker.on('drag',()=>{const q=st.marker.getLatLng(),wrapped=st.map.wrapLatLng(q);wfLocationSetPoint(form,[wrapped.lat,wrapped.lng]);st.circle.setLatLng(q);});
  }else{st.marker.setLatLng(p);st.circle.setLatLng(p);st.circle.setRadius(wfLocationRadius(form));}
  st.map.invalidateSize();if(center)st.map.setView(p,18);note.textContent='直接拖曳紫色圖釘或點選地圖，經緯度將同步更新。';
  }catch(e){if(form.isConnected){box.hidden=true;note.textContent='地圖暫時無法載入，仍可手動輸入經緯度。';}}
