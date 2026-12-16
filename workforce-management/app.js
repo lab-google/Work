@@ -7642,6 +7642,7 @@ function wfRenderSharedSchedule(){
  const active=document.activeElement, content=$('appContent');
  const weekStep=content?.contains(active)&&active.matches('button[data-wf-shared-week]')?active.dataset.wfSharedWeek:null;
  const weekDate=content?.contains(active)&&active.id==='wfSharedWeek';
+ const retryFocus=content?.contains(active)&&active.matches('[data-wf-shared-retry]');
  heading();$('pageDescription').textContent=view==='org'?'查看企業授權範圍內同事的已發布班次。':'查看自己的已發布班次。';
  $('appContent').innerHTML=wfEmployeeScheduleTabs()+panel(view==='org'?'組織班表':'我的班表',
   '<div class="toolbar"><div class="field"><label for="wfSharedWeek">查看週次</label><input type="date" id="wfSharedWeek" min="'+WF_SHARED_WEEK_MIN+'" max="'+WF_SHARED_WEEK_MAX+'" value="'+esc(week)+'"></div><button type="button" class="btn" data-wf-shared-week="-1" '+(!wfSharedWeekFromDate(dayAdd(week,-7))?'disabled':'')+'>上一週</button><button type="button" class="btn" data-wf-shared-week="0">本週</button><button type="button" class="btn" data-wf-shared-week="1" '+(!wfSharedWeekFromDate(dayAdd(week,7))?'disabled':'')+'>下一週</button></div>'+
@@ -7649,7 +7650,7 @@ function wfRenderSharedSchedule(){
  if(weekStep!==null){
   const next=content.querySelector('[data-wf-shared-week="'+weekStep+'"]');
   (next&&!next.disabled?next:$('wfSharedWeek'))?.focus({preventScroll:true});
- }else if(weekDate)$('wfSharedWeek')?.focus({preventScroll:true});
+ }else if(weekDate||retryFocus)$('wfSharedWeek')?.focus({preventScroll:true});
  if(!trial&&!state&&app.token){
   const request={key,snapshot};wfSharedScheduleResult=request;
   void (async()=>{try{const data=await call('/rest/v1/rpc/wm_employee_schedule','POST',{p_tenant:app.tenantId,p_week:week,p_view:view},app.token);if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;if(!wfSharedScheduleReceipt(data,week))throw Error('無法核對班表資料');request.result=data;}catch(e){if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;request.error=true;}if(wfSharedScheduleResult===request&&wfSharedScheduleActive(key,snapshot))render();})();
