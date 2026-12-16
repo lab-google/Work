@@ -4370,21 +4370,28 @@ function wfOpenBatchPublishDrafts(){
    name:person(s.member_id)?.display_name||'未知員工',starts_at:s.starts_at}));
   setControls(true);
   try{
-   const result=await wfPublishSelectedDrafts(reviewed,view);
-   if(!result)return;
+   let result,writeError;
+   try{
+    result=await wfPublishSelectedDrafts(reviewed,view);
+    if(!result)return;
+   }catch(err){
+    writeError=err?.message||'無法確認發布結果';
+    if(wfBatchViewKey()!==view)return;
+   }
    if(submit.isConnected)closeModal();
-   await reload(true);
+   let refreshFailed=false;
+   try{await reload(true);refreshFailed=!!$('appContent').querySelector('#retryLoad');}
+   catch{refreshFailed=true;}
    if(wfWorkspaceScope()!==scope)return;
+   if(writeError){
+    banner(writeError+'；請核對班表後再操作。',true);
+    return;
+   }
+   const tail=refreshFailed?'；畫面未能更新，請重新載入，不要直接重送。':'';
    if(result.unconfirmed.length){
     const labels=result.unconfirmed.map(s=>s.name+' '+taiStamp(s.starts_at)).join('、');
-    banner('確認發布 '+result.published.size+' 筆；未確認 '+result.unconfirmed.length+' 筆，請檢查最新版：'+labels,true);
-   }else banner('已確認發布 '+result.published.size+' 筆班次');
-  }catch(err){
-   if(wfBatchViewKey()===view){
-    if(submit.isConnected)closeModal();
-    await reload(true);
-    if(wfWorkspaceScope()===scope)banner(err.message+'；請核對班表後再操作。',true);
-   }
+    banner('確認發布 '+result.published.size+' 筆；未確認 '+result.unconfirmed.length+' 筆，請查閱最新版：'+labels+tail,true);
+   }else banner('已確認發布 '+result.published.size+' 筆班次'+tail,refreshFailed);
   }finally{if(submit.isConnected)setControls();}
  };
 }
