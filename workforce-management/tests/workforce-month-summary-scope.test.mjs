@@ -15,7 +15,7 @@ function report(tenant_id,name='Person '+tenant_id){
  return {tenant_id,...selection,rows:[{name,employee_code:tenant_id,scheduled_minutes:0,observed_minutes:0,
   leave_minutes:0,incomplete_count:0,hourly_rate:50,estimated_cost:1200}]};
 }
-function fixture({blocked=false,demoMode=false,assignedRole='owner',deny=false,adjustments=[],adjustRead=null}={}){
+function fixture({blocked=false,demoMode=false,assignedRole='owner',deny=false,closureRead=null,adjustments=[],adjustRead=null}={}){
  const app={mode:'real',tenantId:'A',user:{id:'fixture-user'},token:'token',busy:false,tab:'periods',data:{closures:[]}};
  if(demoMode)Object.assign(app,{mode:'demo',tenantId:demoId,user:null,token:null});
  let release,announce;
@@ -40,6 +40,7 @@ function fixture({blocked=false,demoMode=false,assignedRole='owner',deny=false,a
    if(table==='wm_members')return [{id:'fake-employee',user_id:app.user.id,tenant_id:app.tenantId,role:assignedRole,status:'active'}];
    assert.equal(table,'wm_period_closures');
    if(deny)throw Error('network or RLS unavailable');
+   if(closureRead)return closureRead();
    assert.equal(q.get('tenant_id'),'eq.'+app.tenantId);
    return app.data.closures.filter(c=>q.get('year')==='eq.'+c.year&&q.get('month')==='eq.'+c.month)
     .map(c=>({...c,id:'11111111-1111-4111-8111-111111111111',tenant_id:app.tenantId,status:'closed'}));
@@ -239,4 +240,14 @@ test('failed or stale adjustment lookup cannot offer a partial download',async()
  await f.settled();const download=f.env.wfExportPeriodAdjustments();await started;
  f.app.monthSelected='2026-10';await f.settled();finish();
  await assert.rejects(download,/未下載/);assert.equal(f.downloads.length,0);
+});
+
+test('only a genuine empty month closure receipt can display an open month',async()=>{
+ for(const payload of [[null],[false],[''],[[]]]){
+  const f=fixture({closureRead:()=>payload});await f.settled();
+  assert.match(f.page.innerHTML,/無法確認月結狀態/);
+  assert.doesNotMatch(f.page.innerHTML,/目前未月結|monthClose/);
+ }
+ const valid=fixture({closureRead:()=>[]});await valid.settled();
+ assert.match(valid.page.innerHTML,/目前未月結/);
 });

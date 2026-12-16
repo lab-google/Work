@@ -2084,7 +2084,8 @@ function wfPeriodState(){
    const rows=await query('wm_period_closures',new URLSearchParams({
     select:'id,tenant_id,year,month,status,closed_at,snapshot',tenant_id:'eq.'+tenant,year:'eq.'+year,month:'eq.'+mo,limit:'2'}).toString());
    check();
-   if(!Array.isArray(rows)||rows.length>1)throw Error('無法確認所選月結');
+   if(!Array.isArray(rows)||rows.length>1||rows.some(row=>!row||typeof row!=='object'||Array.isArray(row)))
+    throw Error('無法確認所選月結');
    const closure=rows[0];
    if(closure&&(closure.tenant_id!==tenant||closure.year!==year||closure.month!==mo||closure.status!=='closed'||
      !/^[a-f0-9-]{36}$/i.test(closure.id||'')||!Number.isFinite(Date.parse(closure.closed_at))||
