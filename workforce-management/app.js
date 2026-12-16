@@ -2204,6 +2204,7 @@ action=async function(name,data,submitForm=null){
   if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)throw Error('時段結束時間必須晚於開始時間');
  }
  if(name==='assign_branch')wfValidateBranchSupport(data);
+ if(name==='department')data=wfDepartmentConfig(data,app.data?.branches,app.mode==='demo'?null:app.tenantId);
  const gpsConfig=name==='branch_gps'?wfBranchGpsConfig(data):null;
  if(gpsConfig?.error)throw Error(gpsConfig.error.message);
  if(app.mode==='demo'&&['attendance_rule','branch_gps'].includes(name))return wfTrialSave(name,data,gpsConfig);
@@ -2255,7 +2256,11 @@ action=async function(name,data,submitForm=null){
    const rpc=(fn,values)=>call('/rest/v1/rpc/'+fn,'POST',values,app.token);
    const insert=(table,values)=>call('/rest/v1/'+table,'POST',{tenant_id,...values},app.token);
    const patch=(table,id,values)=>call('/rest/v1/'+table+'?tenant_id=eq.'+encodeURIComponent(tenant_id)+'&id=eq.'+encodeURIComponent(id),'PATCH',values,app.token);
-   if(name==='department')result=await insert('wm_departments',{branch_id:data.branch_id,name:data.name});
+   if(name==='department'){
+    result=await insert('wm_departments',data);
+    if(!wfDepartmentReceipt(result,tenant_id,data))
+     throw Error('無法確認部門已建立，請先重新查詢，不要直接重送。');
+   }
    else if(name==='template'){
     result=await insert('wm_shift_templates',templateConfig.values);
     if(!wfShiftTemplateReceipt(result,tenant_id,templateConfig.values))
@@ -2478,6 +2483,19 @@ function showRequirement(){
  };
  for(const field of [from,to])for(const event of ['input','change'])field.addEventListener(event,update);
  update();
+}
+function wfDepartmentConfig(data,branches,tenant){
+ const name=typeof data?.name==='string'?data.name.trim():'',branch_id=data?.branch_id;
+ if(!name||name.length>80)throw Error('請輸入 1 至 80 字的部門名稱');
+ if(typeof branch_id!=='string'||!branch_id||
+    !(branches||[]).some(b=>b.id===branch_id&&(tenant===null||b.tenant_id===tenant)))
+  throw Error('請重新選擇目前企業的門市');
+ return {name,branch_id};
+}
+function wfDepartmentReceipt(result,tenant,expected){
+ const row=Array.isArray(result)&&result.length===1?result[0]:null;
+ return !!row&&typeof row.id==='string'&&row.id.trim()!==''&&row.tenant_id===tenant&&
+  row.branch_id===expected.branch_id&&row.name===expected.name;
 }
 function showDepartment(){
  showExtraForm('新增部門','department',[
