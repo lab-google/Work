@@ -7907,7 +7907,16 @@ function wfSelectEmployeeSchedule(view){
  wfEmployeeScheduleChoice={key:wfWorkspaceScope(),view};
  wfSharedScheduleResult=null;
 }
-function wfEmployeeScheduleView(){const key=wfWorkspaceScope();return wfEmployeeScheduleChoice?.key===key?wfEmployeeScheduleChoice.view:'mine';}
+function wfEmployeeScheduleView(){
+ const key=wfWorkspaceScope(),choice=wfEmployeeScheduleChoice;
+ if(choice?.key!==key)return 'mine';
+ if(choice.view==='manage'&&(wfIsEmployeeTrial()||!manager())){
+  wfEmployeeScheduleChoice=null;
+  wfSharedScheduleResult=null;
+  return 'mine';
+ }
+ return choice.view;
+}
 function wfEmployeeScheduleTabs(){
  const selected=wfEmployeeScheduleView(),views=[['mine','我的班表'],['org','組織班表']];
  if(!wfIsEmployeeTrial()&&manager())views.push(['manage','管理班表']);

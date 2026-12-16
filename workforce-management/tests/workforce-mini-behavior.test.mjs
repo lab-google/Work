@@ -163,3 +163,19 @@ test('late valid in-LINE completion preserves existing flow',async()=>{
  assert.deepEqual(a.calls,[false,'deep-link','invite',true]);
  assert.equal(a.clears(),1);
 });
+
+test('Mini schedule falls back after same-workspace role downgrade',()=>{
+ const start=source.indexOf('function wfSelectEmployeeSchedule('),end=source.indexOf('function wfEmployeeScheduleTabs(',start);
+ assert.ok(start>=0&&end>start);
+ const {select,current,rights,trial}=new Function(`let canManage=true,isTrial=false;
+ let wfEmployeeScheduleChoice=null,wfSharedScheduleResult=null;
+ function wfWorkspaceScope(){return 'A';} function manager(){return canManage;} function wfIsEmployeeTrial(){return isTrial;}
+ ${source.slice(start,end)}
+ return {select:wfSelectEmployeeSchedule,current:wfEmployeeScheduleView,rights:value=>canManage=value,trial:value=>isTrial=value};`)();
+ select('manage');assert.equal(current(),'manage');
+ rights(false);assert.equal(current(),'mine');
+ rights(true);assert.equal(current(),'mine');
+ select('manage');trial(true);assert.equal(current(),'mine');
+ trial(false);assert.equal(current(),'mine');
+ select('org');rights(false);assert.equal(current(),'org');
+});
