@@ -2252,7 +2252,11 @@ action=async function(name,data,submitForm=null){
    const insert=(table,values)=>call('/rest/v1/'+table,'POST',{tenant_id,...values},app.token);
    const patch=(table,id,values)=>call('/rest/v1/'+table+'?tenant_id=eq.'+encodeURIComponent(tenant_id)+'&id=eq.'+encodeURIComponent(id),'PATCH',values,app.token);
    if(name==='department')result=await insert('wm_departments',{branch_id:data.branch_id,name:data.name});
-   else if(name==='template')result=await insert('wm_shift_templates',templateConfig.values);
+   else if(name==='template'){
+    result=await insert('wm_shift_templates',templateConfig.values);
+    if(!wfShiftTemplateReceipt(result,tenant_id,templateConfig.values))
+     throw Error('班型範本的儲存結果無法確認，請先重新查詢，不要直接重送。');
+   }
    else if(name==='requirement')result=await insert('wm_staffing_requirements',{branch_id:data.branch_id,weekday:Number(data.weekday),starts_local:data.starts_local,ends_local:data.ends_local,needed:Number(data.needed)});
    else if(name==='assign_department')result=await patch('wm_members',data.member_id,{department_id:data.department_id||null});
    else if(name==='employee_status')result=await patch('wm_members',data.member_id,{status:data.status});
@@ -2380,6 +2384,13 @@ function showAvailability(){
   {name:'ends_at',label:'結束',html:input('ends_at','datetime-local',day+'T18:00')},
   {name:'note',label:'備註',wide:true,html:'<input id="note" name="note" maxlength="200">'}
  ],'送出時段');
+}
+function wfShiftTemplateReceipt(result,tenant,values){
+ const row=Array.isArray(result)&&result.length===1?result[0]:null;
+ const clock=(stored,entered)=>stored===entered||stored===entered+':00';
+ return !!row&&typeof row.id==='string'&&row.id.trim()!==''&&row.tenant_id===tenant&&
+  row.name===values.name&&clock(row.starts_local,values.starts_local)&&
+  clock(row.ends_local,values.ends_local)&&row.break_minutes===values.break_minutes;
 }
 function wfShiftTemplateConfig(data){
  const minute=value=>{
