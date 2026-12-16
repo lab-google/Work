@@ -292,18 +292,21 @@ function wfTrialSwapPair(data,request,now=Date.now()){
  const to=valid(request.target_shift_id,request.target_member_id,request.swap_target_offer);
  return from&&to&&from.id!==to.id&&from.member_id!==to.member_id?[from,to]:null;
 }
-function wfTrialSave(name,data,gpsConfig){
- if(name==='branch_gps'){
-  if(!branch(data.branch_id))throw Error('請選擇示範門市');
-  wfTrialSetup.gps.set(data.branch_id,gpsConfig.values);
- }else{
+function wfAttendanceRulePayload(data){
   const grace=Number(data.grace_minutes),sla=Number(data.anomaly_sla_hours);
   const normalize=v=>{const x=String(v??'');return /^([01]\d|2[0-3]):[0-5]\d(?::00)?$/.test(x)?x.slice(0,5):null;};
   const quiet_from=normalize(data.quiet_from),quiet_until=normalize(data.quiet_until);
   if(String(data.grace_minutes??'').trim()===''||!Number.isInteger(grace)||grace<0||grace>120)throw Error('容許時間須為 0 至 120 分鐘');
   if(!Number.isInteger(sla)||sla<1||sla>720)throw Error('案件處理期限須為 1 至 720 小時');
   if(!quiet_from||!quiet_until)throw Error('請輸入有效的靜音開始及結束時間');
-  wfTrialSetup.attendance={grace_minutes:grace,anomaly_sla_hours:sla,quiet_from,quiet_until};
+  return {grace_minutes:grace,anomaly_sla_hours:sla,quiet_from,quiet_until};
+}
+function wfTrialSave(name,data,gpsConfig){
+ if(name==='branch_gps'){
+  if(!branch(data.branch_id))throw Error('請選擇示範門市');
+  wfTrialSetup.gps.set(data.branch_id,gpsConfig.values);
+ }else{
+  wfTrialSetup.attendance=wfAttendanceRulePayload(data);
  }
  wfTrialApply(app.data);wfTrialPersist(app.data);closeModal();render();banner('試用設定已儲存於此裝置');
 }
@@ -2293,9 +2296,13 @@ action=async function(name,data,submitForm=null){
     p_tenant:tenant_id,p_effective:data.effective_from,
     p_min_rest:Number(data.min_rest_minutes),p_max_shift:Number(data.max_shift_minutes),
     p_max_week:Number(data.max_week_minutes)});
-   else if(name==='attendance_rule')result=await rpc('wm_save_attendance_rule',{
-    p_tenant:tenant_id,p_grace:Number(data.grace_minutes),p_sla:Number(data.anomaly_sla_hours),
-    p_quiet_from:data.quiet_from,p_quiet_until:data.quiet_until});
+   else if(name==='attendance_rule'){
+    const values=wfAttendanceRulePayload(data);
+    result=await rpc('wm_save_attendance_rule',{
+     p_tenant:tenant_id,p_grace:values.grace_minutes,p_sla:values.anomaly_sla_hours,
+     p_quiet_from:values.quiet_from,p_quiet_until:values.quiet_until});
+    if(result?.saved!==true)throw Error('無法確認出勤規則已儲存。請先重新查詢目前規則，再決定是否重送。');
+   }
    else if(name==='swap_create')result=await rpc('wm_create_swap',{p_source:data.source_shift_id,p_target:data.target_shift_id,p_reason:data.reason||''});
    else if(name==='swap_accept')result=await rpc('wm_consent_swap',{p_request:data.id,p_accepted:data.accepted===true});
    else if(name==='swap_review')result=await rpc('wm_review_swap',{p_request:data.id,p_approved:data.approved===true});
