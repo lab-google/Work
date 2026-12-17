@@ -251,3 +251,17 @@ test('only a genuine empty month closure receipt can display an open month',asyn
  const valid=fixture({closureRead:()=>[]});await valid.settled();
  assert.match(valid.page.innerHTML,/目前未月結/);
 });
+
+test('month preview and CSV distinguish missing minutes from an actual zero',async()=>{
+ const f=fixture();
+ const snapshot=report('A');
+ Object.assign(snapshot.rows[0],{scheduled_minutes:null,observed_minutes:0,leave_minutes:''});
+ snapshot.rows.push({...snapshot.rows[0],name:'Invalid',scheduled_minutes:-1,observed_minutes:90,leave_minutes:'30'});
+ f.env.call=async()=>snapshot;
+ await f.run();
+ assert.match(f.page.innerHTML,/Person A\|A\|—\|0\.00\|—\|0/);
+ assert.match(f.page.innerHTML,/Invalid\|A\|—\|1\.50\|—\|0/);
+ f.env.monthCsvExport();
+ assert.match(f.downloads[0],/"Person A","A","","0","","0"/);
+ assert.match(f.downloads[0],/"Invalid","A","","90","","0"/);
+});

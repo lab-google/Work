@@ -2146,6 +2146,9 @@ function wfSelectedMonthSummary(){
   preview.result:null;
  return {month,closure,period,summary:closure?.snapshot||currentPreview};
 }
+function wfMonthMinuteValue(value){
+ return Number.isSafeInteger(value)&&value>=0?value:null;
+}
 // The SQL summary may carry a zero placeholder when hourly rate is unset.
 // Screen and every monthly CSV must agree on whether a cost can be shown.
 function wfMonthEstimatedCost(row){
@@ -2156,11 +2159,12 @@ function wfMonthEstimatedCost(row){
 function showPeriods(){
  heading();
  const {month,closure,period,summary:r}=wfSelectedMonthSummary(),previewState=wfMonthPreviewState();
+ const hours=value=>{const minutes=wfMonthMinuteValue(value);return minutes===null?'—':(minutes/60).toFixed(2);};
  let rows=(r?.rows||[]).map(x=>{
   const cost=wfMonthEstimatedCost(x);
   return tr([
-   esc(x.name),esc(x.employee_code),Number(x.scheduled_minutes/60).toFixed(2),
-   Number(x.observed_minutes/60).toFixed(2),Number(x.leave_minutes/60).toFixed(2),
+   esc(x.name),esc(x.employee_code),hours(x.scheduled_minutes),
+   hours(x.observed_minutes),hours(x.leave_minutes),
    esc(x.incomplete_count),cost===null?'—':'NT$ '+cost.toLocaleString('zh-TW')
   ]);
  });
@@ -2674,7 +2678,7 @@ function monthCsvExport(){
  const {month,period,summary:source}=wfSelectedMonthSummary();
  if(!source||['loading','error','invalid'].includes(period.kind))return banner('請先試算月份並確認月結狀態',true);
  const rows=[['員工','員工編號','排班分鐘','出勤分鐘','請假分鐘','未完成事件','成本預估'],
-  ...(source.rows||[]).map(r=>[r.name,r.employee_code,r.scheduled_minutes,r.observed_minutes,r.leave_minutes,r.incomplete_count,wfMonthEstimatedCost(r)])];
+  ...(source.rows||[]).map(r=>[r.name,r.employee_code,wfMonthMinuteValue(r.scheduled_minutes),wfMonthMinuteValue(r.observed_minutes),wfMonthMinuteValue(r.leave_minutes),r.incomplete_count,wfMonthEstimatedCost(r)])];
  const cell=v=>{let text=String(v??'');if(/^[\s]*[=+@\-]/.test(text))text="'"+text;return '"'+text.replaceAll('"','""')+'"';};
  const blob=new Blob(['\uFEFF'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='LINE-Workforce-'+month+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
