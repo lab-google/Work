@@ -944,11 +944,19 @@ async function wfLoadRequestHistory(direction='first'){
    !wfHistoryKinds.some(x=>x[0]===criteria.type))throw Error('請選擇連續 31 日內的有效期間');
  const old=wfCurrentRequestHistory();
  if(old?.status==='loading')return;
- if(direction!=='first'&&old?.status!=='ready')return;
- let cursors=direction==='next'&&old.more?[...old.cursors,old.rows.at(-1)]:
-  direction==='prior'&&old.cursors.length?[...old.cursors.slice(0,-1)]:[];
+ const recovering=direction==='retry'||direction==='return';
+ if(recovering&&old?.status!=='error'||!recovering&&direction!=='first'&&old?.status!=='ready')return;
+ if(direction==='return'&&!old.recoveryCursors)return;
+ if(direction==='next'&&!old.more||direction==='prior'&&!old.cursors.length)return;
+ const edge=direction==='next'?old.rows.at(-1):null;
+ const cursors=direction==='retry'?[...old.cursors]:direction==='return'?[...old.recoveryCursors]:
+  direction==='next'?[...old.cursors,{created_at:edge.created_at,id:edge.id}]:
+  direction==='prior'?old.cursors.slice(0,-1):[];
+ // Keep only cursor positions from the confirmed page, not stale rows or actions.
+ const recoveryCursors=direction==='next'||direction==='prior'?[...old.cursors]:
+  direction==='retry'?old.recoveryCursors:null;
  const tenant=app.tenantId,user=app.user.id,expectedRole=role(),data=app.data;
- const state={key:wfRequestHistoryKey(),criteria,cursors,data,status:'loading'};wfHistoryEdited=false;wfHistoryAuto=null;wfHistoryState=state;
+ const state={key:wfRequestHistoryKey(),criteria,cursors,recoveryCursors,data,status:'loading'};wfHistoryEdited=false;wfHistoryAuto=null;wfHistoryState=state;
  const current=()=>wfCurrentRequestHistory()===state;
  const check=()=>{if(!current())throw Error('日期、類型或企業已變更');};
  render();
@@ -1104,8 +1112,11 @@ function wfHistoryFiltersMarkup(info){
   '';
 }
 function wfHistoryFooter(info){
- if(info?.status!=='ready')return '<p class="muted" role="status">'+(info?.status==='error'?'無法確認完整或授權資料；請重查。':
-  info?.status==='loading'?'正在讀取所選申請…':'選擇起迄日及種類，查詢最多連續 31 日。')+'</p>';
+ if(info?.status==='error')return '<div class="toolbar"><p class="muted" role="status">無法確認第 '+(info.cursors.length+1)+
+  ' 頁的完整或授權資料。</p><button type="button" class="btn" data-extra="retryRequestHistory">重試本頁</button>'+
+  (info.recoveryCursors?'<button type="button" class="btn" data-extra="returnRequestHistory">重查原頁</button>':'')+'</div>';
+ if(info?.status!=='ready')return '<p class="muted" role="status">'+
+  (info?.status==='loading'?'正在讀取所選申請…':'選擇起迄日及種類，查詢最多連續 31 日。')+'</p>';
  const page=info.cursors.length+1;
  return '<div class="toolbar"><span>第 '+page+' 頁 · 本頁 '+info.rows.length+' 筆，共 '+info.counts[info.criteria.type]+' 筆</span>'+
   (page>1?'<button type="button" class="btn" data-extra="priorRequestHistory">上一頁</button>':'')+
@@ -5063,8 +5074,8 @@ document.addEventListener('click',e=>{
     .catch(err=>{if(key===wfScheduleExportKey())banner(err.message,true);});
   }
   else if(b.dataset.extra==='readCancelledShifts')void wfReadCancelledHistory().catch(err=>banner(err.message,true));
-  else if(b.dataset.extra==='queryRequestHistory'||b.dataset.extra==='priorRequestHistory'||b.dataset.extra==='nextRequestHistory'){
-   const dir=b.dataset.extra==='priorRequestHistory'?'prior':b.dataset.extra==='nextRequestHistory'?'next':'first';
+  else if(['queryRequestHistory','priorRequestHistory','nextRequestHistory','retryRequestHistory','returnRequestHistory'].includes(b.dataset.extra)){
+   const dir={queryRequestHistory:'first',priorRequestHistory:'prior',nextRequestHistory:'next',retryRequestHistory:'retry',returnRequestHistory:'return'}[b.dataset.extra];
    void wfLoadRequestHistory(dir).catch(err=>banner(err.message,true));
   }else if(b.dataset.extra==='requestHistoryReason')void wfOpenHistoryReason(b.dataset.id).catch(err=>banner(err.message,true));
   else if(b.dataset.extra==='withdrawHistoricRequest')void wfWithdrawHistoricRequest(b.dataset.id).catch(err=>banner(err.message,true));

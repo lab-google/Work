@@ -456,3 +456,35 @@ test('history explanation retries the exact selected application, suppresses dou
  await stale.retry.click();
  assert.equal(attempts,2);
 });
+
+test('employee history retries the failed third page with its exact cursor or revalidates the original page',async()=>{
+ const seen=[];let failThird=true;
+ const f=timelineFixture({seed:false,count:q=>q.get('kind')==='eq.leave'||!q.get('kind')?56:0,
+  read:(table,q,r)=>{
+   if(table!=='wm_requests')return undefined;
+   const cursor=q.get('or');
+   const max=cursor?.includes('id.lt.'+timelineId(7))?6:cursor?.includes('id.lt.'+timelineId(32))?31:56;
+   assert.equal(q.get('member_id'),'eq.'+timelineMember);
+   seen.push(cursor);
+   if(max===6&&failThird)throw Error('transport');
+   return Array.from({length:Math.min(max,26)},(_,i)=>({...r,id:timelineId(max-i)}));
+  }});
+ await f.ctx.wfLoadRequestHistory();
+ await f.ctx.wfLoadRequestHistory('next');
+ await f.ctx.wfLoadRequestHistory('next');
+ assert.equal(f.ctx.wfRequestHistoryPage(),null);
+ assert.match(f.ctx.wfHistoryFooter(f.ctx.wfCurrentRequestHistory()),/第 3 頁.*重試本頁.*重查原頁/);
+ await f.ctx.wfLoadRequestHistory('return');
+ assert.equal(seen[3],seen[1]);
+ assert.equal(f.ctx.wfRequestHistoryPage().rows[0].id,timelineId(31));
+ await f.ctx.wfLoadRequestHistory('next');
+ failThird=false;
+ await f.ctx.wfLoadRequestHistory('retry');
+ assert.equal(seen[5],seen[4]);assert.equal(seen[5],seen[2]);
+ assert.equal(f.ctx.wfRequestHistoryPage().rows.length,6);
+ assert.match(f.ctx.wfHistoryFooter(f.ctx.wfRequestHistoryPage()),/第 3 頁.*共 56 筆/);
+ f.ctx.wfChangeHistoryCriteria({type:'overtime'});
+ const before=seen.length;
+ await f.ctx.wfLoadRequestHistory('retry');
+ assert.equal(seen.length,before);
+});
