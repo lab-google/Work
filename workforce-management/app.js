@@ -3909,10 +3909,15 @@ async function wfLoadAttendanceCases(){
  const check=()=>{if(!current())throw Error('異常查詢範圍已變更');};
  render();
  try{
-  const {begin,end}=wfAttendanceCaseDates(app.anomalyFrom,app.anomalyThrough);
+  const from=app.anomalyFrom,through=app.anomalyThrough;
+  const {begin,end}=wfAttendanceCaseDates(from,through);
   const own=await wfVerifyScopedScheduleRole(tenant,user,acting,check,'出勤異常');
   check();
-  await call('/rest/v1/rpc/wm_refresh_attendance','POST',{p_tenant:tenant,p_from:app.anomalyFrom,p_to:app.anomalyThrough},app.token);check();
+  const scan=await call('/rest/v1/rpc/wm_refresh_attendance','POST',{p_tenant:tenant,p_from:from,p_to:through},app.token);check();
+  if(scan?.from!==from||scan.through!==through||
+    !Number.isSafeInteger(scan.checked_shifts)||scan.checked_shifts<0||
+    !Number.isSafeInteger(scan.created_anomalies)||scan.created_anomalies<0)
+   throw Error('無法確認所選期間的異常掃描結果，請重新查詢。');
   const params=new URLSearchParams({tenant_id:'eq.'+tenant,'shift.tenant_id':'eq.'+tenant,
    'shift.and':'(starts_at.gte.'+begin+',starts_at.lt.'+end+')'});
   if(acting==='employee')params.set('member_id','eq.'+own.id);
