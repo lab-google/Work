@@ -2671,15 +2671,25 @@ function monthCsvExport(){
  const blob=new Blob(['\uFEFF'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='LINE-Workforce-'+month+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+const wfInviteCreateFlights=new Set();
 async function showInvite(memberId){
  if(app.mode==='demo')throw Error('邀請正式員工需使用企業帳號，試用版不能綁定真人身分');
  if(role()!=='owner')throw Error('只有企業擁有者可以邀請');
+ const scope=wfWorkspaceScope(),tenant=app.tenantId,key=JSON.stringify([scope,memberId]);
+ const current=()=>scope===wfWorkspaceScope()&&role()==='owner';
+ if(wfInviteCreateFlights.has(key))return;
+ wfInviteCreateFlights.add(key);
+ try{
  const token=await call('/rest/v1/rpc/wm_create_invite','POST',
-  {p_tenant:app.tenantId,p_member:memberId},app.token);
+  {p_tenant:tenant,p_member:memberId},app.token);
+ if(!current())return;
+ if(typeof token!=='string'||!/^[0-9a-f]{48}$/.test(token))throw Error('無法確認邀請已建立，請先核對員工狀態，不要直接重送。');
  const href=wfEmployeeEntry({legacy_invite:token});
  openModal('員工一次性邀請','<p>此邀請七日內有效，且只能使用一次。請將連結交給指定員工，他登入自己的帳號後才可加入企業。</p>'+
  '<div class="field"><label>邀請網址</label><textarea readonly id="inviteUrl" rows="4">'+esc(href)+'</textarea></div>'+
  '<div class="modal-actions"><button class="btn primary" data-extra="copyInvite">複製邀請連結</button></div>');
+ }catch(error){if(current())throw error;}
+ finally{wfInviteCreateFlights.delete(key);}
 }
 const wfInviteAcceptFlights=new Set();
 async function acceptPendingInvite(){
