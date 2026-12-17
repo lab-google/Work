@@ -18,3 +18,53 @@ test('deny takes precedence, own schedule remains visible',()=>{const r=[rule({a
 test('relative peer scopes do not cross independent roots',()=>{assert.deepEqual(ids('one',[rule({actor_member:'one',scopes:['peers']})]),['one','two']);});
 test('primary and secondary memberships both qualify; exact target unit does not include descendants',()=>{assert.deepEqual(ids('three',[rule({actor_member:'three',target_units:['b']})]),['matrix','one','three']);assert.deepEqual(ids('three',[rule({actor_member:'three',target_units:['a'],include_children:false})]),['lead','three']);});
 test('report chain and superior selection do not depend on actor unit',()=>{assert.deepEqual(ids('lead',[rule({actor_member:'lead',scopes:['superior']})]),['lead','matrix','one','owner','two']);});
+
+function editor(reply, {confirm=true}={}){
+ let listener,release;
+ const flight=new Promise(r=>{release=r});
+ const draft=[rule({actor_member:'one',scopes:['self']})];
+ const state={config:{revision:4,rules:[],enabled:true},draft:[],preview:[],busy:false};
+ const app={tab:'org',mode:'real',tenantId:'TENANT-A',token:'test'};
+ const messages=[],requests=[],frames=[];
+ const ctx=vm.createContext({
+  app,structuredClone,wfVisibilityState:state,document:{addEventListener:(_,fn)=>listener=fn},
+  wfOrgCanEdit:()=>true,wfIsEmployeeTrial:()=>false,wfWorkspaceScope:()=>app.tenantId,
+  wfVisibilityReadDraft:()=>draft,wfVisibilityRefresh:()=>frames.push(state.busy),
+  $:()=>null,confirm:()=>confirm,render:()=>{},banner:(...args)=>messages.push(args),
+  call:async (...args)=>{requests.push(args);return await flight}
+ });
+ vm.runInContext(grab('function wfVisibilityCanonical','function wfVisibilityReadDraft')+
+  grab('function wfVisibilityValidate','function wfOrgScheduleSettings'),ctx);
+ const save=()=>listener({target:{closest:()=>({dataset:{wfVis:'save'}})}});
+ return {ctx,save,app,messages,requests,state,frames,draft,release:()=>release(reply??null)};
+}
+test('visibility editor locks every rule field during save and accepts only the next exact revision',async()=>{
+ const ruleSet=[rule({actor_member:'one',scopes:['self']})];
+ const f=editor({enabled:true,rules:ruleSet,revision:5});
+ const writing=f.save();await f.save();
+ assert.deepEqual(f.frames,[true]);
+ assert.match(src,/<fieldset[^\n]+state\.busy\?'disabled'/);
+ assert.equal(f.requests.length,1);
+ assert.equal(f.requests[0][2].p_revision,4);
+ f.release();await writing;
+ assert.equal(f.state.config.revision,5);
+ assert.deepEqual(f.frames,[true,false]);
+ assert.deepEqual(f.messages,[['班表可見權限已儲存']]);
+});
+test('ambiguous visibility save preserves draft and cannot resend without reload',async()=>{
+ for(const reply of [null,{enabled:true,revision:5,rules:[]},{enabled:true,revision:6,rules:[rule({actor_member:'one',scopes:['self']})]}]){
+  const f=editor(reply);const writing=f.save();f.release();await writing;
+  assert.equal(f.state.config.revision,4);
+  assert.equal(f.state.draft,f.draft);
+  assert.equal(f.state.saveUncertain,true);
+  assert.equal(f.messages.length,0);
+  await f.save();assert.equal(f.requests.length,1);
+ }
+});
+test('visibility save reply from original workspace cannot update the new screen',async()=>{
+ const f=editor({enabled:true,rules:[rule({actor_member:'one',scopes:['self']})],revision:5});
+ const writing=f.save();f.app.tenantId='TENANT-B';f.release();await writing;
+ assert.equal(f.state.config.revision,4);
+ assert.equal(f.messages.length,0);
+ assert.deepEqual(f.frames,[true]);
+});

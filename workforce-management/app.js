@@ -6135,7 +6135,8 @@ function wfVisibilityMarkup(state){
  const uopts=units.map(d=>[d.id,wfOrgChain(d.id,units).map(x=>x.name).join(' / ')]),mopts=members.map(m=>[m.id,m.display_name+' · '+(m.job_title||'未設定職位')]);
  const field=(name,label,opts,selected,blank)=>'<div class="field"><label>'+esc(label)+'</label><select data-vis-field="'+name+'" aria-label="'+esc(label)+'">'+wfVisibilityOptions(opts,selected,blank)+'</select></div>';
  const cards=state.draft.map((r,i)=>'<section class="org-surface" data-vis-rule="'+i+'" style="margin:12px 0;padding:14px"><div class="flex" style="justify-content:space-between"><strong>規則 '+(i+1)+'</strong><button type="button" class="btn small danger" data-wf-vis="remove" data-index="'+i+'">移除</button></div><div class="toolbar" style="flex-wrap:wrap;align-items:end">'+field('effect','規則類型',[['allow','允許查看'],['deny','禁止查看']],r.effect,'請選擇')+field('actor_title','適用職位',titles,r.actor_title,'不限職位')+field('actor_unit','適用單位（含下級）',uopts,r.actor_unit,'不限單位')+field('actor_member','個別員工例外',mopts,r.actor_member,'不限個人')+'</div><p><strong>可以查看的對象範圍</strong></p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px">'+WF_VIS_SCOPES.map(([id,label])=>'<label><input type="checkbox" data-vis-scope="'+id+'" '+(r.scopes.includes(id)?'checked':'')+'> '+esc(label)+'</label>').join('')+'</div><details open style="margin-top:12px"><summary>額外指定目標組織（可複選）</summary><div style="max-height:200px;overflow:auto;padding:8px">'+uopts.map(([id,label])=>'<label style="display:block;padding:4px"><input type="checkbox" data-vis-unit="'+esc(id)+'" '+(r.target_units.includes(id)?'checked':'')+'> '+esc(label)+'</label>').join('')+'</div><label><input type="checkbox" data-vis-field="include_children" '+(r.include_children?'checked':'')+'> 同時包含指定組織的下級單位</label></details><div class="toolbar" style="flex-wrap:wrap">'+field('target_title','僅查看目標職位',titles,r.target_title,'不限目標職位')+field('target_member','僅查看指定人員',mopts,r.target_member,'不限目標人員')+'</div></section>').join('');
- return '<p class="muted">'+(state.config.enabled?'已啟用職位與組織規則。':'尚未啟用：仍使用原本班表範圍。首次儲存將切換成新規則。')+' 本人永遠可見；負責人與獲授權主管預設可查看其管理對象；禁止規則優先於允許。只影響組織班表，不授予修改或審核權。</p>'+cards+'<div class="flex" style="flex-wrap:wrap"><button type="button" class="btn" data-wf-vis="add">＋ 新增權限規則</button><button type="button" class="btn primary" data-wf-vis="save" '+(state.busy?'disabled':'')+'>儲存並啟用規則</button></div><p class="muted">儲存後可預覽指定員工實際能看到的人員。</p><div class="toolbar"><div class="field"><label for="wfVisibilityPreviewMember">預覽員工</label><select id="wfVisibilityPreviewMember">'+wfVisibilityOptions(mopts,state.previewMember||'','請選擇員工')+'</select></div><button type="button" class="btn" data-wf-vis="preview" '+(!state.config.enabled||state.busy?'disabled':'')+'>預覽可見人員</button></div><div id="wfVisibilityPreview">'+(state.preview?'<p>共 '+state.preview.length+' 位可見人員（不代表每人均有已發布班次）</p>'+table(['姓名','職位','組織'],state.preview.map(m=>tr([esc(m.name),esc(m.job_title||'—'),esc(m.department||'—')]))):'')+'</div>';
+ return (state.saveUncertain?'<p class="notice warning" role="alert">無法確認權限是否已儲存。先重新載入核對，不要直接重送。</p><button type="button" class="btn" data-wf-vis="retry">重新載入設定（捨棄草稿）</button>':'')+
+ '<fieldset style="border:0;padding:0;margin:0;min-width:0" '+(state.busy?'disabled':'')+'><p class="muted">'+(state.config.enabled?'已啟用職位與組織規則。':'尚未啟用：仍使用原本班表範圍。首次儲存將切換成新規則。')+' 本人永遠可見；負責人與獲授權主管預設可查看其管理對象；禁止規則優先於允許。只影響組織班表，不授予修改或審核權。</p>'+cards+'<div class="flex" style="flex-wrap:wrap"><button type="button" class="btn" data-wf-vis="add">＋ 新增權限規則</button><button type="button" class="btn primary" data-wf-vis="save" '+(state.busy||state.saveUncertain?'disabled':'')+'>儲存並啟用規則</button></div><p class="muted">儲存後可預覽指定員工實際能看到的人員。</p><div class="toolbar"><div class="field"><label for="wfVisibilityPreviewMember">預覽員工</label><select id="wfVisibilityPreviewMember">'+wfVisibilityOptions(mopts,state.previewMember||'','請選擇員工')+'</select></div><button type="button" class="btn" data-wf-vis="preview" '+(!state.config.enabled||state.busy||state.saveUncertain?'disabled':'')+'>預覽可見人員</button></div><div id="wfVisibilityPreview">'+(state.preview?'<p>共 '+state.preview.length+' 位可見人員（不代表每人均有已發布班次）</p>'+table(['姓名','職位','組織'],state.preview.map(m=>tr([esc(m.name),esc(m.job_title||'—'),esc(m.department||'—')]))):'')+'</div></fieldset>';
 }
 function wfVisibilityRefresh(){const el=$('wfVisibilityEditor');if(el&&wfVisibilityState)el.innerHTML=wfVisibilityMarkup(wfVisibilityState);}
 function wfVisibilityCanonical(v){return JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);}
@@ -6152,29 +6153,47 @@ function wfVisibilityValidate(rules){
 document.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-wf-vis]');if(!btn||app.tab!=='org'||!wfOrgCanEdit()||wfIsEmployeeTrial())return;
  const st=wfVisibilityState,op=btn.dataset.wfVis;if(!st||st.busy)return;
+ const scope=wfWorkspaceScope(),current=()=>wfVisibilityState===st&&app.tab==='org'&&
+  wfWorkspaceScope()===scope&&wfOrgCanEdit()&&!wfIsEmployeeTrial();
  if(op==='retry'){wfVisibilityState=null;render();return;}
- if(!st.config)return;
+ if(!st.config||st.saveUncertain&&(op==='save'||op==='preview'))return;
  st.draft=wfVisibilityReadDraft();st.previewMember=$('wfVisibilityPreviewMember')?.value||'';
  if(op==='add'){st.draft.push(wfVisibilityBlank());st.preview=null;wfVisibilityRefresh();return;}
  if(op==='remove'){st.draft.splice(Number(btn.dataset.index),1);st.preview=null;wfVisibilityRefresh();return;}
- st.busy=true;btn.disabled=true;
+ st.busy=true;
+ wfVisibilityRefresh();
  try{
   if(op==='save'){
-   wfVisibilityValidate(st.draft);
+   const rules=structuredClone(st.draft),revision=st.config.revision;
+   wfVisibilityValidate(rules);
    if(!st.config.enabled&&!confirm('啟用新規則後，原本全企業共用的班表可見範圍將不再適用。沒有匹配規則的一般員工只能看本人。確定啟用？'))return;
    if(app.mode==='demo'){
-    const d=wfTrialRead();if((d.scheduleVisibility?.revision||0)!==st.config.revision)throw Error('其他分頁已更新，請重新載入');
-    const config={rules:structuredClone(st.draft),revision:st.config.revision+1,enabled:true};
+    const d=wfTrialRead();if((d.scheduleVisibility?.revision||0)!==revision)throw Error('其他分頁已更新，請重新載入');
+    const config={rules,revision:revision+1,enabled:true};
     d.scheduleVisibility=config;wfTrialPersist(d);app.data=d;st.snapshot=d;st.config=config;
-   }else st.config=await call('/rest/v1/rpc/wm_save_schedule_visibility','POST',{p_tenant:app.tenantId,p_rules:st.draft,p_revision:st.config.revision},app.token);
+   }else{
+    if(!Number.isSafeInteger(revision)||revision<0||revision>=Number.MAX_SAFE_INTEGER)
+     throw Error('無法確認設定版本，請重新載入');
+    const reply=await call('/rest/v1/rpc/wm_save_schedule_visibility','POST',{p_tenant:app.tenantId,p_rules:rules,p_revision:revision},app.token);
+    if(!current())return;
+    if(reply?.enabled!==true||reply.revision!==revision+1||!Array.isArray(reply.rules)||
+       wfVisibilityCanonical(reply.rules)!==wfVisibilityCanonical(rules)){
+     st.saveUncertain=true;st.preview=null;
+     return;
+    }
+    st.config=reply;
+   }
    st.draft=structuredClone(st.config.rules);st.preview=null;banner('班表可見權限已儲存');
   }else if(op==='preview'){
    if(!st.previewMember)throw Error('請選擇預覽員工');
    if(wfVisibilityCanonical(st.draft)!==wfVisibilityCanonical(st.config.rules))throw Error('請先儲存變更再預覽');
    if(app.mode==='demo'){const ids=wfVisibilityMemberIds(app.data,app.data.members.find(m=>m.id===st.previewMember),st.config.rules);st.preview=app.data.members.filter(m=>ids.has(m.id)).map(m=>({id:m.id,name:m.display_name,job_title:m.job_title,department:app.data.departments.find(d=>d.id===m.department_id)?.name}));}
-   else st.preview=await call('/rest/v1/rpc/wm_preview_schedule_visibility','POST',{p_tenant:app.tenantId,p_member:st.previewMember},app.token);
+   else {
+    const reply=await call('/rest/v1/rpc/wm_preview_schedule_visibility','POST',{p_tenant:app.tenantId,p_member:st.previewMember},app.token);
+    if(current())st.preview=reply;
+   }
   }
- }catch(err){banner(err.message,true);}finally{st.busy=false;if(wfVisibilityState===st&&app.tab==='org')wfVisibilityRefresh();}
+ }catch(err){if(current())banner(err.message,true);}finally{st.busy=false;if(current())wfVisibilityRefresh();}
 });
 
 function wfOrgScheduleSettings(legacyOpen=false){
