@@ -8238,14 +8238,21 @@ document.addEventListener('click',async event=>{
  const button=event.target.closest('[data-wf-archive]');
  if(!button||button.disabled||app.tab!=='backup'||app.archiveBusy)return;
  if(button.dataset.wfArchive==='verify'){
-  const file=$('wmArchiveVerifyFile')?.files?.[0];
+  const input=$('wmArchiveVerifyFile'),file=input?.files?.[0];
+  const tenant=app.tenantId,user=app.user?.id,generation=wfAuthGeneration,acting=role();
+  const current=()=>app.tab==='backup'&&button.isConnected&&$('wmArchiveVerifyFile')===input&&
+   input?.files?.[0]===file&&app.mode==='real'&&!!app.token&&app.tenantId===tenant&&
+   app.user?.id===user&&wfAuthGeneration===generation&&role()===acting&&['owner','hr'].includes(acting);
+  if(!current())return;
   if(!file){banner('請先選擇封存 JSON 檔',true);return;}
   if(file.size>100*1024*1024){banner('檔案超過 100 MB，請使用桌面資料驗證工具',true);return;}
   button.disabled=true;
   try{
-   const result=wfValidateArchiveContent(await file.text(),app.tenantId);
+   const raw=await file.text();
+   if(!current())return;
+   const result=wfValidateArchiveContent(raw,tenant);
    banner('檔案結構檢查通過：'+result.tables+' 類、'+result.records+' 筆。請妥善保管。');
-  }catch(error){banner(error.message||'封存檔案驗證失敗',true);}
+  }catch(error){if(current())banner(error.message||'封存檔案驗證失敗',true);}
   finally{button.disabled=false;}
   return;
  }
