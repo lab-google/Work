@@ -6473,12 +6473,35 @@ function wfVisibilityMemberIds(data,actor,rules){
 let wfVisibilityState=null;
 function wfVisibilityBlank(){return {actor_title:'',actor_unit:'',actor_member:'',target_title:'',target_member:'',effect:'allow',scopes:[],target_units:[],include_children:true};}
 function wfVisibilityKey(){return [app.mode,app.tenantId||app.data?.tenant?.id||'',app.user?.id||''].join('|');}
+function wfVisibilityConfigValid(v){
+ return typeof v?.enabled==='boolean'&&Number.isSafeInteger(v.revision)&&v.revision>=0&&Array.isArray(v.rules)&&v.rules.length<=200&&
+  (v.enabled?v.revision>0:v.revision===0&&v.rules.length===0)&&v.rules.every(r=>r&&['allow','deny'].includes(r.effect)&&
+   typeof r.include_children==='boolean'&&Array.isArray(r.scopes)&&r.scopes.every(x=>WF_VIS_SCOPES.some(([id])=>id===x))&&
+   Array.isArray(r.target_units)&&r.target_units.every(x=>typeof x==='string'&&x));
+}
 function wfVisibilityPanel(){
  const key=wfVisibilityKey(),d=app.data;
  if(wfVisibilityState?.key!==key||wfVisibilityState?.snapshot!==d){
   const state={key,snapshot:d,config:null,draft:[],error:'',busy:false};wfVisibilityState=state;
   if(app.mode==='demo'){state.config=d.scheduleVisibility||{rules:[],revision:0,enabled:false};state.draft=structuredClone(state.config.rules);}
-  else if(app.token){void (async()=>{try{const v=await call('/rest/v1/rpc/wm_get_schedule_visibility','POST',{p_tenant:app.tenantId},app.token);if(wfVisibilityState!==state)return;state.config=v;state.draft=structuredClone(v.rules||[]);}catch(e){if(wfVisibilityState!==state)return;state.error=e.message;}if(wfVisibilityState===state&&app.tab==='org')wfVisibilityRefresh();})();}
+  else if(app.token){
+   const tenant=app.tenantId,token=app.token,scope=wfWorkspaceScope(),actor=role();
+   const current=()=>wfVisibilityState===state&&wfVisibilityKey()===key&&app.data===d&&wfWorkspaceScope()===scope&&role()===actor&&wfOrgCanEdit()&&!wfIsEmployeeTrial();
+   void (async()=>{
+    try{
+     const v=await call('/rest/v1/rpc/wm_get_schedule_visibility','POST',{p_tenant:tenant},token);
+     if(!current())return;
+     if(!wfVisibilityConfigValid(v))throw Error('無法核對班表權限設定，請重新載入。');
+     const draft=structuredClone(v.rules);
+     state.config=v;state.draft=draft;
+    }catch(error){if(current())state.error=error.message;}
+    finally{
+     if(current()&&app.tab==='org')wfVisibilityRefresh();
+     else if(wfVisibilityState===state&&!current())wfVisibilityState=null;
+    }
+   })();
+  }
+
  }
  return panel('職位與組織可見權限','<div id="wfVisibilityEditor">'+wfVisibilityMarkup(wfVisibilityState)+'</div>');
 }
