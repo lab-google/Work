@@ -12,10 +12,10 @@ function part(start,end){
 const selection={year:2026,month:11};
 const demoId=s.match(/const DEMO_ID='([^']+)'/)[1];
 function report(tenant_id,name='Person '+tenant_id){
- return {tenant_id,...selection,rows:[{name,employee_code:tenant_id,scheduled_minutes:0,observed_minutes:0,
+ return {tenant_id,...selection,member_count:1,rows:[{name,employee_code:tenant_id,scheduled_minutes:0,observed_minutes:0,
   leave_minutes:0,incomplete_count:0,hourly_rate:50,estimated_cost:1200}]};
 }
-function fixture({blocked=false,demoMode=false,assignedRole='owner',deny=false,closureRead=null,adjustments=[],adjustRead=null}={}){
+function fixture({blocked=false,demoMode=false,assignedRole='owner',deny=false,closureRead=null,reportRead=report,adjustments=[],adjustRead=null}={}){
  const app={mode:'real',tenantId:'A',user:{id:'fixture-user'},token:'token',busy:false,tab:'periods',data:{closures:[]}};
  if(demoMode)Object.assign(app,{mode:'demo',tenantId:demoId,user:null,token:null});
  let release,announce;
@@ -31,7 +31,7 @@ function fixture({blocked=false,demoMode=false,assignedRole='owner',deny=false,c
   call:async(path,method,{p_tenant})=>{
    assert.match(path,/wm_month_report$/);
    if(blocked){announce();await gate;}
-   return report(p_tenant);
+   return reportRead(p_tenant);
   },
   $:()=>page,heading:()=>{},esc:String,taiStamp:String,personLabel:String,
   table:(title,rows)=>rows.join(''),tr:row=>row.join('|'),panel:(title,body,actions='')=>title+'|'+actions+body,
@@ -181,20 +181,21 @@ test('monthly report distinguishes an actual zero estimated cost from missing or
  const source=existing.rows[0];
  existing.rows=[
   {...source,hourly_rate:0,estimated_cost:0},
-  {...source,name:'Hourly rate unset',hourly_rate:null,estimated_cost:0},
-  {...source,name:'Cost not available',estimated_cost:null},
-  {...source,name:'Cost not finite',estimated_cost:'bad'}
+  {...source,name:'Hourly rate unset',employee_code:'B',hourly_rate:null,estimated_cost:0},
+  {...source,name:'Cost not available',employee_code:'C',estimated_cost:null},
+  {...source,name:'Cost not finite',employee_code:'D',estimated_cost:'bad'}
  ];
+ existing.member_count=existing.rows.length;
  f.app.data.closures=[{...selection,closed_at:'2026-12-04',snapshot:existing}];
  await f.settled();
  assert.match(f.page.innerHTML,/Cost zero\|A\|0\.00\|0\.00\|0\.00\|0\|NT\$ 0/);
- assert.match(f.page.innerHTML,/Hourly rate unset\|A\|0\.00\|0\.00\|0\.00\|0\|—/);
- assert.match(f.page.innerHTML,/Cost not available\|A\|0\.00\|0\.00\|0\.00\|0\|—/);
- assert.match(f.page.innerHTML,/Cost not finite\|A\|0\.00\|0\.00\|0\.00\|0\|—/);
+ assert.match(f.page.innerHTML,/Hourly rate unset\|B\|0\.00\|0\.00\|0\.00\|0\|—/);
+ assert.match(f.page.innerHTML,/Cost not available\|C\|0\.00\|0\.00\|0\.00\|0\|—/);
+ assert.match(f.page.innerHTML,/Cost not finite\|D\|0\.00\|0\.00\|0\.00\|0\|—/);
  f.env.monthCsvExport();
  assert.match(f.downloads[0],/"Cost zero","A","0","0","0","0","0"/);
- for(const name of ['Hourly rate unset','Cost not available','Cost not finite'])
-  assert.ok(f.downloads[0].includes('"'+name+'","A","0","0","0","0",""'),name);
+ for(const [name,code] of [['Hourly rate unset','B'],['Cost not available','C'],['Cost not finite','D']])
+  assert.ok(f.downloads[0].includes('"'+name+'","'+code+'","0","0","0","0",""'),name);
 });
 
 test('a managerial preview never renders or downloads a cost from an older numeric response',async()=>{
@@ -256,12 +257,38 @@ test('month preview and CSV distinguish missing minutes from an actual zero',asy
  const f=fixture();
  const snapshot=report('A');
  Object.assign(snapshot.rows[0],{scheduled_minutes:null,observed_minutes:0,leave_minutes:''});
- snapshot.rows.push({...snapshot.rows[0],name:'Invalid',scheduled_minutes:-1,observed_minutes:90,leave_minutes:'30'});
+ snapshot.rows.push({...snapshot.rows[0],name:'Invalid',employee_code:'B',scheduled_minutes:-1,observed_minutes:90,leave_minutes:'30'});
+ snapshot.member_count=snapshot.rows.length;
  f.env.call=async()=>snapshot;
  await f.run();
  assert.match(f.page.innerHTML,/Person A\|A\|—\|0\.00\|—\|0/);
- assert.match(f.page.innerHTML,/Invalid\|A\|—\|1\.50\|—\|0/);
+ assert.match(f.page.innerHTML,/Invalid\|B\|—\|1\.50\|—\|0/);
  f.env.monthCsvExport();
  assert.match(f.downloads[0],/"Person A","A","","0","","0"/);
- assert.match(f.downloads[0],/"Invalid","A","","90","","0"/);
+ assert.match(f.downloads[0],/"Invalid","B","","90","","0"/);
+});
+
+test('monthly preview and locked snapshot reject cross-scope or incomplete employee rows before CSV',async()=>{
+ const good=report('A');
+ const odd=[
+  {...good,tenant_id:'B'},
+  {...good,month:10},
+  {...good,member_count:2},
+  {...good,rows:[null]},
+  {...good,member_count:2,rows:[good.rows[0],{...good.rows[0],name:'Duplicate'}]},
+  {...good,member_count:2,rows:[{...good.rows[0],member_id:'one'},{...good.rows[0],member_id:'one',employee_code:'A2'}]}
+ ];
+ for(const bad of odd){
+  const f=fixture({reportRead:()=>bad});
+  await assert.rejects(f.run(),/未顯示結果/);
+  assert.match(f.page.innerHTML,/試算失敗/);
+  f.env.monthCsvExport();assert.equal(f.downloads.length,0);
+  const g=fixture();
+  g.app.data.closures=[{...selection,closed_at:'2026-12-04',snapshot:bad}];await g.settled();
+  assert.match(g.page.innerHTML,/無法確認月結狀態/);
+  g.env.monthCsvExport();assert.deepEqual(g.downloads,[]);
+ }
+ const empty=fixture({reportRead:()=>({...good,member_count:0,rows:[]})});
+ await empty.run();empty.env.monthCsvExport();
+ assert.equal(empty.downloads.length,1);
 });

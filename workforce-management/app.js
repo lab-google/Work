@@ -2180,11 +2180,28 @@ function wfMonthPreviewState(){
  const run=app.monthPreviewRun;
  return run?.scope===wfWorkspaceScope()&&run.month===app.monthSelected&&run.role===role()?run:null;
 }
+function wfMonthSummaryMatches(summary,tenant,year,month,requireCount){
+ if(!summary||summary.tenant_id!==tenant||summary.year!==year||summary.month!==month||
+    !Array.isArray(summary.rows))return false;
+ if((requireCount||Object.hasOwn(summary,'member_count'))&&summary.member_count!==summary.rows.length)return false;
+ const codes=new Set(),members=new Set();
+ for(const row of summary.rows){
+  if(!row||typeof row.employee_code!=='string'||!row.employee_code.trim()||codes.has(row.employee_code))return false;
+  codes.add(row.employee_code);
+  if(row.member_id!==undefined){
+   if(typeof row.member_id!=='string'||!row.member_id.trim()||members.has(row.member_id))return false;
+   members.add(row.member_id);
+  }
+ }
+ return true;
+}
 function wfPeriodState(){
  const month=app.monthSelected;
  if(!wfValidPeriodMonth(month))return {kind:'invalid'};
+ const year=Number(month.slice(0,4)),mo=Number(month.slice(5,7));
  if(app.mode==='demo'){
-  const closure=(app.data?.closures||[]).find(x=>x.year===Number(month.slice(0,4))&&x.month===Number(month.slice(5,7)));
+  const closure=(app.data?.closures||[]).find(x=>x.year===year&&x.month===mo);
+  if(closure&&!wfMonthSummaryMatches(closure.snapshot,app.tenantId,year,mo,false))return {kind:'error'};
   return {kind:closure?'closed':'open',closure,adjustments:(app.data?.adjustments||[]).filter(x=>x.closure_id===closure?.id)};
  }
  if(!['owner','hr'].includes(role()))return {kind:'forbidden'};
@@ -2207,7 +2224,7 @@ function wfPeriodState(){
       own[0].status!=='active'||own[0].role!==expectedRole||!own[0].id)throw Error('無法驗證這個企業的月結權限');
     return own[0].id;
    };
-   const member=await verify(),year=Number(month.slice(0,4)),mo=Number(month.slice(5,7));
+   const member=await verify();
    const rows=await query('wm_period_closures',new URLSearchParams({
     select:'id,tenant_id,year,month,status,closed_at,snapshot',tenant_id:'eq.'+tenant,year:'eq.'+year,month:'eq.'+mo,limit:'2'}).toString());
    check();
@@ -2216,7 +2233,7 @@ function wfPeriodState(){
    const closure=rows[0];
    if(closure&&(closure.tenant_id!==tenant||closure.year!==year||closure.month!==mo||closure.status!=='closed'||
      !/^[a-f0-9-]{36}$/i.test(closure.id||'')||!Number.isFinite(Date.parse(closure.closed_at))||
-     !Array.isArray(closure.snapshot?.rows)))throw Error('無法確認所選月結');
+     !wfMonthSummaryMatches(closure.snapshot,tenant,year,mo,true)))throw Error('無法確認所選月結');
    let adjustments=null;
    if(closure){
     try{
@@ -2490,8 +2507,8 @@ action=async function(name,data,submitForm=null){
   if(staleAvailabilityForm()){app.busy=false;if(app.reloadQueued)return resumeWorkspace();return;}
   if(monthScope){
    app.busy=false;
-   if(result?.tenant_id!==app.tenantId||result.year!==Number(data.year)||result.month!==Number(data.month)||
-    !Array.isArray(result.rows))throw Error('月度試算回傳的企業、月份或格式不符，未顯示結果');
+   if(!wfMonthSummaryMatches(result,app.tenantId,Number(data.year),Number(data.month),app.mode==='real'))
+    throw Error('月度試算回傳的企業、月份或員工明細不符，未顯示結果');
    const shown=stillMonth()?{scope:monthScope,role:monthRun.role,result}:null;
    if(shown)app.monthPreview=shown;
    if(app.monthPreviewRun===monthRun)app.monthPreviewRun=null;
