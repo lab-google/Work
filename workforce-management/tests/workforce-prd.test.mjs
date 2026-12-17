@@ -394,7 +394,7 @@ test('HR-LVE-05 labels overtime advance/retroactive without altering attendance'
  assert.match(sql,/p_timing='retroactive' AND p_end>clock_timestamp\(\)/);
  assert.doesNotMatch(sql,/UPDATE public\.wm_punches|DELETE FROM public\.wm_punches/i);
  assert.match(src,/name:'overtime_timing',label:'加班申請時點'/);
- assert.match(src,/name==='request'&&data.kind==='overtime'/);
+ assert.match(src,/wfSendOwnRequest\(form,data,tenant_id,scope,\(\)=>data.kind==='overtime'/);
  assert.match(src,/wm_submit_overtime_request/);
 });
 

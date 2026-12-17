@@ -511,7 +511,38 @@ function wfCopyWeekMessage(result){
   throw Error('無法確認複製結果。請先檢查下週草稿，再決定是否重試。');
  return result.created?'已複製 '+result.created+' 筆班次為下週草稿。':'未新增下週草稿：沒有可複製的班次，或班次已有衝突。';
 }
-async function action(name,data){
+const wfUnconfirmedRequestForms=new WeakSet();
+function wfOwnRequestReceipt(receipt,data,tenant){
+ const row=Array.isArray(receipt)&&receipt.length===1?receipt[0]:receipt;
+ if(!row||!wfPunchUuid(row.id)||row.status!=='pending')return false;
+ if(data.kind==='overtime')return row.overtime_timing===data.overtime_timing;
+ return row.tenant_id===tenant&&row.member_id===data.member_id&&row.kind===data.kind&&
+  (data.kind!=='leave'||row.leave_kind===data.leave_kind)&&
+  Number.isFinite(Date.parse(data.starts_at))&&Date.parse(row.starts_at)===Date.parse(data.starts_at)&&
+  Number.isFinite(Date.parse(data.ends_at))&&Date.parse(row.ends_at)===Date.parse(data.ends_at);
+}
+async function wfSendOwnRequest(form,data,tenant,scope,send){
+ if(wfUnconfirmedRequestForms.has(form))throw Object.assign(
+  Error('尚未確認這份申請是否已送出。請先到申請紀錄查詢，不要直接重送。'),{code:'request_unconfirmed'});
+ let receipt;
+ try{receipt=await send();}
+ catch(e){
+  if(wfWorkspaceScope()!==scope)return null;
+  if(e?.httpStatus>=400&&e.httpStatus<500&&e.httpStatus!==408)throw e;
+ }
+ if(wfWorkspaceScope()!==scope)return null;
+ if(!wfOwnRequestReceipt(receipt,data,tenant)){
+  wfUnconfirmedRequestForms.add(form);
+  const notice=form.querySelector('#wfRequestReceiptNotice');
+  if(notice){
+   notice.hidden=false;
+   notice.textContent='無法確認是否已送出。內容仍保留，請先到申請紀錄查看，避免重複送件。';
+  }
+  throw Object.assign(Error('無法確認申請已送出，請先查詢申請紀錄。'),{code:'request_unconfirmed'});
+ }
+ return receipt;
+}
+async function action(name,data,form){
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
  app.busy=true;
  try{
@@ -530,13 +561,25 @@ async function action(name,data){
    else if(name==='break_punch_rule')result=await call('/rest/v1/rpc/wm_set_break_punch_enabled','POST',{p_tenant:tenant_id,p_enabled:data.enabled===true},app.token);
    else if(name==='shift')result=await call('/rest/v1/wm_shifts','POST',{tenant_id,member_id:data.member_id,branch_id:data.branch_id,starts_at:data.starts_at,ends_at:data.ends_at,status:data.status||'published',notes:data.notes||'',created_by:app.user.id},app.token);
    else if(name==='shift_status')result=await wfPatchSingleShiftStatus(data,tenant_id);
-   else if(name==='request'&&data.kind==='overtime')result=await call('/rest/v1/rpc/wm_submit_overtime_request','POST',
-    {p_member:data.member_id,p_start:data.starts_at,p_end:data.ends_at,p_reason:data.reason||'',p_timing:data.overtime_timing},app.token);
-   else if(name==='request')result=await call('/rest/v1/rpc/wm_submit_request','POST',{p_member:data.member_id,p_kind:data.kind,p_start:data.starts_at,p_end:data.ends_at,p_reason:data.reason||'',p_leave_kind:data.leave_kind||null,p_target_member:null},app.token);
+   else if(name==='request'){
+    const scope=wfWorkspaceScope();
+    result=await wfSendOwnRequest(form,data,tenant_id,scope,()=>data.kind==='overtime'
+     ?call('/rest/v1/rpc/wm_submit_overtime_request','POST',
+       {p_member:data.member_id,p_start:data.starts_at,p_end:data.ends_at,p_reason:data.reason||'',p_timing:data.overtime_timing},app.token)
+     :call('/rest/v1/rpc/wm_submit_request','POST',
+       {p_member:data.member_id,p_kind:data.kind,p_start:data.starts_at,p_end:data.ends_at,p_reason:data.reason||'',p_leave_kind:data.leave_kind||null,p_target_member:null},app.token));
+    if(!result||wfWorkspaceScope()!==scope){app.busy=false;return;}
+    if($('overlay')?.querySelector('form[data-form="request"]')===form)closeModal();
+    if(app.tab==='requests')wfResetRequestHistory(true);
+    app.busy=false;
+    try{await reload(true);}catch{}finally{
+     if(wfWorkspaceScope()===scope)banner('申請已送出，等待審核');
+    }
+    return result;
+   }
    else if(name==='availability')result=await call('/rest/v1/wm_availability','POST',{tenant_id,member_id:data.member_id,starts_at:data.starts_at,ends_at:data.ends_at,available:data.available,note:data.note||''},app.token);
    else throw Error('尚未支援此操作');
   }
-  if(name==='request'&&app.mode==='real'&&app.tab==='requests')wfResetRequestHistory(true);
   closeModal();app.busy=false;await reload(true);banner(name==='request'?'申請已送出，等待審核':name==='clock'?'打卡已完成':'操作已完成');
   return result;
  }catch(e){app.busy=false;banner(e.message,true);throw e;}
@@ -1324,6 +1367,7 @@ function showRequest(requestKind='leave',missing=null){
   (context?'<p class="request-hint">異常日期（台灣）：<time datetime="'+esc(context.day)+'">'+esc(context.day)+
    '</time>。這不是實際打卡時間；請自行填寫真實出勤區間與原因。</p>':'')+
   '<div class="form-grid">'+formFields(fields)+'</div>'+tip+
+  '<p id="wfRequestReceiptNotice" class="notice" role="status" hidden></p>'+
   '<div class="modal-actions"><button type="button" class="btn" data-action="closeModal">取消</button><button type="submit" class="btn primary">'+esc(config.action)+'</button></div></form>';
  openModal(config.title,body);
  const form=$('overlay')?.querySelector('form[data-form="request"]');
@@ -1833,7 +1877,7 @@ $('overlay').addEventListener('submit',async e=>{
     }
    await action(form.dataset.form,f,form);
   }
- }catch(err){banner(err.message,true);if(err.code==='availability_unconfirmed')form.dataset.wfAvailabilityUnconfirmed='true';else submit.disabled=false;}
+ }catch(err){banner(err.message,true);if(err.code==='availability_unconfirmed')form.dataset.wfAvailabilityUnconfirmed='true';else if(err.code!=='request_unconfirmed')submit.disabled=false;}
 });
 function logout(){wfAuthGeneration++;app.attendanceDetailDraft=null;const previous=app.token;app.token=null;app.user=null;app.data=null;app.tenants=[];app.mode=wfMiniMode?'real':'demo';app.tenantId=wfMiniMode?'':DEMO_ID;wfClearPunchRecovery();wfClearAuth();if(previous)void fetch(API+'/auth/v1/logout',{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+previous}}).catch(()=>{});if(wfWebExplicit){location.assign(new URL(wfAdminMode?'../':'./',location.href).href);return;}reload(true);banner('已登出企業模式');}
 try{const saved=wfWebTrial?null:wfReadAuth();if(saved?.token&&saved?.user){app.token=saved.token;app.user=saved.user;app.mode='real';app.tenantId='';}}catch{}
