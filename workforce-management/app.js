@@ -2634,13 +2634,21 @@ function showGpsSettings(id){
  for(const field of [toggle,...fields])for(const event of ['input','change'])field.addEventListener(event,update);
  // The inline message announces the same issue without obscuring either coordinate.
  for(const field of fields)field.addEventListener('invalid',event=>{update();if(hint.textContent)event.preventDefault();});
+ const scope=wfWorkspaceScope();
+ let coordinateRevision=0;
+ for(const field of [latitude,longitude])for(const event of ['input','change'])field.addEventListener(event,()=>coordinateRevision++);
  const locate=$('wfGpsLocate'),status=$('wfGpsLocateStatus'),form=locate.closest('form');
  locate.addEventListener('click',()=>{
   if(!navigator.geolocation){status.textContent='此瀏覽器不支援定位，請手動輸入。';return;}
+  if(locate.disabled)return;
+  const requestedRevision=coordinateRevision;
   locate.disabled=true;status.textContent='正在取得位置，請允許瀏覽器使用定位…';
-  const active=()=>form.isConnected&&$('wfGpsLocate')===locate;
+  const active=()=>scope===wfWorkspaceScope()&&form.isConnected&&$('wfGpsLocate')===locate;
   navigator.geolocation.getCurrentPosition(pos=>{
    if(!active())return;
+   if(coordinateRevision!==requestedRevision){
+    locate.disabled=false;status.textContent='已保留您手動填寫的座標；如要使用目前位置，請再按一次。';return;
+   }
    latitude.value=String(pos.coords.latitude);longitude.value=String(pos.coords.longitude);update();
    status.textContent='已填入目前位置（估計誤差 '+Math.ceil(pos.coords.accuracy)+' 公尺）。請確認門市位置後再儲存。';
    locate.disabled=false;
