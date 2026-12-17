@@ -932,3 +932,30 @@ test('staffing rejects shift or approved leave receipts wholly outside the reque
   assert.equal(f.helpers.value(),null);
  }
 });
+
+test('single-shift status separates confirmed PATCH, failed refresh and obsolete schedule views',async()=>{
+ const start=app.indexOf('async function wfRunSingleShiftStatus('),end=app.indexOf('// Explicit review before publishing',start);
+ assert.ok(start>=0&&end>start);
+ assert.match(app,/name==='shift_status'\)return await wfRunSingleShiftStatus\(data,tenant_id\)/);
+ for(const mode of ['ok','render-error','read-error','transport','stale','stale-refresh','stale-queue']){
+  const state={busy:true,reloadQueued:mode==='stale-queue'},notes=[];let reads=0,view='same';
+  const receipt=[{id:'fixture',status:'published'}];
+  const run=new Function('app','wfBatchViewKey','wfPatchSingleShiftStatus','reload','$','banner',app.slice(start,end)+';return wfRunSingleShiftStatus')(
+   state,()=>view,async()=>{
+    if(mode==='stale'||mode==='stale-queue')view='different';
+    if(mode==='transport')throw TypeError('fetch failed');
+    return receipt;
+   },async()=>{
+    reads++;
+    if(mode==='read-error'||mode==='stale-queue')throw Error('read failed');
+    if(mode==='stale-refresh')view='different';
+   },()=>({querySelector:()=>mode==='render-error'?{}:null}),(...note)=>notes.push(note));
+  await run({status:'published'},'tenant');
+  assert.equal(state.busy,false);
+  if(mode.startsWith('stale'))assert.deepEqual(notes,[]);
+  else if(mode==='transport')assert.deepEqual(notes,[['無法確認班次是否更新，請重新載入班表核對，不要直接重送。',true]]);
+  else if(mode==='ok')assert.deepEqual(notes,[['班次已發布',false]]);
+  else assert.deepEqual(notes,[['班次已發布；畫面未能更新，請重新載入，不要直接重送。',true]]);
+  assert.equal(reads,mode==='transport'||mode==='stale'?0:1);
+ }
+});

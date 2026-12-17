@@ -560,7 +560,7 @@ async function action(name,data,form){
    else if(name==='org_department_parent')result=await call('/rest/v1/rpc/wm_set_department_parent','POST',{p_tenant:tenant_id,p_department:data.department,p_parent:data.parent||null},app.token);
    else if(name==='break_punch_rule')result=await call('/rest/v1/rpc/wm_set_break_punch_enabled','POST',{p_tenant:tenant_id,p_enabled:data.enabled===true},app.token);
    else if(name==='shift')result=await call('/rest/v1/wm_shifts','POST',{tenant_id,member_id:data.member_id,branch_id:data.branch_id,starts_at:data.starts_at,ends_at:data.ends_at,status:data.status||'published',notes:data.notes||'',created_by:app.user.id},app.token);
-   else if(name==='shift_status')result=await wfPatchSingleShiftStatus(data,tenant_id);
+   else if(name==='shift_status')return await wfRunSingleShiftStatus(data,tenant_id);
    else if(name==='request'){
     const scope=wfWorkspaceScope();
     result=await wfSendOwnRequest(form,data,tenant_id,scope,()=>data.kind==='overtime'
@@ -4386,6 +4386,32 @@ async function wfPatchSingleShiftStatus(data,tenant){
  if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==data.id||rows[0].tenant_id!==tenant||rows[0].status!==data.status)
   throw Error('班次已變更或未更新，請重新整理後確認');
  return rows;
+}
+// A confirmed write is separate from its subsequent read-only refresh.
+async function wfRunSingleShiftStatus(data,tenant){
+ const view=wfBatchViewKey();
+ let result,writeError;
+ try{result=await wfPatchSingleShiftStatus(data,tenant);}
+ catch(e){writeError=e;}
+ finally{app.busy=false;}
+ if(view!==wfBatchViewKey()){
+  if(app.reloadQueued){try{await reload(true);}catch{}}
+  return;
+ }
+ if(writeError){
+  const text=writeError.httpStatus>=400&&writeError.httpStatus<500&&writeError.httpStatus!==408
+   ?writeError.message
+   :'無法確認班次是否更新，請重新載入班表核對，不要直接重送。';
+  banner(text,true);
+  return;
+ }
+ let refreshFailed=false;
+ try{await reload(true);refreshFailed=!!$('appContent')?.querySelector('#retryLoad');}
+ catch{refreshFailed=true;}
+ if(view!==wfBatchViewKey())return;
+ const notice=data.status==='published'?'班次已發布':'班次已取消';
+ banner(notice+(refreshFailed?'；畫面未能更新，請重新載入，不要直接重送。':''),refreshFailed);
+ return result;
 }
 // Explicit review before publishing selected drafts through the existing shift UPDATE policy.
 const WF_BATCH_DRAFT_LIMIT=20;
