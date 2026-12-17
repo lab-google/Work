@@ -7226,11 +7226,25 @@ $('overlay').addEventListener('submit',async event=>{
    wfTrialApply(app.data);wfTrialPersist(app.data);closeModal();render();banner('示範組織設定已儲存於此裝置');return;
   }
   if(form.dataset.form==='wf_org_invite'){
+   const scope=wfWorkspaceScope(),actor=role();
+   const current=()=>form.isConnected&&scope===wfWorkspaceScope()&&actor===role()&&wfOrgCanEdit()&&!wfIsEmployeeTrial();
+   if(!current())return;
    const payload={p_tenant:app.tenantId,p_email:f.p_email,p_name:f.p_name,
     p_role:f.p_role,p_reports_to:f.p_reports_to||null,p_job_title:f.p_job_title||'',
     p_branch:f.p_branch,p_department:f.p_department||null,...grants};
-   const result=await call('/rest/v1/rpc/wm_org_invite_v2','POST',payload,app.token);
-   await reload(true);wfInvitationResult(result);
+   const uncertain=()=>Error('無法確認邀請是否已建立，請回原企業核對，不要直接重送。');
+   let result;
+   try{result=await call('/rest/v1/rpc/wm_org_invite_v2','POST',payload,app.token,false);}
+   catch(error){
+    if(!current())return;
+    if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw uncertain();
+    throw error;
+   }
+   if(!current())return;
+   const email=typeof payload.p_email==='string'?payload.p_email.trim().toLowerCase():'';
+   if(!email||result?.email!==email||typeof result?.token!=='string'||!/^[0-9a-f]{48}$/.test(result.token))throw uncertain();
+   await reload(true);
+   if(current())wfInvitationResult(result);
   }else if(form.dataset.form==='wf_org_edit'){
    if(typeof f.p_reports_to!=='string'||f.p_reports_to===wfOrgChooseSupervisor)
     throw Error('請先選擇有效的直屬主管，或指定不設主管。');
