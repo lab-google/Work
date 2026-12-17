@@ -1013,13 +1013,17 @@ async function wfLoadRequestHistory(direction='first'){
   const [rows,countEntries]=await Promise.all([query('wm_requests',list.toString()),Promise.all(wfHistoryKinds.map(count))]);
   check();
   const bound=list.getAll('created_at').map(v=>Date.parse(v.slice(v.indexOf('.')+1)));
+  const requestIds=new Set(cursor?[cursor.id.toLowerCase()]:[]);
   if(!Array.isArray(rows)||rows.length>wfHistoryPageSize+1||rows.some((r,i)=>{
+   if(!r||typeof r.id!=='string')return true;
+   const id=r.id.toLowerCase();if(requestIds.has(id))return true;requestIds.add(id);
    const at=Date.parse(r.created_at),prior=i?rows[i-1]:cursor;
+   const start=Date.parse(r.starts_at),end=Date.parse(r.ends_at);
    return r.tenant_id!==tenant||!/^[-a-f0-9]{36}$/i.test(r.id||'')||!/^[-a-f0-9]{36}$/i.test(r.member_id||'')||
     (member&&r.member_id!==member)||!wfConcreteHistoryKinds.includes(r.kind)||(criteria.type!=='all'&&r.kind!==criteria.type)||
     !['pending','approved','rejected','withdrawn','cancelled'].includes(r.status)||
-    !Number.isFinite(at)||at<bound[0]||at>=bound[1]||!Number.isFinite(Date.parse(r.starts_at))||
-    !Number.isFinite(Date.parse(r.ends_at))||(prior&&wfRequestHistoryOrder(prior,r)>=0);
+    !Number.isFinite(at)||at<bound[0]||at>=bound[1]||!Number.isFinite(start)||
+    !Number.isFinite(end)||end<start||(prior&&wfRequestHistoryOrder(prior,r)>=0);
   }))throw Error('申請回應超出範圍');
   const counts=Object.fromEntries(countEntries),more=rows.length>wfHistoryPageSize,shown=Math.min(rows.length,wfHistoryPageSize);
   const shownThrough=cursors.length*wfHistoryPageSize+shown;
