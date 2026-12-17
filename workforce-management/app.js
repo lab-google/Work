@@ -1842,7 +1842,7 @@ document.addEventListener('click',async e=>{
  else if(a==='refreshReport')await wfQueryWeeklyReport();else if(a==='exportCsv')await csvSave();
  else if(a==='retryLatestPunch')wfRetryLatestPunch();
  else if(a==='clock')await clockPunch(b.dataset.kind);
- else if(a==='readPeriodCalendar')await wfLoadPeriodCalendar(true);
+ else if(a==='readPeriodCalendar')await wfLoadPeriodCalendar(true,b);
  else if(a==='checkPunch')await clockPunch(null,{verifyOnly:true});
  else if(a==='closePunchRetry')await clockPunch(null,{verifyOnly:true,closeExpired:true});
  else if(a==='approve')await approve(id,true);else if(a==='reject')await approve(id,false);
@@ -4632,11 +4632,16 @@ async function wfReadPeriodCalendarRows(scope,check){
  if(confirmed.id!==self.id)throw Error('員工身分已變更，請重新查詢班表');
  return rows.sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at)||a.id.localeCompare(b.id));
 }
-async function wfLoadPeriodCalendar(retry=false){
+async function wfLoadPeriodCalendar(retry=false,trigger=null){
  const scope=wfPeriodCalendarContext(),current=wfPeriodCalendarCurrent();
  if(!scope||current?.status==='loading'||(current&&!retry))return;
  const work={...scope,status:'loading',rows:null};wfPeriodCalendarState=work;
- if(retry)render();
+ if(retry){
+  const restoreFocus=Boolean(trigger)&&document.activeElement===trigger;
+  render();
+  // Loading replaces the retry control. Use the stable date picker rather than dropping focus to the page.
+  if(restoreFocus&&document.activeElement===document.body)$('weekPicker')?.focus({preventScroll:true});
+ }
  const check=()=>{if(wfPeriodCalendarCurrent()!==work)throw Error('日期、檢視或登入範圍已變更');};
  try{
   const rows=await wfReadPeriodCalendarRows(scope,check);check();work.rows=rows;work.status='ready';
