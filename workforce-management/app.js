@@ -5127,8 +5127,11 @@ async function wfScheduleExportRows(context,check){
 async function wfExportScopedSchedule(format){
  if(app.tab!=='schedule'||!app.data)throw Error('請先開啟目前企業的排班');
  const key=wfScheduleExportKey(),old=wfScheduleExportFlight;
- if(old?.key===key)throw Error('正在準備排班檔案，請稍候');
- const context={key,date:app.date,view:app.scheduleView,tenant:app.tenantId,user:app.user?.id,snapshot:app.data,mode:app.mode};
+ if(old?.key===key&&old.snapshot===app.data){
+  if(old.format===format)return;
+  throw Error('正在準備排班檔案，請稍候');
+ }
+ const context={key,format,date:app.date,view:app.scheduleView,tenant:app.tenantId,user:app.user?.id,snapshot:app.data,mode:app.mode};
  const check=()=>{
   if(wfScheduleExportFlight!==context||key!==wfScheduleExportKey()||context.snapshot!==app.data)
    throw Error('排班日期或登入範圍已變更，未下載');
