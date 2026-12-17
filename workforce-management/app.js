@@ -7070,8 +7070,9 @@ function wfPendingAvailabilityParams(tenant,own,acting){
 }
 async function wfLoadPendingAvailability(){
  if(app.tab!=='schedule'||app.mode!=='real'||!app.user?.id||!app.token||!app.tenantId||!app.data)throw Error('請登入後開啟班表');
+ if(wfPendingQueue()?.loading)return;
  const tenant=app.tenantId,user=app.user.id,acting=role(),range=wfPendingRange();
- const state={key:wfPendingScope(),data:app.data,range,rows:null,error:null};
+ const state={key:wfPendingScope(),data:app.data,range,rows:null,error:null,loading:true};
  wfPendingAvailability=state;wfPendingForm=null;
  const current=()=>wfPendingQueue()===state;
  const check=()=>{if(!current())throw Error('待審區間或工作區已變更');};
@@ -7104,6 +7105,7 @@ async function wfLoadPendingAvailability(){
   if((await verify()).id!==own.id)throw Error('查閱身分已變更，請重新查詢');
   state.rows=rows.sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at)||a.id.localeCompare(b.id));
  }catch(error){if(current())state.error=error.message;}
+ finally{state.loading=false;}
  if(current())render();
 }
 function wfPendingItem(id){

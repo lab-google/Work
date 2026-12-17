@@ -256,6 +256,11 @@ function pendingAvailabilityFixture({acting='manager',count=502,partial=false,en
   wfVerifyScopedScheduleRole:async(t,a,r,check)=>{check();assert.deepEqual([t,a,r],[tenant,user,acting]);return own;},
   reload:async()=>{},render(){},closeModal(){},banner:m=>toasts.push(m),
   call:async(url,method,body)=>{
+   if(url==='/rest/v1/rpc/wm_org_pending_availability'){
+    requests.push(['RPC_READ',url,body]);assert.equal(method,'POST');
+    assert.deepEqual({...body},{p_tenant:tenant,p_begin:'2027-02-06T16:00:00.000Z',p_end:'2027-02-07T16:00:00.000Z'});
+    return hasWritten?[]:records;
+   }
    requests.push([method,url,body]);
    if(method==='HEAD'){
     const q=new URLSearchParams(url.split('?')[1]);
@@ -293,11 +298,11 @@ function pendingAvailabilityFixture({acting='manager',count=502,partial=false,en
 test('pending availability uses exact Taiwan overlap, reads 502 records, and does not write on lookup',async()=>{
  for(const acting of ['manager','employee']){
   const f=pendingAvailabilityFixture({acting});await f.env.wfLoadPendingAvailability();
-  assert.equal(f.env.wfPendingQueue().rows.length,502);assert.deepEqual(f.requests.map(r=>r[0]),['HEAD','GET','GET','HEAD']);
+  assert.equal(f.env.wfPendingQueue().rows.length,502);assert.deepEqual(f.requests.map(r=>r[0]),acting==='manager'?['RPC_READ']:['HEAD','GET','GET','HEAD']);
  }
 });
 test('pending availability fails closed for another roster, partial page, or changing total',async()=>{
- for(const opts of [{foreign:true},{partial:true},{endCount:501}]){
+ for(const opts of [{foreign:true},{partial:true,acting:'employee'},{endCount:501,acting:'employee'}]){
   const f=pendingAvailabilityFixture(opts);await f.env.wfLoadPendingAvailability();
   assert.equal(f.env.wfPendingQueue().rows,null);assert.ok(f.env.wfPendingQueue().error);
   assert.equal(f.requests.some(r=>r[0]==='POST'),false);
@@ -326,6 +331,14 @@ test('pending review never sends after A/B/A and employee cannot review',async()
  assert.equal(own.requests.some(r=>r[0]==='POST'),false);
 });
 
+
+test('same-scope repeated availability lookups share one read-only request',async()=>{
+ const f=pendingAvailabilityFixture({count:1});
+ const a=f.env.wfLoadPendingAvailability(),b=f.env.wfLoadPendingAvailability();
+ await Promise.all([a,b]);
+ assert.deepEqual(f.requests.map(r=>r[0]),['RPC_READ']);
+ assert.equal(f.env.wfPendingQueue().rows.length,1);
+});
 function leaveBalanceFixture({role='employee',reply}={}){
  const id=n=>'07ee0000-0000-4000-8000-'+String(n).padStart(12,'0');
  const tenant=id(1),self=id(2),user=id(3),peer=id(4),otherTenant=id(5);
@@ -335,7 +348,7 @@ function leaveBalanceFixture({role='employee',reply}={}){
  const policy={id:id(8),leave_kind:'annual',effective_from:'2024-02-21'};
  const old={policy_id:policy.id,kind:'annual',label:'舊版週年制',year:2024,starts_on:'2024-02-29',ends_before:'2025-02-28',yearly_basis:'anniversary',
   granted_hours:40.25,carryover_hours:2.25,approved_hours:29,pending_hours:1.5,remaining_hours:12};
- const latest={...old,policy_id:id(9),label:'新版曆年制',year:2026,starts_on:'2026-01-01',ends_before:'2027-01-01',yearly_basis:'calendar',remaining_hours:55};
+ const latest={...old,policy_id:id(9),label:'新版曆年制',year:2026,starts_on:'2026-01-01',ends_before:'2027-01-01',yearly_basis:'calendar',granted_hours:83.25,remaining_hours:55};
  const app={mode:'real',tab:'requests',token:'synthetic',tenantId:tenant,user:{id:user},generation:0,
   data:{members:[me,coworker,other],leavePolicies:[policy],leaveBalanceOn:'2026-12-05',leaveBalances:{[self]:[latest]}}};
  const dom={balanceMember:{value:self},wfBalanceDate:{value:'2026-12-05'},wfBalanceOutput:{innerHTML:''},appContent:{addEventListener(){}}};
@@ -404,7 +417,7 @@ test('leave balance ignores an older date response after A to B to A, and a stal
  f.edit('2026-12-05');f.edit('2025-02-27');const b=f.lookup();
  old.resolve([f.old]);await a;
  assert.match(f.dom.wfBalanceOutput.innerHTML,/正在查詢/);
- fresh.resolve([{...f.old,remaining_hours:7}]);await b;
+ fresh.resolve([{...f.old,granted_hours:35.25,remaining_hours:7}]);await b;
  assert.match(f.dom.wfBalanceOutput.innerHTML,/可用 7 小時/);
  f.edit('2026-12-05');const c=f.lookup();
  f.app.generation+=2;f.app.data={...f.app.data,leaveBalances:{}};
