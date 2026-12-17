@@ -8057,7 +8057,8 @@ $('overlay').addEventListener('submit',async event=>{
  if(!current())return;
  wfLeaveAmendFlights.add(form);
  const submit=form.querySelector('button[type="submit"]');if(submit)submit.disabled=true;
- let confirmed;
+ const uncertain='無法確認日期變更是否已保存。請先重新載入核對該筆紀錄，不要直接再送。';
+ let confirmed,submitted=false;
  try{
   if(app.mode!=='real'||!app.token)throw Error('請先登入企業帳號');
   const values=Object.fromEntries(new FormData(form).entries());
@@ -8065,21 +8066,25 @@ $('overlay').addEventListener('submit',async event=>{
   let receipt;
   if(isRequest){
    const original=wfAssertOwnLeaveChange(values.p_request,'amend');
-   receipt=await call('/rest/v1/rpc/wm_request_leave_amendment','POST',wfLeaveAmendPayload(values,original),app.token);
+   const payload=wfLeaveAmendPayload(values,original);
+   submitted=true;
+   receipt=await call('/rest/v1/rpc/wm_request_leave_amendment','POST',payload,app.token,false);
   }else{
    if(!['true','false'].includes(values.p_approved))throw Error('請重新開啟日期變更審核');
+   submitted=true;
    receipt=await call('/rest/v1/rpc/wm_review_leave_amendment','POST',{
-    p_amendment:values.p_amendment,p_approved:values.p_approved==='true',p_note:values.p_note},app.token);
+    p_amendment:values.p_amendment,p_approved:values.p_approved==='true',p_note:values.p_note},app.token,false);
   }
   confirmed=wfLeaveAmendReceipt(receipt,values,isRequest);
  }catch(err){
+  if(submitted){if(current())banner(uncertain,true);return;}
   wfLeaveAmendFlights.delete(form);
   if(current()){banner(err.message||'操作失敗',true);if(submit)submit.disabled=false;}
   return;
  }
  if(!current())return;
  if(!confirmed){
-  banner('無法確認日期變更是否已保存。請先重新載入核對該筆紀錄，不要直接再送。',true);
+  banner(uncertain,true);
   return;
  }
  closeModal();

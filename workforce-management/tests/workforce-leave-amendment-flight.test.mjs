@@ -15,7 +15,7 @@ function fixture({isRequest=false,choice='true'}={}){
  vm.runInNewContext(code,{
   $:id=>id==='overlay'?{addEventListener:(type,callback)=>listener=callback,contains:f=>status.visible===f}:{querySelector:()=>status.retry},
   app:{mode:'real',token:'fixture'},FormData:class{entries(){return isRequest?[['p_request',ORIGINAL]]:[['p_amendment',ID],['p_approved',choice]]}},
-  wfAssertOwnLeaveChange:()=>({}),wfLeaveAmendPayload:v=>v,wfWorkspaceScope:()=>status.scope,call:()=>{status.calls++;return flight},closeModal:()=>{status.closed++;status.visible=null},
+  wfAssertOwnLeaveChange:()=>({}),wfLeaveAmendPayload:v=>v,wfWorkspaceScope:()=>status.scope,call:(...args)=>{status.calls++;status.replayed=args[4];return flight},closeModal:()=>{status.closed++;status.visible=null},
   reload:async()=>{if(status.refreshFails)throw Error('stale')},banner:(message,error)=>status.messages.push([message,error])
  });
  const submit=()=>listener({target:form,preventDefault(){},stopImmediatePropagation(){}});
@@ -27,9 +27,18 @@ test('overlapping submissions write once and a newer dialog stays open',async()=
  assert.equal(f.status.calls,1);
  f.status.visible={};f.resolve(approved);await first;assert.equal(f.status.closed,0);
 });
-test('failed writes allow retry in same form only',async()=>{
- const f=fixture(), pending=f.submit();f.reject(Error('write failed'));await pending;
- assert.equal(f.form.button.disabled,false);assert.equal(f.status.messages[0][0],'write failed');
+test('lost request and review receipts require checking original record before any further write',async()=>{
+ for(const isRequest of [false,true]){
+  const f=fixture({isRequest}),pending=f.submit();f.reject(Error('connection lost'));await pending;
+  await f.submit();
+  assert.equal(f.status.calls,1);assert.equal(f.status.replayed,false);
+  assert.equal(f.form.button.disabled,true);assert.match(f.status.messages[0][0],/不要直接再送/);
+ }
+});
+test('invalid form before making a request can be corrected',async()=>{
+ const f=fixture({choice:''});await f.submit();
+ assert.equal(f.status.calls,0);assert.equal(f.form.button.disabled,false);
+ assert.match(f.status.messages[0][0],/重新開啟/);
 });
 for(const kind of ['refreshFails','retry'])test(kind+' after confirmed write does not offer resubmit',async()=>{
  const f=fixture();f.status[kind]=true;const p=f.submit();f.resolve(approved);await p;
