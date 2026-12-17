@@ -8013,12 +8013,15 @@ function wfSharedScheduleTable(result,week){
   '<table class="data-table"><thead><tr>'+columns.map(label=>'<th scope="col">'+esc(label)+'</th>').join('')+
   '</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
 }
-function wfSharedScheduleReceipt(data,week){
+function wfSharedScheduleReceipt(data,week,view,ownMemberId){
+ if(view==='mine'){
+  if(data?.scope!==-2||typeof ownMemberId!=='string'||!ownMemberId)return false;
+ }else if(view!=='org'||!Number.isInteger(data?.scope)||data.scope < -1)return false;
  if(typeof data?.label!=='string'||!data.label.trim()||!Array.isArray(data.rows))return false;
  const from=Date.parse(week+'T00:00:00+08:00'),to=Date.parse(dayAdd(week,7)+'T00:00:00+08:00');
  return data.rows.every(s=>{
   if(typeof s?.member_id!=='string'||!s.member_id.trim()||typeof s.name!=='string'||
-     typeof s.starts_at!=='string'||typeof s.ends_at!=='string')return false;
+     typeof s.starts_at!=='string'||typeof s.ends_at!=='string'||(view==='mine'&&s.member_id!==ownMemberId))return false;
   const start=Date.parse(s.starts_at),end=Date.parse(s.ends_at);
   return start<end&&start<to&&end>from;
  });
@@ -8043,7 +8046,8 @@ function wfRenderSharedSchedule(){
  else if(scheduleTabFocused)wfFocusEmployeeScheduleTab(view);
  if(!trial&&!state&&app.token){
   const request={key,snapshot};wfSharedScheduleResult=request;
-  void (async()=>{try{const data=await call('/rest/v1/rpc/wm_employee_schedule','POST',{p_tenant:app.tenantId,p_week:week,p_view:view},app.token);if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;if(!wfSharedScheduleReceipt(data,week))throw Error('無法核對班表資料');request.result=data;}catch(e){if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;request.error=true;}if(wfSharedScheduleResult===request&&wfSharedScheduleActive(key,snapshot))render();})();
+  const ownMemberId=view==='mine'?wfMyMember()?.id:null;
+  void (async()=>{try{const data=await call('/rest/v1/rpc/wm_employee_schedule','POST',{p_tenant:app.tenantId,p_week:week,p_view:view},app.token);if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;if(!wfSharedScheduleReceipt(data,week,view,ownMemberId))throw Error('無法核對班表資料');request.result=data;}catch(e){if(wfSharedScheduleResult!==request||!wfSharedScheduleActive(key,snapshot))return;request.error=true;}if(wfSharedScheduleResult===request&&wfSharedScheduleActive(key,snapshot))render();})();
  }
 }
 const wfBeforeEmployeeSchedule=schedule;

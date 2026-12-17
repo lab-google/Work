@@ -23,7 +23,7 @@ class Fixture(m.Fixture):
      if path.path.endswith('/rpc/wm_line_config'):
       return r.fulfill(headers=self.headers,json={'miniEnvironments':{'developing':{'configured':True,'liffId':'100-fixture'}}})
      if path.path.endswith('/rpc/wm_employee_schedule'):
-      return r.fulfill(headers=self.headers,json={'label':'隔離測試組織','rows':[
+      return r.fulfill(headers=self.headers,json={'label':'隔離測試組織','scope':0,'rows':[
        dict(member_id=m.uid(701),name='林店員',department='營運部',branch='週末門市測試（隔離資料）',starts_at='2033-01-02T22:00:00+08:00',ends_at='2033-01-03T06:00:00+08:00'),
        dict(member_id=m.uid(702),name='王店員',department='值班部',branch='平日門市測試（隔離資料）',starts_at='2032-12-29T09:00:00+08:00',ends_at='2032-12-29T17:00:00+08:00')]})
      if path.path.endswith('/rpc/wm_org_review_access'):
