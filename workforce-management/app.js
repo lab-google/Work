@@ -7387,6 +7387,22 @@ document.addEventListener('click',event=>{
  }catch(err){banner(err.message||'操作失敗',true);}
 });
 const wfLeaveAmendFlights=new WeakSet();
+function wfLeaveAmendReceipt(result,values,isRequest){
+ const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+ if(typeof result?.id!=='string'||!uuid.test(result.id))return null;
+ const required=result.required_steps,completed=result.completed_steps;
+ if(!Number.isInteger(required)||required<1||required>3)return null;
+ if(isRequest)return result.request_id===values.p_request&&result.status==='pending'?'已送出日期變更，等待簽核':null;
+ if(result.id!==values.p_amendment)return null;
+ if(values.p_approved==='false')return result.status==='rejected'&&completed===0?'已駁回日期變更，保留原核准期間':null;
+ if(values.p_approved!=='true')return null;
+ if(result.status==='pending'&&Number.isInteger(completed)&&completed>=1&&completed<required)
+  return '已核准本關，日期仍待後續簽核';
+ if(result.status==='approved'&&Number.isInteger(completed)&&completed>=required&&completed<=3)
+  return '日期變更已完成核准';
+ return null;
+}
+
 $('overlay').addEventListener('submit',async event=>{
  const form=event.target;
  if(!['wf_leave_amend_request','wf_leave_amend_review'].includes(form?.dataset?.form))return;
@@ -7397,22 +7413,31 @@ $('overlay').addEventListener('submit',async event=>{
  if(!current())return;
  wfLeaveAmendFlights.add(form);
  const submit=form.querySelector('button[type="submit"]');if(submit)submit.disabled=true;
+ let confirmed;
  try{
   if(app.mode!=='real'||!app.token)throw Error('請先登入企業帳號');
   const values=Object.fromEntries(new FormData(form).entries());
-  if(form.dataset.form==='wf_leave_amend_request'){
+  const isRequest=form.dataset.form==='wf_leave_amend_request';
+  let receipt;
+  if(isRequest){
    const original=wfAssertOwnLeaveChange(values.p_request,'amend');
-   await call('/rest/v1/rpc/wm_request_leave_amendment','POST',wfLeaveAmendPayload(values,original),app.token);
+   receipt=await call('/rest/v1/rpc/wm_request_leave_amendment','POST',wfLeaveAmendPayload(values,original),app.token);
   }else{
-   await call('/rest/v1/rpc/wm_review_leave_amendment','POST',{
+   if(!['true','false'].includes(values.p_approved))throw Error('請重新開啟日期變更審核');
+   receipt=await call('/rest/v1/rpc/wm_review_leave_amendment','POST',{
     p_amendment:values.p_amendment,p_approved:values.p_approved==='true',p_note:values.p_note},app.token);
   }
+  confirmed=wfLeaveAmendReceipt(receipt,values,isRequest);
  }catch(err){
   wfLeaveAmendFlights.delete(form);
   if(current()){banner(err.message||'操作失敗',true);if(submit)submit.disabled=false;}
   return;
  }
  if(!current())return;
+ if(!confirmed){
+  banner('無法確認日期變更是否已保存。請先重新載入核對該筆紀錄，不要直接再送。',true);
+  return;
+ }
  closeModal();
  const refreshWarning='已保存，但畫面未能更新；請重新載入確認，無須再送出。';
  try{await reload(true);}catch{
@@ -7421,7 +7446,7 @@ $('overlay').addEventListener('submit',async event=>{
  }
  if(wfWorkspaceScope()===scope){
   const syncFailed=!!$('appContent').querySelector('#retryLoad');
-  banner(syncFailed?refreshWarning:'已由資料庫保存，請依簽核結果查看是否生效',syncFailed);
+  banner(syncFailed?refreshWarning:confirmed,syncFailed);
  }
 },true);
 
