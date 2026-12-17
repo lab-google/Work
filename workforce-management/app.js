@@ -7593,11 +7593,12 @@ $('overlay').addEventListener('submit',async event=>{
  const form=event.target;
  if(!['wf_availability_review','wf_availability_cutoff'].includes(form?.dataset?.form))return;
  event.preventDefault();event.stopImmediatePropagation();
+ if(form.dataset.cutoffWrite)return;
  const submit=form.querySelector('[type="submit"]');if(submit)submit.disabled=true;
  try{
   const f=Object.fromEntries(new FormData(form).entries());
   if(app.mode==='demo'&&form.dataset.form==='wf_availability_cutoff'){
-   const hours=Number(f.p_cutoff_hours);if(!Number.isInteger(hours)||hours<0||hours>336)throw Error('請輸入 0 至 336 小時');
+   const hours=Number(f.p_cutoff_hours);if(!String(f.p_cutoff_hours??'').trim()||!Number.isInteger(hours)||hours<0||hours>336)throw Error('請輸入 0 至 336 小時');
    wfTrialSetup.cutoff=hours;wfTrialApply(app.data);wfTrialPersist(app.data);closeModal();render();banner('試用截止時間已儲存於此裝置');return;
   }
   if(app.mode!=='real'||!app.token)throw Error('請登入正式企業帳號');
@@ -7608,11 +7609,25 @@ $('overlay').addEventListener('submit',async event=>{
     throw Error('待審時段表單已變更，請重新開啟');
    await wfSavePendingAvailability(pending.item,pending.decision,f.p_note,pending.queue);
    return;
-  }else{
-   await call('/rest/v1/rpc/wm_set_availability_policy','POST',
-    {p_tenant:app.tenantId,p_cutoff_hours:Number(f.p_cutoff_hours)},app.token);
   }
-  closeModal();await reload(true);banner('設定或審核結果已由資料庫確認');
+  const hours=Number(f.p_cutoff_hours),tenant=app.tenantId,scope=wfWorkspaceScope();
+  if(!String(f.p_cutoff_hours??'').trim()||!Number.isInteger(hours)||hours<0||hours>336)
+   throw Error('請輸入 0 至 336 小時');
+  if(!['owner','hr'].includes(role()))throw Error('只有企業負責人或人資可設定');
+  const current=()=>scope===wfWorkspaceScope()&&form.isConnected;
+  form.dataset.cutoffWrite='pending';
+  try{
+   const receipt=await call('/rest/v1/rpc/wm_set_availability_policy','POST',
+    {p_tenant:tenant,p_cutoff_hours:hours},app.token);
+   if(!current())return;
+   if(receipt?.saved!==true||receipt.cutoff_hours!==hours)throw Error('未收到符合設定的回覆');
+  }catch{
+   if(current())banner('無法確認截止時間是否已儲存，請重新載入企業設定核對，不要直接重送。',true);
+   return;
+  }
+  closeModal();
+  try{await reload(true);}catch{}
+  if(scope===wfWorkspaceScope())banner('截止時間已儲存');
  }catch(err){banner(err.message,true);if(submit)submit.disabled=false;}
 },true);
 
