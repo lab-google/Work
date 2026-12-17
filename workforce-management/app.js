@@ -6838,11 +6838,30 @@ async function wfOrgAdvancedSubmit(form,f,grants){
   return true;
  }
  if(type==='wf_org_import'){
-  const file=form.elements.namedItem('file').files?.[0];if(file&&file.size>3000000)throw Error('檔案超過 3 MB');const raw=file?await file.text():f.payload;let payload;try{payload=JSON.parse(raw);}catch{throw Error('請提供有效 JSON 檔案');}
-  const result=app.mode==='demo'?wfOrgTrialMerge(wfTrialRead(),payload).result:await call('/rest/v1/rpc/wm_org_import','POST',{p_tenant:app.tenantId,p_payload:payload,p_preview:true},app.token);
-  if(!confirm('預覽驗證通過：'+result.units+' 個組織單位、'+result.members+' 位員工。'+(effective>today()?'於 '+effective+' 生效。':'立即套用。')+'確定儲存？')){form.querySelector('[type="submit"]').disabled=false;return true;}
+  const scope=wfWorkspaceScope(),actor=role(),demo=app.mode==='demo',tenant=demo?app.data?.tenant?.id:app.tenantId,token=app.token;
+  const fileField=form.elements.namedItem('file'),jsonField=form.elements.namedItem('payload'),dateField=form.elements.namedItem('wf_effective'),submit=form.querySelector('[type="submit"]');
+  const file=fileField?.files?.[0],text=jsonField?.value,chosenDate=dateField?.value;
+  const current=()=>form.isConnected&&app.tab==='org'&&scope===wfWorkspaceScope()&&actor===role()&&wfOrgCanEdit()&&!wfIsEmployeeTrial()&&(app.mode==='demo')===demo&&
+   form.elements.namedItem('file')===fileField&&form.elements.namedItem('payload')===jsonField&&form.elements.namedItem('wf_effective')===dateField&&
+   fileField?.files?.[0]===file&&jsonField?.value===text&&dateField?.value===chosenDate;
+  const stop=()=>{if(form.isConnected&&submit)submit.disabled=false;return true;};
+  if(!current())return stop();
+  if(file&&file.size>3000000)throw Error('檔案超過 3 MB');
+  let raw;try{raw=file?await file.text():text;}catch(error){if(!current())return stop();throw error;}
+  if(!current())return stop();
+  let payload;try{payload=JSON.parse(raw);}catch{throw Error('請提供有效 JSON 檔案');}
+  if(!tenant||payload?.format!=='work-org-v1'||payload.tenant_id!==tenant)throw Error('匯入格式或企業不符');
+  const units=payload.units??[],members=payload.members??[];
+  if(!Array.isArray(units)||!Array.isArray(members))throw Error('匯入資料格式無效');
+  let result;try{result=demo?wfOrgTrialMerge(wfTrialRead(),payload).result:await call('/rest/v1/rpc/wm_org_import','POST',{p_tenant:tenant,p_payload:payload,p_preview:true},token);}
+  catch(error){if(!current())return stop();throw error;}
+  if(!current())return stop();
+  if(!Number.isSafeInteger(result?.units)||result.units!==units.length||!Number.isSafeInteger(result.members)||result.members<0||result.members>members.length)
+   throw Error('無法確認這次組織匯入預覽，未儲存。');
+  if(!confirm('預覽驗證通過：'+result.units+' 個組織單位、'+result.members+' 位員工。'+(effective>today()?'於 '+effective+' 生效。':'立即套用。')+'確定儲存？')||!current())return stop();
   await wfOrgCommit(payload,effective);return true;
  }
+
  return false;
 }
 
