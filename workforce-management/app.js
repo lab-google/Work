@@ -6408,6 +6408,12 @@ function wfVisibilityValidate(rules){
  if(rules.length>200)throw Error('最多 200 筆規則');
  for(const r of rules){if(!r.actor_title&&!r.actor_unit&&!r.actor_member)throw Error('每筆規則請指定適用職位、單位或人員');if(!r.scopes.length&&!r.target_units.length)throw Error('每筆規則請選擇可見範圍');if(!['allow','deny'].includes(r.effect))throw Error('請選擇規則類型');}
 }
+document.addEventListener('change',e=>{
+ if(e.target.id!=='wfVisibilityPreviewMember'||app.tab!=='org'||!wfOrgCanEdit()||!wfVisibilityState)return;
+ wfVisibilityState.previewMember=e.target.value;
+ wfVisibilityState.preview=null;
+ $('wfVisibilityPreview')?.replaceChildren();
+});
 document.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-wf-vis]');if(!btn||app.tab!=='org'||!wfOrgCanEdit()||wfIsEmployeeTrial())return;
  const st=wfVisibilityState,op=btn.dataset.wfVis;if(!st||st.busy)return;
@@ -6443,12 +6449,19 @@ document.addEventListener('click',async e=>{
    }
    st.draft=structuredClone(st.config.rules);st.preview=null;banner('班表可見權限已儲存');
   }else if(op==='preview'){
-   if(!st.previewMember)throw Error('請選擇預覽員工');
+   st.preview=null;
+   const member=st.previewMember;
+   if(!member)throw Error('請選擇預覽員工');
    if(wfVisibilityCanonical(st.draft)!==wfVisibilityCanonical(st.config.rules))throw Error('請先儲存變更再預覽');
    if(app.mode==='demo'){const ids=wfVisibilityMemberIds(app.data,app.data.members.find(m=>m.id===st.previewMember),st.config.rules);st.preview=app.data.members.filter(m=>ids.has(m.id)).map(m=>({id:m.id,name:m.display_name,job_title:m.job_title,department:app.data.departments.find(d=>d.id===m.department_id)?.name}));}
    else {
-    const reply=await call('/rest/v1/rpc/wm_preview_schedule_visibility','POST',{p_tenant:app.tenantId,p_member:st.previewMember},app.token);
-    if(current())st.preview=reply;
+    const reply=await call('/rest/v1/rpc/wm_preview_schedule_visibility','POST',{p_tenant:app.tenantId,p_member:member},app.token);
+    if(!current()||st.previewMember!==member)return;
+    if(!Array.isArray(reply)||!reply.some(row=>row?.id===member)||
+       !reply.every(row=>typeof row?.id==='string'&&row.id&&typeof row.name==='string')||
+       new Set(reply.map(row=>row.id)).size!==reply.length)
+     throw Error('無法核對所選員工的預覽資料，請重新預覽。');
+    st.preview=reply;
    }
   }
  }catch(err){if(current())banner(err.message,true);}finally{st.busy=false;if(current())wfVisibilityRefresh();}
