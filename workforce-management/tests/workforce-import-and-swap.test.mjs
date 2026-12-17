@@ -1001,3 +1001,17 @@ test('company rest punch toggle requires exactly the requested boolean acknowled
  await assert.rejects(save(true,'org',()=>{throw Object.assign(Error('forbidden'),{httpStatus:403});}),/forbidden/);
  assert.match(app,/wm_set_break_punch_enabled','POST',body,token,false/);
 });
+
+test('attendance explanation requires original case and open status from the server',async()=>{
+ const start=app.indexOf('const wfAnomalyExplanationForms'),end=app.indexOf('async function wfSubmitAnomalyExplanation',start);
+ const save=new Function(app.slice(start,end)+';return wfSaveAnomalyExplanation;')();
+ const valid={id:'a',status:'open'};
+ assert.equal(await save('a','說明內容',data=>{assert.deepEqual(data,{p_id:'a',p_note:'說明內容'});return valid;}),valid);
+ for(const receipt of [null,{id:'a'},{id:'a',status:'resolved'},{id:'b',status:'open'}]){
+  let sends=0;
+  await assert.rejects(save('a','說明內容',()=>{sends++;return receipt;}),{code:'anomaly_explanation_unconfirmed'});
+  assert.equal(sends,1);
+ }
+ await assert.rejects(save('a','說明內容',()=>{throw new TypeError('offline');}),{code:'anomaly_explanation_unconfirmed'});
+ await assert.rejects(save('a','說明內容',()=>{throw Object.assign(Error('denied'),{httpStatus:403});}),/denied/);
+});

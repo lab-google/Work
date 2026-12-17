@@ -2329,6 +2329,7 @@ const baseAction=action;
 action=async function(name,data,submitForm=null){
  if(!extraNames.has(name))return baseAction(name,data,submitForm);
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
+ if(name==='attendance_explain'&&app.mode==='real')return wfSubmitAnomalyExplanation(data,submitForm);
  if(name==='availability'){
   if(app.mode==='real'&&(!data.member_id||data.member_id!==wfAvailabilitySelf()?.id))
    throw Error('登入或在職身分已變更，請重新開啟可排班時段表單');
@@ -2436,10 +2437,6 @@ action=async function(name,data,submitForm=null){
     p_kind:data.leave_kind,p_hours:Number(data.hours)});
    else if(name==='attendance_scan')result=await rpc('wm_scan_attendance',{
     p_tenant:tenant_id,p_from:data.from,p_to:data.through});
-   else if(name==='attendance_explain'){
-    result=await rpc('wm_explain_attendance_anomaly',{p_id:data.id,p_note:data.note});
-    if(result?.id!==data.id)throw Error('無法確認異常說明已送出，請重新查詢');
-   }
    else if(name==='attendance_resolve'){
     const form=wfAttendanceCaseForm,user=app.user?.id,acting=role();
     const check=()=>{if(wfAttendanceCaseForm!==form||wfAttendanceResult()!==form.result||!manager())
@@ -3895,12 +3892,70 @@ function wfOwnOpenAnomaly(id){
  const own=wfIsEmployeeTrial()?wfTrialEmployee():(app.mode==='real'&&app.token?app.data?.members?.find(m=>m.tenant_id===app.tenantId&&m.user_id===app.user?.id&&m.status==='active'):null);
  return own?wfAttendanceCaseItems().find(x=>x.id===id&&x.tenant_id===app.tenantId&&x.member_id===own.id&&x.status==='open'):null;
 }
+const wfAnomalyExplanationForms=new WeakMap(),wfUnconfirmedAnomalyExplanations=new WeakMap();
+const wfAnomalyExplanationUncertain='無法確認異常說明是否已送出，請重新查詢原案件，不要直接重送。';
+async function wfSaveAnomalyExplanation(id,note,send){
+ const uncertain=()=>Object.assign(Error(wfAnomalyExplanationUncertain),{code:'anomaly_explanation_unconfirmed'});
+ let receipt;
+ try{receipt=await send({p_id:id,p_note:note});}
+ catch(error){
+  if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw uncertain();
+  throw error;
+ }
+ if(receipt?.id!==id||receipt?.status!=='open')throw uncertain();
+ return receipt;
+}
+async function wfSubmitAnomalyExplanation(data,form){
+ const source=wfAnomalyExplanationForms.get(form);
+ const active=()=>source?.scope===wfAttendanceCaseKey()&&source.result===wfAttendanceResult()&&
+  source.row===wfOwnOpenAnomaly(data.id);
+ const origin=()=>active()&&form.isConnected&&$('overlay').querySelector('form')===form;
+ if(!origin())throw Error('案件、查詢期間或登入身分已變更，請重新開啟說明表單');
+ if(wfUnconfirmedAnomalyExplanations.get(source.result)?.has(data.id))throw Error(wfAnomalyExplanationUncertain);
+ const note=typeof data.note==='string'?data.note.trim():'';
+ if(note.length<3||note.length>500)throw Error('請填寫 3～500 字說明');
+ const submit=form.querySelector('button[type="submit"]'),field=form.querySelector('textarea[name="note"]'),token=app.token;
+ if(!submit||!field)return;
+ submit.disabled=true;field.readOnly=true;app.busy=true;
+ let receipt;
+ try{
+  receipt=await wfSaveAnomalyExplanation(data.id,note,body=>
+   call('/rest/v1/rpc/wm_explain_attendance_anomaly','POST',body,token,false));
+ }catch(error){
+  if(error?.code==='anomaly_explanation_unconfirmed'){
+   const pending=wfUnconfirmedAnomalyExplanations.get(source.result)||new Set();
+   pending.add(data.id);wfUnconfirmedAnomalyExplanations.set(source.result,pending);
+   if(origin()){
+    submit.textContent='重新查詢後核對';
+    form.insertAdjacentHTML('beforeend','<p class="notice" role="alert">'+esc(wfAnomalyExplanationUncertain)+'</p>');
+   }
+  }
+  if(origin()&&error?.code!=='anomaly_explanation_unconfirmed')throw error;
+ }finally{
+  app.busy=false;
+  if(submit.isConnected&&!wfUnconfirmedAnomalyExplanations.get(source.result)?.has(data.id)){submit.disabled=false;field.readOnly=false;}
+  if(!origin()&&app.reloadQueued){app.reloadQueued=false;await reload(true);}
+ }
+ if(!receipt||!origin())return;
+ closeModal();wfAttendanceCaseSearch=null;wfAttendanceCaseForm=null;
+ app.reloadQueued=false;
+ try{await reload(true);}finally{
+  if(source.scope===wfAttendanceCaseKey()&&!$('overlay').querySelector('form'))banner('異常說明已送出');
+ }
+ return receipt;
+}
 function showAnomalyExplanation(id){
  const x=wfOwnOpenAnomaly(id);if(!x)throw Error('只能說明本人的待處理案件');
+ const result=wfAttendanceResult();
+ if(app.mode==='real'&&wfUnconfirmedAnomalyExplanations.get(result)?.has(id))throw Error(wfAnomalyExplanationUncertain);
  showExtraForm('異常說明：'+(anomalyTitles[x.kind]||'出勤異常'),'attendance_explain',[
  {name:'id',label:'異常日期',html:'<input type="hidden" name="id" value="'+esc(x.id)+'"><span>'+esc(taiStamp(x.expected_at))+'</span>'},
  {name:'note',label:'原因說明',wide:true,html:'<textarea name="note" id="note" required minlength="3" maxlength="500" rows="4">'+esc(x.employee_note||'')+'</textarea>'}
  ],'送出說明');
+ if(app.mode==='real'){
+  const form=$('overlay').querySelector('form[data-form="attendance_explain"]');
+  if(form)wfAnomalyExplanationForms.set(form,{scope:wfAttendanceCaseKey(),result,row:x});
+ }
 }
 function wfOwnMissingAnomaly(id){
  if(app.tab!=='anomalies'||app.mode!=='real'||!app.token||!app.user?.id||role()!=='employee'||
