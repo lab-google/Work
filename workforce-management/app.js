@@ -455,7 +455,7 @@ async function reload(silent=false){
      query('wm_branches','select=*&'+p+'&order=name'),query('wm_members','select=id,tenant_id,branch_id,user_id,display_name,employee_code,role,employment_type,status,created_at,department_id,reports_to,job_title,hired_on,left_on,skills,org_managed_unit_ids,org_review_enabled,org_secondary_unit_ids,org_review_kinds,org_schedule_write_enabled&'+p+'&order=employee_code'),
      query('wm_shifts','select=*&'+p+'&order=starts_at.desc&limit=600'),query('wm_punches','select=*&'+p+'&order=punched_at.desc&limit=600'),
      query('wm_requests','select=*&'+p+'&order=created_at.desc&limit=300'),query('wm_leave_entitlements','select=*&'+p),
-     query('wm_availability','select=*&'+p+'&limit=200'),
+     query('wm_availability','select=*&'+p+'&order=starts_at.desc,id.desc&limit=200'),
      query('wm_departments','select=*&'+p),query('wm_shift_templates','select=*&'+p),query('wm_staffing_requirements','select=*&'+p),
      query('wm_notifications','select=*&'+p+'&order=created_at.desc&limit=200'),
      query('wm_attendance_adjustments','select=*&'+p+'&limit=300'),query('wm_leave_policies','select=*&'+p+'&order=effective_from.desc'),
@@ -1909,16 +1909,32 @@ render=function(){
  if(app.data&&app.tab==='periods'){showPeriods();return;}
  originalRender();
 };
+function wfRecentAvailabilityRows(raw,{demo,tenant,employee,self}){
+ if(!demo&&(!tenant||employee&&!self?.id))return [];
+ return (Array.isArray(raw)?raw:[]).filter(row=>{
+  if(!row||!row.id||typeof row.available!=='boolean'||!row.member_id||
+     !demo&&(row.tenant_id!==tenant||employee&&row.member_id!==self.id))return false;
+  return Date.parse(row.starts_at)<Date.parse(row.ends_at);
+ }).sort((a,b)=>Date.parse(b.starts_at)-Date.parse(a.starts_at)||String(b.id).localeCompare(String(a.id))).slice(0,50);
+}
+function wfRecentAvailabilityPanel(d){
+ const demo=app.mode==='demo',employee=!demo&&role()==='employee',self=demo?null:wfAvailabilitySelf();
+ const rows=wfRecentAvailabilityRows(d.availability,{demo,tenant:app.tenantId,employee,self}).map(a=>tr([
+  personLabel(a.member_id),taiStamp(a.starts_at),taiStamp(a.ends_at),
+  a.available?'可上班':'不可上班',esc(a.note||'—'),
+  status(demo?'approved':(['pending','approved','rejected','withdrawn'].includes(a.status)?a.status:'unknown')),
+  !demo&&a.status==='pending'&&a.member_id===self?.id?'在待審時段處理':'—'
+ ]));
+ const hint=employee&&!self?'<p class="muted" role="status">無法確認目前企業的在職本人身分，未顯示時段。</p>':
+  '<p class="muted">下方最多顯示 50 筆，依開始時間由新到舊；如要核對特定日期的待審案件，請使用待審時段查詢。</p>'+
+  table(['員工','開始','結束','偏好','備註','審核','操作'],rows);
+ return panel('可上班／不可上班時段',hint,
+  !demo&&!self?'':'<button class="btn small" data-action="newAvailability">＋ 提供可上班時段</button>');
+}
 const originalSchedule=schedule;
 schedule=function(){
  originalSchedule();
  const d=app.data||{};
- const availability=(d.availability||[]).slice(0,50).map(a=>tr([
-  personLabel(a.member_id),taiStamp(a.starts_at),taiStamp(a.ends_at),
-  a.available?'可上班':'不可上班',esc(a.note||'—'),
-  status(app.mode==='demo'?'approved':(a.status||'pending')),
-  app.mode==='real'&&a.status==='pending'&&person(a.member_id)?.user_id===app.user?.id?'在待審時段處理':'—'
- ]));
  const templates=(d.templates||[]).map(t=>tr([
   esc(t.name),esc(String(t.starts_local).slice(0,5))+'—'+esc(String(t.ends_local).slice(0,5)),
   esc(t.break_minutes||0)+' 分鐘']));
@@ -1928,8 +1944,7 @@ schedule=function(){
   esc(String(x.starts_local).slice(0,5))+'—'+esc(String(x.ends_local).slice(0,5))+wfStaffingEndLabel(x.starts_local,x.ends_local),
   String(x.needed)+' 人']));
  $('appContent').insertAdjacentHTML('beforeend',
-  panel('可上班／不可上班時段',table(['員工','開始','結束','偏好','備註','審核','操作'],availability),
-   '<button class="btn small" data-action="newAvailability">＋ 提供可上班時段</button>')+
+  wfRecentAvailabilityPanel(d)+
   panel('班型範本',table(['名稱','時間','休息'],templates),
    wfCanEditSchedule()?'<div class="flex"><button class="btn small" data-action="newTemplate">＋ 新增班型</button><button class="btn small" data-action="copyWeek">複製本週至下週（草稿）</button></div>':'')+
   panel('門市最低人力需求',table(['門市','星期','班段','最低需求'],requirements),

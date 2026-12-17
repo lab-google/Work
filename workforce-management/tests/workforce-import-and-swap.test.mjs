@@ -959,3 +959,25 @@ test('single-shift status separates confirmed PATCH, failed refresh and obsolete
   assert.equal(reads,mode==='transport'||mode==='stale'?0:1);
  }
 });
+
+test('recent availability filters to active own scope before limit, preserves staff view, and sorts newest first',()=>{
+ const i=app.indexOf('function wfRecentAvailabilityRows('),j=app.indexOf('const originalSchedule=schedule;',i);
+ assert.ok(i>=0&&j>i);
+ const own={id:'mine'},row=(id,changes={})=>({id,tenant_id:'org',member_id:'mine',available:true,
+  starts_at:'2026-12-18T09:00:00+08:00',ends_at:'2026-12-18T18:00:00+08:00',...changes});
+ const state={mode:'real',tenantId:'org'};
+ const {pick,panel}=new Function('app','role','wfAvailabilitySelf','tr','personLabel','taiStamp','esc','status','table','panel',
+  app.slice(i,j)+';return {pick:wfRecentAvailabilityRows,panel:wfRecentAvailabilityPanel};')(
+  state,()=> 'employee',()=>own,vals=>vals.join('|'),String,String,String,String,(cols,rows)=>rows.join('\n'),(...args)=>args.join('\n'));
+ const raw=[...Array.from({length:50},(_,i)=>row('other'+i,{member_id:'other'})),
+  row('a',{status:'rejected'}),row('b',{status:''}),
+  row('newer',{starts_at:'2026-12-19T09:00:00+08:00',ends_at:'2026-12-19T18:00:00+08:00',status:'withdrawn'}),
+  row('foreign',{tenant_id:'foreign',note:'DO NOT DISPLAY'}),row('broken',{ends_at:'bad',note:'DO NOT DISPLAY'})];
+ assert.deepEqual(pick(raw,{tenant:'org',employee:true,self:own}).map(r=>r.id),['newer','b','a']);
+ assert.equal(pick(raw,{tenant:'org',employee:false,self:own}).length,50);
+ assert.deepEqual(pick(raw,{tenant:'org',employee:true,self:null}),[]);
+ const html=panel({availability:raw});
+ assert.match(html,/withdrawn.*\n.*unknown.*\n.*rejected/);
+ assert.doesNotMatch(html,/DO NOT DISPLAY|待審時段處理/);
+ assert.match(app,/order=starts_at.desc,id.desc&limit=200/);
+});
