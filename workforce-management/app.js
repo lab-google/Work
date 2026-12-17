@@ -1854,7 +1854,7 @@ document.addEventListener('click',async e=>{
 });
 $('overlay').addEventListener('click',e=>{const btn=e.target.closest('[data-action="closeModal"]');if(btn)closeModal();if(e.target===$('overlay'))closeModal();});
 $('overlay').addEventListener('submit',async e=>{
- const form=e.target;if(!form.matches('[data-form]'))return;e.preventDefault();if(form.dataset.wfAvailabilityUnconfirmed==='true')return;
+ const form=e.target;if(!form.matches('[data-form]'))return;e.preventDefault();if(form.dataset.wfAvailabilityUnconfirmed==='true'||form.dataset.wfStaffingRequirementUnconfirmed==='true')return;
  const f=Object.fromEntries(new FormData(form).entries());const submit=form.querySelector('button[type=submit]');submit.disabled=true;
  try{
   if(form.dataset.form==='auth'){
@@ -1923,7 +1923,11 @@ $('overlay').addEventListener('submit',async e=>{
     }
    await action(form.dataset.form,f,form);
   }
- }catch(err){banner(err.message,true);if(err.code==='availability_unconfirmed')form.dataset.wfAvailabilityUnconfirmed='true';else if(err.code!=='request_unconfirmed')submit.disabled=false;}
+ }catch(err){banner(err.message,true);if(err.code==='availability_unconfirmed')form.dataset.wfAvailabilityUnconfirmed='true';else if(err.code==='staffing_requirement_unconfirmed'){
+    form.dataset.wfStaffingRequirementUnconfirmed='true';
+    submit.textContent='重新載入後核對';
+    form.insertAdjacentHTML('beforeend','<p role="alert" class="notice">'+esc(wfStaffingRequirementUnconfirmed)+'</p>');
+   }else if(err.code!=='request_unconfirmed')submit.disabled=false;}
 });
 function logout(){wfAuthGeneration++;app.attendanceDetailDraft=null;const previous=app.token;app.token=null;app.user=null;app.data=null;app.tenants=[];app.mode=wfMiniMode?'real':'demo';app.tenantId=wfMiniMode?'':DEMO_ID;wfClearPunchRecovery();wfClearAuth();if(previous)void fetch(API+'/auth/v1/logout',{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+previous}}).catch(()=>{});if(wfWebExplicit){location.assign(new URL(wfAdminMode?'../':'./',location.href).href);return;}reload(true);banner('已登出企業模式');}
 try{const saved=wfWebTrial?null:wfReadAuth();if(saved?.token&&saved?.user){app.token=saved.token;app.user=saved.user;app.mode='real';app.tenantId='';}}catch{}
@@ -2329,6 +2333,7 @@ const baseAction=action;
 action=async function(name,data,submitForm=null){
  if(!extraNames.has(name))return baseAction(name,data,submitForm);
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
+ if(name==='requirement'&&app.mode==='real')return wfSubmitStaffingRequirement(data,submitForm);
  if(name==='attendance_explain'&&app.mode==='real')return wfSubmitAnomalyExplanation(data,submitForm);
  if(name==='availability'){
   if(app.mode==='real'&&(!data.member_id||data.member_id!==wfAvailabilitySelf()?.id))
@@ -2344,7 +2349,7 @@ action=async function(name,data,submitForm=null){
  if(gpsConfig?.error)throw Error(gpsConfig.error.message);
  if(app.mode==='demo'&&['attendance_rule','branch_gps'].includes(name))return wfTrialSave(name,data,gpsConfig);
  if(name==='schedule_rules')data=wfScheduleRuleConfig(data);
- const staffingConfig=name==='requirement'?wfStaffingRequirementConfig(data):null;
+ if(name==='requirement')wfStaffingRequirementConfig(data); // Preserve existing validation in preview mode.
  const templateConfig=name==='template'?wfShiftTemplateConfig(data):null;
  if(templateConfig?.error)throw Error(templateConfig.error.message);
  if(name==='leave_policy')wfCheckLeavePolicyEditor(data);
@@ -2403,7 +2408,6 @@ action=async function(name,data,submitForm=null){
     if(!wfShiftTemplateReceipt(result,tenant_id,templateConfig.values))
      throw Error('班型範本的儲存結果無法確認，請先重新查詢，不要直接重送。');
    }
-   else if(name==='requirement')result=await insert('wm_staffing_requirements',staffingConfig);
    else if(name==='assign_department'){
     const member=data.member_id,department=data.department_id||null;
     const uncertain=()=>Error('無法確認部門指派已儲存，請先查詢原員工資料，不要直接重送。');
@@ -2628,6 +2632,47 @@ function wfStaffingRequirementConfig(data){
  if(!/^\d{1,3}$/.test(count)||Number(count)<1||Number(count)>100)throw Error('最低人數須為 1 到 100 的整數。');
  return {branch_id:branch,weekday:Number(weekday),starts_local:data.starts_local,ends_local:data.ends_local,needed:Number(count)};
 }
+const wfStaffingRequirementForms=new WeakMap();
+const wfStaffingRequirementUnconfirmed='無法確認最低人力需求是否已儲存，請重新載入原門市設定，不要直接重送。';
+async function wfReadStaffingRequirementWrite(body,send){
+ const uncertain=()=>Object.assign(Error(wfStaffingRequirementUnconfirmed),{code:'staffing_requirement_unconfirmed'});
+ let rows;
+ try{rows=await send(body);}catch(error){
+  if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw uncertain();
+  throw error;
+ }
+ const row=Array.isArray(rows)&&rows.length===1?rows[0]:null;
+ const sameTime=(returned,value)=>returned===value||returned===value+':00'||/^0+$/.test(
+  typeof returned==='string'&&returned.startsWith(value+':00.')?returned.slice(value.length+4):'');
+ if(typeof row?.id!=='string'||!row.id.trim()||row.tenant_id!==body.tenant_id||
+    row.branch_id!==body.branch_id||row.weekday!==body.weekday||row.needed!==body.needed||
+    !sameTime(row.starts_local,body.starts_local)||!sameTime(row.ends_local,body.ends_local))throw uncertain();
+ return row;
+}
+async function wfSubmitStaffingRequirement(data,form){
+ const scope=wfWorkspaceScope(),actor=role(),snapshot=app.data,token=app.token;
+ const current=()=>scope===wfWorkspaceScope()&&app.tab==='schedule'&&role()===actor&&wfCanEditSchedule();
+ const origin=()=>current()&&form?.isConnected&&$('overlay').querySelector('form[data-form="requirement"]')===form;
+ if(!token||wfStaffingRequirementForms.get(form)!==scope||!origin())throw Error('企業或排班權限已變更，請重新開啟設定');
+ const values=wfStaffingRequirementConfig(data);
+ if(!app.data?.branches?.some(b=>b.id===values.branch_id&&b.tenant_id===app.tenantId))throw Error('門市已變更，請重新選擇');
+ const body={tenant_id:app.tenantId,...values};
+ app.busy=true;
+ let receipt;
+ try{receipt=await wfReadStaffingRequirementWrite(body,payload=>call('/rest/v1/wm_staffing_requirements','POST',payload,token,false));}
+ catch(error){if(origin())throw error;}
+ finally{
+  app.busy=false;
+  if(!origin()&&app.reloadQueued){app.reloadQueued=false;await reload(true);}
+ }
+ if(!receipt||!origin())return receipt;
+ closeModal();app.reloadQueued=false;
+ try{await reload(true);}catch{}finally{
+  if(current()&&!$('overlay').querySelector('form'))
+   banner(app.data!==snapshot?'最低人力需求已儲存':'最低人力需求已儲存，請重新載入核對。');
+ }
+ return receipt;
+}
 function showRequirement(){
  showExtraForm('設定分店最低人力需求','requirement',[
   {name:'branch_id',label:'門市',html:selectField('branch_id',options(app.data?.branches||[],b=>b.name))},
@@ -2637,6 +2682,8 @@ function showRequirement(){
    '<p class="muted" id="wfRequirementWindow" role="status"></p>'},
   {name:'needed',label:'最低人數',html:input('needed','number','2','required min="1" max="100" step="1"'),wide:true}
  ],'儲存人力需求');
+ const form=$('overlay').querySelector('form[data-form="requirement"]');
+ if(app.mode==='real'&&form)wfStaffingRequirementForms.set(form,wfWorkspaceScope());
  const from=$('starts_local'),to=$('ends_local'),detail=$('wfRequirementWindow');
  const update=()=>{
   detail.textContent=from.value&&to.value&&from.validity.valid&&to.validity.valid

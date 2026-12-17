@@ -1015,3 +1015,17 @@ test('attendance explanation requires original case and open status from the ser
  await assert.rejects(save('a','說明內容',()=>{throw new TypeError('offline');}),{code:'anomaly_explanation_unconfirmed'});
  await assert.rejects(save('a','說明內容',()=>{throw Object.assign(Error('denied'),{httpStatus:403});}),/denied/);
 });
+
+test('staffing requirement receipt matches tenant, branch, weekday, overnight window and headcount',async()=>{
+ const from=app.indexOf('async function wfReadStaffingRequirementWrite('),to=app.indexOf('async function wfSubmitStaffingRequirement(',from);
+ assert.ok(from>=0&&to>from);
+ const save=new Function('wfStaffingRequirementUnconfirmed',app.slice(from,to)+';return wfReadStaffingRequirementWrite')('unknown');
+ const body={tenant_id:'t',branch_id:'b',weekday:0,starts_local:'22:00',ends_local:'06:00',needed:3};
+ const row={id:'s',...body,starts_local:'22:00:00',ends_local:'06:00:00.000'};
+ assert.equal(await save(body,async sent=>{assert.deepEqual(sent,body);return [row]}),row);
+ for(const response of [null,[],[row,row],[{...row,id:''}],[{...row,branch_id:'elsewhere'}],[{...row,tenant_id:'other'}],[{...row,weekday:1}],[{...row,starts_local:'22:00:01'}],[{...row,ends_local:'06:00:00.01'}],[{...row,needed:4}]])
+  await assert.rejects(save(body,async()=>response),{code:'staffing_requirement_unconfirmed'});
+ await assert.rejects(save(body,async()=>{throw Error('transport')}),{code:'staffing_requirement_unconfirmed'});
+ const denied=Object.assign(Error('denied'),{httpStatus:403});
+ await assert.rejects(save(body,async()=>{throw denied}),e=>e===denied);
+});
