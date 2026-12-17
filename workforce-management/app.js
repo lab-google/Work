@@ -4793,6 +4793,9 @@ function wfOpenBatchPublishDrafts(){
 // HR-SCH-04: review confirmed published staffing separately from planning suggestions.
 let wfStaffingCoverage=null;
 let wfStaffingRequest=null;
+function wfStaffingBusy(context,snapshot){
+ return wfStaffingRequest?.context===context&&wfStaffingRequest.snapshot===snapshot;
+}
 let wfAdminStaffingPeriod=null;
 function wfStaffingPeriod(){
  if(!wfAdminMode)return {date:app.date,view:app.scheduleView};
@@ -4914,7 +4917,7 @@ async function wfRunStaffingCoverage(){
  if(!wfCanReadFullCoverage()||!app.user?.id)throw Error('只有負責人或人資能核對完整分店人力');
  const branch=wfStaffingBranch(),period=wfStaffingPeriod(),context=wfStaffingContext(),snapshot=app.data,tenant=app.tenantId,user=app.user.id;
  if(!branch)throw Error('請選擇目前企業的分店');
- if(wfStaffingRequest?.context===context)throw Error('正在核對人力，請稍候');
+ if(wfStaffingBusy(context,snapshot))return;
  const request={context,snapshot};
  const current=()=>wfStaffingRequest===request&&snapshot===app.data&&wfCanReadFullCoverage()&&context===wfStaffingContext();
  const check=()=>{if(!current())throw Error('排班或企業範圍已變更，請重新查詢');};
@@ -4977,7 +4980,7 @@ async function wfRunStaffingCoverage(){
 }
 function wfStaffingPanel(){
  if(!wfCanReadFullCoverage())return '';
- const branch=wfStaffingBranch(),period=wfStaffingPeriod(),key=wfStaffingContext(),busy=wfStaffingRequest?.context===key;
+ const branch=wfStaffingBranch(),period=wfStaffingPeriod(),key=wfStaffingContext(),busy=wfStaffingBusy(key,app.data);
  const validDate=!wfAdminMode||(wfValidWeeklyDate(period.date)&&period.date>='2000-01-01'&&period.date<='2150-12-31');
  const periodFields=wfAdminMode?'<div class="field"><label for="wfStaffingDate">統計日期（台灣）</label>'+
   '<input id="wfStaffingDate" type="date" min="2000-01-01" max="2150-12-31" value="'+esc(period.date)+'"></div>'+
