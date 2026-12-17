@@ -4910,6 +4910,20 @@ function wfScheduleCardTime(shift){
  const times='<span>'+esc(taiTime(shift.starts_at)+'–'+taiTime(shift.ends_at))+'</span>';
  return start===end?times:times+'<div class="muted" data-wf-shift-end-day>結束日：'+esc(end)+'</div>';
 }
+// The overview is a Taipei calendar-day view, not a shift-start-date view.
+function wfMiniTodayShifts(rows,own,tenant,day){
+ if(!own?.id||own.tenant_id!==tenant||own.status!=='active'||!wfValidWeeklyDate(day))return [];
+ const from=Date.parse(day+'T00:00:00+08:00'),to=Date.parse(dayAdd(day,1)+'T00:00:00+08:00');
+ return (Array.isArray(rows)?rows:[]).filter(x=>{
+  if(x?.tenant_id!==tenant||x.member_id!==own.id||x.status!=='published')return false;
+  const start=Date.parse(x.starts_at),end=Date.parse(x.ends_at);
+  return start<end&&start<to&&end>from;
+ }).sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at)||Date.parse(a.ends_at)-Date.parse(b.ends_at));
+}
+function wfMiniTodayShiftTime(shift,day){
+ return wfScheduleCardTime(shift)+(taiDay(shift.starts_at)!==day?
+  '<div class="muted" data-wf-shift-start-day>開始日：'+esc(taiDay(shift.starts_at))+'</div>':'');
+}
 function dateCard(day,view,shifts,weekday,focus){
  const compact=view==='month',limit=compact?3:view==='day'?50:shifts.length;
  const padding=compact&&day.slice(0,7)!==app.date.slice(0,7);
@@ -8047,11 +8061,11 @@ render=function(){
   void wfSyncMiniMenu();
   const own=(app.data.members||[]).find(m=>m.user_id===app.user?.id&&m.tenant_id===app.tenantId);
   if(app.tab==='overview'&&!manager()){
-   const todayKey=today(),shifts=(app.data.shifts||[]).filter(x=>x.member_id===own?.id&&x.status==='published'&&taiDay(x.starts_at)===todayKey);
+   const todayKey=today(),shifts=wfMiniTodayShifts(app.data.shifts,own,app.tenantId,todayKey);
    const pending=(app.data.requests||[]).filter(x=>x.member_id===own?.id&&x.status==='pending').length;
    const punches=(app.data.punches||[]).filter(x=>x.member_id===own?.id);
    $('pageActions').innerHTML=requestShortcutButtons();$('pageDescription').textContent='查看自己的班表、打卡及申請進度。';
-   main.innerHTML='<div class="cards">'+stat('今日班次',shifts.length)+stat('待審申請',pending)+'</div>'+panel('今日班表',table(['門市','時間'],shifts.map(x=>tr([esc(branch(x.branch_id)?.name||'—'),wfScheduleCardTime(x)]))))+panel('最近打卡',table(['時間','類型'],punches.slice(0,5).map(x=>tr([taiStamp(x.punched_at),esc(kind(x.kind))]))));return;
+   main.innerHTML='<div class="cards">'+stat('今日班次',shifts.length)+stat('待審申請',pending)+'</div>'+panel('今日班表',table(['門市','時間'],shifts.map(x=>tr([esc(branch(x.branch_id)?.name||'—'),wfMiniTodayShiftTime(x,todayKey)]))))+panel('最近打卡',table(['時間','類型'],punches.slice(0,5).map(x=>tr([taiStamp(x.punched_at),esc(kind(x.kind))]))));return;
   }
   for(const p of main.querySelectorAll('.panel')){
    const title=p.querySelector('.section-title h2')?.textContent.trim();

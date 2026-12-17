@@ -237,3 +237,28 @@ test('loading historical explanations preserves user focus and hands off a hidde
  retry.focus();const secondRetry=load();pending.shift().resolve([row]);await secondRetry;
  assert.equal(doc.activeElement,body);assert.equal(retry.hidden,true);
 });
+
+test('MINI today includes own previously started shifts but not midnight endpoints, invalid or foreign rows',()=>{
+ const a=source.indexOf('function wfMiniTodayShifts('),b=source.indexOf('function dateCard(',a);
+ assert.ok(a>0&&b>a);
+ const taiDay=v=>new Date(Date.parse(v)+8*3600000).toISOString().slice(0,10);
+ const dayAdd=(d,n)=>new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);
+ const fn=new Function('wfValidWeeklyDate','dayAdd','wfScheduleCardTime','taiDay','esc',source.slice(a,b)+
+  ';return {wfMiniTodayShifts,wfMiniTodayShiftTime}')(
+  d=>d==='2026-12-17',dayAdd,()=>'<span>22:00–06:00</span>',taiDay,String);
+ const owner={id:'self',tenant_id:'company',status:'active'};
+ const row=(id,starts_at,ends_at,extras={})=>({id,tenant_id:'company',member_id:'self',status:'published',starts_at,ends_at,...extras});
+ const prior=row('prior','2026-12-16T14:00:00Z','2026-12-16T22:00:00Z');
+ const today=row('today','2026-12-17T09:00:00+08:00','2026-12-17T18:00:00+08:00');
+ const rows=[today,prior,
+  row('endsAtDayStart','2026-12-16T22:30:00+08:00','2026-12-17T00:00:00+08:00'),
+  row('startsAtDayEnd','2026-12-18T00:00:00+08:00','2026-12-18T01:00:00+08:00'),
+  {...prior,id:'foreignTenant',tenant_id:'elsewhere'},{...prior,id:'otherMember',member_id:'other'},
+  {...prior,id:'notPublished',status:'draft'},{...prior,id:'invalid',ends_at:'invalid'}];
+ assert.deepEqual(fn.wfMiniTodayShifts(rows,owner,'company','2026-12-17').map(r=>r.id),['prior','today']);
+ assert.deepEqual(fn.wfMiniTodayShifts(rows,{...owner,status:'inactive'},'company','2026-12-17'),[]);
+ assert.deepEqual(fn.wfMiniTodayShifts(rows,null,'company','2026-12-17'),[]);
+ assert.match(fn.wfMiniTodayShiftTime(prior,'2026-12-17'),/開始日：2026-12-16/);
+ assert.doesNotMatch(fn.wfMiniTodayShiftTime(today,'2026-12-17'),/開始日/);
+ assert.match(source,/shifts=wfMiniTodayShifts\(app.data.shifts,own,app.tenantId,todayKey\)/);
+});

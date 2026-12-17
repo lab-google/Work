@@ -7,11 +7,12 @@ root=Path(__file__).resolve().parents[1]
 code=Path(os.environ.get("WM_BASELINE",root/"app.js")).read_text()
 overview=code[code.index("  if(app.tab==='overview'&&!manager()){"):].split("  for(const p of main.querySelectorAll",1)[0]
 helper=code[code.index("function wfScheduleCardTime("):code.index("function dateCard(")]
-fixture="""const app={tab:'overview',data:{shifts:[
- {member_id:'1',branch_id:'門市 A',status:'published',starts_at:'2026-12-16T22:00',ends_at:'2026-12-17T06:00'},
- {member_id:'1',branch_id:'門市 B',status:'published',starts_at:'2026-12-16T09:00',ends_at:'2026-12-16T17:00'},
- {member_id:'2',branch_id:'不應顯示',status:'published',starts_at:'2026-12-16T22:00',ends_at:'2026-12-17T06:00'}]}};
- const own={id:'1'},manager=()=>false,today=()=> '2026-12-16',taiDay=t=>t.slice(0,10),taiTime=t=>t.slice(11);
+fixture="""const app={tab:'overview',tenantId:'fixture',data:{shifts:[
+ {tenant_id:'fixture',member_id:'1',branch_id:'門市 A',status:'published',starts_at:'2026-12-16T22:00+08:00',ends_at:'2026-12-17T06:00+08:00'},
+ {tenant_id:'fixture',member_id:'1',branch_id:'門市 B',status:'published',starts_at:'2026-12-16T09:00+08:00',ends_at:'2026-12-16T17:00+08:00'},
+ {tenant_id:'fixture',member_id:'2',branch_id:'不應顯示',status:'published',starts_at:'2026-12-16T22:00+08:00',ends_at:'2026-12-17T06:00+08:00'}]}};
+ const own={id:'1',tenant_id:'fixture',status:'active'},manager=()=>false,today=()=> '2026-12-16',taiDay=t=>t.slice(0,10),taiTime=t=>t.slice(11,16);
+ const wfValidWeeklyDate=d=>d==='2026-12-16',dayAdd=()=> '2026-12-17';
  const esc=String,branch=name=>({name}),requestShortcutButtons=()=>'',stat=(k,v)=>'<p>'+k+'：'+v+'</p>';
  const $=key=>document.getElementById(key),main=$('appContent');
  const panel=(h,b)=>'<section class="panel"><h2>'+h+'</h2>'+b+'</section>';
