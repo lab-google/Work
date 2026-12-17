@@ -6769,6 +6769,7 @@ function wfOrgHistoryChart(snapshot){
  return '<div class="org-tree">'+units.filter(u=>!lookup.has(u.parent_department_id)).map(draw).join('')+units.filter(u=>!seen.has(u.id)).map(draw).join('')+((members.filter(m=>m.status==='active'&&!lookup.has(m.department_id)&&!(m.org_secondary_unit_ids||[]).some(id=>lookup.has(id)))).length?'<div class="org-surface"><h3>未分配組織人員</h3>'+members.filter(m=>m.status==='active'&&!lookup.has(m.department_id)&&!(m.org_secondary_unit_ids||[]).some(id=>lookup.has(id))).map(m=>'<div>'+esc(m.display_name)+'</div>').join('')+'</div>':'')+'</div>';
 }
 function wfOrgDownload(snapshot){const blob=new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Work-組織-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+const wfOrgDelegationForms=new WeakMap();
 async function wfOrgAdvancedClick(b){
  const name=b.dataset.org;if(!['delegation','history','exportOrg','importOrg','revokeDelegate','cancelPlan'].includes(name))return false;
  if(!wfOrgCanEdit()||wfIsEmployeeTrial())throw Error('沒有組織設定權限');
@@ -6776,6 +6777,8 @@ async function wfOrgAdvancedClick(b){
   const managers=(app.data.members||[]).filter(m=>m.status==='active'&&m.role==='manager'&&(app.mode==='demo'||m.user_id));
   if(managers.length<2)throw Error('至少需要兩位在職主管');
   openModal('新增代理審核',modalForm('wf_org_delegation',[{name:'principal',label:'原主管',html:selectField('principal',options(managers,m=>m.display_name))},{name:'delegate',label:'代理主管',html:selectField('delegate',options(managers,m=>m.display_name,managers[1].id))},{name:'start',label:'開始日期',html:input('start','date',today())},{name:'end',label:'結束日期',html:input('end','date',dayAdd(today(),7))},{name:'kinds',label:'代理申請類型',wide:true,html:wfOrgKindChecks('kinds')}],'儲存代理'));
+  const form=$('overlay').querySelector('[data-form="wf_org_delegation"]');
+  if(form)wfOrgDelegationForms.set(form,{scope:wfWorkspaceScope(),actor:role(),sent:false});
  }else if(name==='history'){
   openModal('歷史組織圖',modalForm('wf_org_history',[{name:'at',label:'查詢時間（台灣）',wide:true,html:input('at','datetime-local',taiDay(new Date().toISOString())+'T'+taiTime(new Date().toISOString()))}],'查詢')+'<div id="wfOrgHistoryResult"></div>');
  }else if(name==='exportOrg'){
@@ -6833,9 +6836,29 @@ async function wfOrgAdvancedSubmit(form,f,grants){
  }
  if(type==='wf_org_delegation'){
   const kinds=[...new FormData(form).getAll('kinds')];if(f.principal===f.delegate||!kinds.length||!wfValidWeeklyDate(f.start)||!wfValidWeeklyDate(f.end)||f.end<f.start||f.end<today())throw Error('請確認代理主管、日期及申請類型');
-  if(app.mode==='demo'){const d=wfTrialRead();d.orgDelegations=[...(d.orgDelegations||[]),{id:crypto.randomUUID(),principal_id:f.principal,delegate_id:f.delegate,starts_on:f.start,ends_on:f.end,kinds,created_at:new Date().toISOString()}];wfTrialPersist(d);}
-  else await call('/rest/v1/rpc/wm_org_save_delegation','POST',{p_tenant:app.tenantId,p_principal:f.principal,p_delegate:f.delegate,p_start:f.start,p_end:f.end,p_kinds:kinds},app.token);
-  closeModal();await reload(true);banner('代理設定已儲存');return true;
+  const origin=wfOrgDelegationForms.get(form),tenant=app.tenantId,token=app.token;
+  const context=()=>origin?.scope===wfWorkspaceScope()&&origin.actor===role()&&app.tab==='org'&&wfOrgCanEdit()&&!wfIsEmployeeTrial();
+  const current=()=>form.isConnected&&context();
+  if(!current())throw Error('企業或登入身分已變更，請重新開啟代理設定。');
+  if(origin.sent)return true;
+  const demo=app.mode==='demo';
+  const active=id=>(app.data?.members||[]).some(m=>m.id===id&&m.status==='active'&&m.role==='manager'&&(demo||m.user_id));
+  if(!active(f.principal)||!active(f.delegate))throw Error('請選擇此企業中兩位在職主管');
+  if(demo){const d=wfTrialRead();d.orgDelegations=[...(d.orgDelegations||[]),{id:crypto.randomUUID(),principal_id:f.principal,delegate_id:f.delegate,starts_on:f.start,ends_on:f.end,kinds,created_at:new Date().toISOString()}];wfTrialPersist(d);}
+  else{
+   origin.sent=true;
+   try{
+    const received=await call('/rest/v1/rpc/wm_org_save_delegation','POST',{p_tenant:tenant,p_principal:f.principal,p_delegate:f.delegate,p_start:f.start,p_end:f.end,p_kinds:kinds},token,false);
+    if(!wfPunchUuid(received?.id))throw Error('缺少代理設定編號');
+   }catch{
+    if(current())banner('無法確認代理是否已儲存，請回原企業核對代理紀錄，不要直接重送。',true);
+    return true;
+   }
+  }
+  if(!current())return true;
+  closeModal();try{await reload(true);}catch{}
+  if(context()&&!$('overlay').querySelector('form'))banner('代理設定已儲存');
+  return true;
  }
  if(type==='wf_org_history'){
   const submit=form.querySelector('[type="submit"]'),atField=form.elements.namedItem('at');
