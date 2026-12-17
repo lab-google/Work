@@ -4502,21 +4502,34 @@ async function wfOpenShiftAudit(id){
  openModal('班次異動明細','<div id="wfShiftAuditBody" role="status">正在查詢這個班次已記錄的改期與換班…</div><button type="button" class="btn" id="wfShiftAuditRetry" hidden>重新查詢異動</button>');
  const body=$('wfShiftAuditBody'),retry=$('wfShiftAuditRetry'),scope=wfWorkspaceScope();
  const live=()=>body?.isConnected&&$('wfShiftAuditBody')===body&&scope===wfWorkspaceScope();
+ const date=app.date,view=app.scheduleView;
+ const sameSelection=()=>date===app.date&&view===app.scheduleView&&Boolean(wfCurrentAuditShift(id));
+ const selectionChanged='排班檢視已變更，請關閉後從目前班次重新開啟異動明細。';
  let busy=false;
  async function load(){
  if(!live()||busy)return;
+ const showChanged=()=>{
+  body.textContent=selectionChanged;
+  if(document.activeElement===retry){body.tabIndex=-1;body.focus();}
+  retry.hidden=true;
+ };
+ if(!sameSelection()){showChanged();return;}
  busy=true;retry.setAttribute('aria-disabled','true');
  body.textContent='正在查詢這個班次已記錄的改期與換班…';
  try{
-  const rows=await wfReadShiftAudit(id,live);
+  const rows=await wfReadShiftAudit(id,()=>live()&&sameSelection());
   if(!live())return;
+  if(!sameSelection()){showChanged();return;}
   body.innerHTML='<p class="muted">只列出已記錄的改期與換班分配，姓名顯示目前名冊資料。不代表每次發布或取消都有版本。</p>'+
    (rows.length?table(['異動時間（台灣）','項目','原資料','新資料'],
     rows.map(r=>tr([esc(taiStamp(r.when)),esc(r.event),esc(r.old),esc(r.next)]))):
     '<p>這個班次沒有已記錄的改期或換班分配。</p>');
   if(document.activeElement===retry){body.tabIndex=-1;body.focus();}
   retry.hidden=true;
- }catch(error){if(live()){body.textContent=wfUserError(error);retry.hidden=false;}}
+ }catch(error){if(live()){
+  if(!sameSelection())showChanged();
+  else{body.textContent=wfUserError(error);retry.hidden=false;}
+ }}
  finally{busy=false;retry.removeAttribute('aria-disabled');}
  }
  retry.addEventListener('click',load);
