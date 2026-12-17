@@ -2260,7 +2260,7 @@ function wfAssertPeriodAdjustmentReceipt(result,closure){
 }
 const baseAction=action;
 action=async function(name,data,submitForm=null){
- if(!extraNames.has(name))return baseAction(name,data);
+ if(!extraNames.has(name))return baseAction(name,data,submitForm);
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
  if(name==='availability'){
   if(app.mode==='real'&&(!data.member_id||data.member_id!==wfAvailabilitySelf()?.id))

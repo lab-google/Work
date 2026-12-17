@@ -62,3 +62,11 @@ test('late receipt cannot show successful submission after workspace changes',as
  assert.equal(await send(form,data,'tenant','A',async()=>{state.scope='B';return good;}),null);
  assert.equal(form.notice.hidden,true);
 });
+test('public action dispatch forwards the originating modal to the base request handler',async()=>{
+ const declaration=app.indexOf('action=async function(name,data,submitForm=null){');
+ const boundary=app.indexOf('if(app.busy)',declaration);
+ const dispatch=new Function('extraNames','baseAction','let action;'+app.slice(declaration,boundary)+'}; return action;')(
+  new Set(),(name,payload,form)=>({name,payload,form}));
+ const form=build();
+ assert.deepEqual(await dispatch('request',data,form),{name:'request',payload:data,form});
+});
