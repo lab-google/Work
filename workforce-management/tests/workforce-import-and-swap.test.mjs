@@ -1045,3 +1045,32 @@ test('employee lifecycle changes confirm only the exact target status and explic
  const denied=Object.assign(Error('permission'),{httpStatus:403});
  await assert.rejects(save(body,async()=>{throw denied}),e=>e===denied);
 });
+
+test('created swap requires a pending receipt and the original two shift IDs',async()=>{
+ const start=app.indexOf('async function wfConfirmCreatedSwap(');
+ const end=app.indexOf('async function wfConfirmSwapDecision(',start);
+ assert.ok(start>0&&end>start);
+ const confirm=new Function(app.slice(start,end)+';return wfConfirmCreatedSwap;')();
+ const id='00000000-0000-4000-8000-000000000001',tenant='company-1';
+ const input={source_shift_id:'shift-a',target_shift_id:'shift-b',reason:'時間不配合'};
+ const row={id,tenant_id:tenant,kind:'swap',source_shift_id:'shift-a',target_shift_id:'shift-b'};
+ let writes=0,reads=0,changed=false;
+ const rpc=async(name,data)=>{
+  writes++;
+  assert.equal(name,'wm_create_swap');
+  assert.deepEqual(data,{p_source:'shift-a',p_target:'shift-b',p_reason:'時間不配合'});
+  return {request_id:id,status:'pending'};
+ };
+ const read=rows=>async(table,params)=>{
+  reads++;assert.equal(table,'wm_requests');
+  assert.equal(new URLSearchParams(params).get('id'),'eq.'+id);
+  assert.equal(new URLSearchParams(params).get('tenant_id'),'eq.'+tenant);
+  return rows;
+ };
+ assert.deepEqual(await confirm(rpc,read([row]),tenant,input,()=>changed),{request_id:id,status:'pending'});
+ await assert.rejects(confirm(rpc,read([{...row,target_shift_id:'shift-c'}]),tenant,input,()=>changed),{code:'request_unconfirmed'});
+ await assert.rejects(confirm(async()=>({request_id:id,status:'approved'}),read([row]),tenant,input,()=>changed),{code:'request_unconfirmed'});
+ changed=true;
+ await assert.rejects(confirm(rpc,read([row]),tenant,input,()=>changed),{code:'request_unconfirmed'});
+ assert.equal(writes,3);assert.equal(reads,2,'bad receipt and changed workspace must not read');
+});

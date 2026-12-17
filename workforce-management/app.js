@@ -2370,6 +2370,8 @@ action=async function(name,data,submitForm=null){
  const monthRun=monthScope?{scope:monthScope,role:role(),month:data.year+'-'+String(data.month).padStart(2,'0'),kind:'loading'}:null;
  const stillMonth=()=>monthRun&&app.tab==='periods'&&wfMonthPreviewState()===monthRun;
  const staleMonth=()=>monthScope&&monthScope!==wfWorkspaceScope();
+ const swapCreateScope=name==='swap_create'&&app.mode==='real'?wfWorkspaceScope():null;
+ const staleSwapCreate=()=>swapCreateScope!==null&&swapCreateScope!==wfWorkspaceScope();
  const moveScope=name==='shift_move'?wfWorkspaceScope():null;
  const staleMove=()=>moveScope&&moveScope!==wfWorkspaceScope();
  const withdrawScope=name==='withdraw'&&app.mode==='real'?wfWorkspaceScope():null;
@@ -2466,7 +2468,7 @@ action=async function(name,data,submitForm=null){
      p_quiet_from:values.quiet_from,p_quiet_until:values.quiet_until});
     if(result?.saved!==true)throw Error('無法確認出勤規則已儲存。請先重新查詢目前規則，再決定是否重送。');
    }
-   else if(name==='swap_create')result=await rpc('wm_create_swap',{p_source:data.source_shift_id,p_target:data.target_shift_id,p_reason:data.reason||''});
+   else if(name==='swap_create')result=await wfConfirmCreatedSwap(rpc,query,tenant_id,data,staleSwapCreate);
    else if(name==='swap_accept'||name==='swap_review')result=await wfConfirmSwapDecision(rpc,name,data);
    else if(name==='shift_move'){
     result=await call('/rest/v1/rpc/wm_move_shift','POST',{p_tenant:tenant_id,p_shift:data.id,p_start:data.starts_at},app.token,false);
@@ -2484,7 +2486,7 @@ action=async function(name,data,submitForm=null){
     if(!wfAvailabilityReceipt(result,tenant_id,payload))throw availabilityUnconfirmed();
    }
   }
-  if(staleMonth()||staleMove()||staleAvailabilityScope()||staleAssignment()||staleWithdraw())return resumeWorkspace();
+  if(staleMonth()||staleMove()||staleAvailabilityScope()||staleAssignment()||staleWithdraw()||staleSwapCreate())return resumeWorkspace();
   if(staleAvailabilityForm()){app.busy=false;if(app.reloadQueued)return resumeWorkspace();return;}
   if(monthScope){
    app.busy=false;
@@ -2503,12 +2505,12 @@ action=async function(name,data,submitForm=null){
   if(['attendance_resolve','attendance_explain'].includes(name)){wfAttendanceCaseSearch=null;wfAttendanceCaseForm=null;}
   if(name!=='notify_read')app.autoSuggestions=null;
   if(name==='month_close')app.monthPreview=null;
-  await reload(true);if(!staleMove()&&!staleAvailabilityScope()&&!staleAssignment()&&!staleWithdraw()&&(withdrawScope===null||app.tab==='requests')&&
+  await reload(true);if(!staleMove()&&!staleAvailabilityScope()&&!staleAssignment()&&!staleWithdraw()&&!staleSwapCreate()&&(withdrawScope===null||app.tab==='requests')&&
    !(availabilityScope!==null&&submitForm&&$('overlay').querySelector('form'))&&
    !['employee_import','auto_draft'].includes(name))banner(copied||'已儲存');
   return result;
  }catch(e){
-  if(staleMonth()||staleMove()||staleAvailabilityScope()||staleAssignment()||staleWithdraw())return resumeWorkspace();
+  if(staleMonth()||staleMove()||staleAvailabilityScope()||staleAssignment()||staleWithdraw()||staleSwapCreate())return resumeWorkspace();
   if(staleAvailabilityForm()){app.busy=false;if(app.reloadQueued)return resumeWorkspace();return;}
   app.busy=false;
   if(monthRun){
@@ -2522,6 +2524,27 @@ action=async function(name,data,submitForm=null){
   throw e;
  }
 };
+async function wfConfirmCreatedSwap(rpc,query,tenant,data,stale){
+ const uncertain=()=>Object.assign(Error('無法確認換班申請已送出。請先查看申請紀錄，不要直接重送。'),{code:'request_unconfirmed'});
+ const source=data.source_shift_id,target=data.target_shift_id;
+ let receipt;
+ try{receipt=await rpc('wm_create_swap',{p_source:source,p_target:target,p_reason:data.reason||''});}
+ catch(error){
+  if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw uncertain();
+  throw error;
+ }
+ const id=receipt?.request_id;
+ if(stale()||typeof id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)||
+    receipt.status!=='pending')throw uncertain();
+ const filter=new URLSearchParams({select:'id,tenant_id,kind,source_shift_id,target_shift_id',
+  id:'eq.'+id,tenant_id:'eq.'+tenant,limit:'2'});
+ let rows;
+ try{rows=await query('wm_requests',filter.toString());}catch{throw uncertain();}
+ const row=Array.isArray(rows)&&rows.length===1?rows[0]:null;
+ if(stale()||row?.id!==id||row.tenant_id!==tenant||row.kind!=='swap'||
+    row.source_shift_id!==source||row.target_shift_id!==target)throw uncertain();
+ return receipt;
+}
 async function wfConfirmSwapDecision(rpc,name,data){
  const consent=name==='swap_accept',field=consent?'accepted':'approved';
  const decision=data[field];
