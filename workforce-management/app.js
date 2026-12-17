@@ -6658,7 +6658,18 @@ async function wfOrgAdvancedClick(b){
  }else if(name==='history'){
   openModal('歷史組織圖',modalForm('wf_org_history',[{name:'at',label:'查詢時間（台灣）',wide:true,html:input('at','datetime-local',taiDay(new Date().toISOString())+'T'+taiTime(new Date().toISOString()))}],'查詢')+'<div id="wfOrgHistoryResult"></div>');
  }else if(name==='exportOrg'){
-  const snap=app.mode==='demo'?wfOrgSnapshotLocal(app.data):await call('/rest/v1/rpc/wm_org_snapshot','POST',{p_tenant:app.tenantId,p_at:null},app.token);wfOrgDownload(snap);
+  if(b.disabled)return true;
+  const scope=wfWorkspaceScope(),tenant=app.mode==='demo'?app.data?.tenant?.id:app.tenantId;
+  const current=()=>scope===wfWorkspaceScope()&&app.tab==='org'&&b.isConnected&&wfOrgCanEdit()&&!wfIsEmployeeTrial();
+  b.disabled=true;
+  try{
+   const snap=app.mode==='demo'?wfOrgSnapshotLocal(app.data):await call('/rest/v1/rpc/wm_org_snapshot','POST',{p_tenant:tenant,p_at:null},app.token);
+   if(!current())return true;
+   if(!tenant||snap?.format!=='work-org-v1'||snap.tenant_id!==tenant||!Array.isArray(snap.units)||!Array.isArray(snap.members))
+    throw Error('無法核對目前企業的組織資料，未下載檔案。');
+   wfOrgDownload(snap);
+  }catch(err){if(current())throw err;}
+  finally{b.disabled=false;}
  }else if(name==='importOrg'){
   openModal('批次匯入組織',modalForm('wf_org_import',[{name:'file',label:'組織 JSON 檔',wide:true,html:'<input type="file" name="file" accept=".json,application/json">'},{name:'payload',label:'或貼上 JSON',wide:true,html:'<textarea name="payload" rows="5" placeholder="可先匯出本企業的組織 JSON 作為範本"></textarea>'},wfOrgEffectiveField()],'驗證與預覽')+'<div id="wfOrgImportResult"></div><p class="muted">只新增／修改檔案中列出的組織單位及既有員工設定，不刪除未列出的資料。</p>');
  }else{
