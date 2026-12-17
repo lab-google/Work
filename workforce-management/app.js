@@ -7809,6 +7809,11 @@ function wfAvailabilityReviewModal(id,approved){
   ],approved?'確認核准':'確認駁回'));
  wfPendingForm={node:$('overlay').querySelector('[data-form="wf_availability_review"]'),queue:wfPendingQueue(),item,decision};
 }
+const wfAvailabilityCutoffForms=new WeakMap();
+const wfAvailabilityCutoffCurrent=form=>{
+ const at=wfAvailabilityCutoffForms.get(form);
+ return Boolean(at&&form.isConnected&&at.scope===wfWorkspaceScope()&&at.actor===role());
+};
 function wfAvailabilityCutoffModal(){
  if(!['owner','hr'].includes(role())||(app.mode!=='real'&&app.mode!=='demo'))throw Error('只有企業負責人或人資可設定');
  openModal('設定可排班時段截止時間',
@@ -7817,6 +7822,8 @@ function wfAvailabilityCutoffModal(){
     html:'<input name="p_cutoff_hours" type="number" min="0" max="336" step="1" required value="'+Number(app.data?.availabilityPolicy?.cutoff_hours??0)+'">'}
   ],'儲存企業規則')+
   '<p class="muted">只影響之後提交的時段；已送出的申請仍保留原審核紀錄。</p>');
+ const form=$('overlay').querySelector('[data-form="wf_availability_cutoff"]');
+ if(form)wfAvailabilityCutoffForms.set(form,{scope:wfWorkspaceScope(),actor:role()});
 }
 $('appContent').addEventListener('change',event=>{
  const field={pendingAvailabilityFrom:'from',pendingAvailabilityThrough:'through'}[event.target.id];
@@ -7849,6 +7856,8 @@ $('overlay').addEventListener('submit',async event=>{
  const submit=form.querySelector('[type="submit"]');if(submit)submit.disabled=true;
  try{
   const f=Object.fromEntries(new FormData(form).entries());
+  if(form.dataset.form==='wf_availability_cutoff'&&!wfAvailabilityCutoffCurrent(form))
+   throw Error('企業或登入權限已變更，請重新開啟截止時間設定。');
   if(app.mode==='demo'&&form.dataset.form==='wf_availability_cutoff'){
    const hours=Number(f.p_cutoff_hours);if(!String(f.p_cutoff_hours??'').trim()||!Number.isInteger(hours)||hours<0||hours>336)throw Error('請輸入 0 至 336 小時');
    wfTrialSetup.cutoff=hours;wfTrialApply(app.data);wfTrialPersist(app.data);closeModal();render();banner('試用截止時間已儲存於此裝置');return;
@@ -7866,11 +7875,11 @@ $('overlay').addEventListener('submit',async event=>{
   if(!String(f.p_cutoff_hours??'').trim()||!Number.isInteger(hours)||hours<0||hours>336)
    throw Error('請輸入 0 至 336 小時');
   if(!['owner','hr'].includes(role()))throw Error('只有企業負責人或人資可設定');
-  const current=()=>scope===wfWorkspaceScope()&&form.isConnected;
+  const actor=role(),current=()=>wfAvailabilityCutoffCurrent(form);
   form.dataset.cutoffWrite='pending';
   try{
    const receipt=await call('/rest/v1/rpc/wm_set_availability_policy','POST',
-    {p_tenant:tenant,p_cutoff_hours:hours},app.token);
+    {p_tenant:tenant,p_cutoff_hours:hours},app.token,false);
    if(!current())return;
    if(receipt?.saved!==true||receipt.cutoff_hours!==hours)throw Error('未收到符合設定的回覆');
   }catch{
@@ -7879,7 +7888,7 @@ $('overlay').addEventListener('submit',async event=>{
   }
   closeModal();
   try{await reload(true);}catch{}
-  if(scope===wfWorkspaceScope())banner('截止時間已儲存');
+  if(scope===wfWorkspaceScope()&&actor===role()&&!$('overlay').querySelector('form'))banner('截止時間已儲存');
  }catch(err){banner(err.message,true);if(submit)submit.disabled=false;}
 },true);
 
