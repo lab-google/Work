@@ -1029,3 +1029,19 @@ test('staffing requirement receipt matches tenant, branch, weekday, overnight wi
  const denied=Object.assign(Error('denied'),{httpStatus:403});
  await assert.rejects(save(body,async()=>{throw denied}),e=>e===denied);
 });
+
+test('employee lifecycle changes confirm only the exact target status and explicit history retention',async()=>{
+ const from=app.indexOf('async function wfVerifyEmploymentWrite('),to=app.indexOf('async function wfSubmitEmploymentStatus(',from);
+ assert.ok(from>=0&&to>from);
+ const save=new Function('wfEmploymentUnknown',app.slice(from,to)+';return wfVerifyEmploymentWrite')('unknown');
+ const body={p_member:'member',p_status:'inactive',p_reason:'isolated reassignment'};
+ const receipt={member_id:'member',status:'inactive',history_preserved:true};
+ assert.equal(await save(body,async sent=>{assert.deepEqual(sent,body);return receipt}),receipt);
+ for(const result of [null,{},[receipt],{...receipt,member_id:'other'},{...receipt,status:'active'},
+  {...receipt,history_preserved:false},{...receipt,history_preserved:'true'}])
+  await assert.rejects(save(body,async()=>result),{code:'employment_status_unconfirmed'});
+ for(const error of [Error('network'),Object.assign(Error('timeout'),{httpStatus:408}),Object.assign(Error('gateway'),{httpStatus:503})])
+  await assert.rejects(save(body,async()=>{throw error}),{code:'employment_status_unconfirmed'});
+ const denied=Object.assign(Error('permission'),{httpStatus:403});
+ await assert.rejects(save(body,async()=>{throw denied}),e=>e===denied);
+});

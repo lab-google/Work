@@ -7284,11 +7284,73 @@ function wfOpenLeaveCancelDecision(id,approve){
    {name:'p_approve',label:'審核決定',wide:true,html:'<input name="p_approve" type="hidden" value="'+String(approve)+'"><p>'+(approve?'同意取消原請假':'維持原已核准請假')+'</p>'}
   ],approve?'確認同意取消':'確認駁回'));
 }
+const wfEmploymentForms=new WeakMap(),wfEmploymentWrites=new WeakSet();
+const wfEmploymentUnknown='無法確認在職狀態是否已變更，請先重新載入核對原員工，不要直接重送。';
+function wfEmploymentTarget(id,targetStatus){
+ const m=(app.data?.members||[]).find(x=>x.id===id&&x.tenant_id===app.tenantId);
+ return m&&m.status!==targetStatus&&m.role!=='owner'&&!(role()==='hr'&&m.role==='hr')&&
+  ['owner','hr'].includes(role())&&['active','inactive'].includes(targetStatus)?m:null;
+}
+async function wfVerifyEmploymentWrite(body,send){
+ const uncertain=()=>Object.assign(Error(wfEmploymentUnknown),{code:'employment_status_unconfirmed'});
+ let receipt;
+ try{receipt=await send(body);}catch(error){
+  if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw uncertain();
+  throw error;
+ }
+ if(receipt?.member_id!==body.p_member||receipt?.status!==body.p_status||receipt?.history_preserved!==true)throw uncertain();
+ return receipt;
+}
+async function wfSubmitEmploymentStatus(form,submit){
+ const source=wfEmploymentForms.get(form),actor=role(),token=app.token;
+ const current=()=>source?.scope===wfWorkspaceScope()&&source.tab===app.tab&&role()===actor;
+ const origin=()=>current()&&form.isConnected&&$('overlay').querySelector('form')===form;
+ const problem=message=>{if(origin())banner(message,true);};
+ if(wfEmploymentWrites.has(form)||form.dataset.wfEmploymentUnconfirmed==='true')return;
+ if(!origin()||!token||!['employees','org'].includes(app.tab)){
+  if(form.isConnected)banner('企業或員工清單已變更，請重新開啟人員異動。',true);
+  return;
+ }
+ if(app.busy){problem('上一個操作仍在處理中，請勿重複送出');return;}
+ const fields=Object.fromEntries(new FormData(form).entries());
+ const person=wfEmploymentTarget(source.id,source.status),reason=String(fields.p_reason||'').trim();
+ if(!person||person.status!==source.prior||source.id!==fields.p_member||source.status!==fields.p_status){
+  problem('員工或在職狀態已變更，請重新開啟人員異動。');return;
+ }
+ if([...reason].length<5||[...reason].length>500){problem('請填寫 5～500 字人員異動原因。');return;}
+ const body={p_member:source.id,p_status:source.status,p_reason:reason};
+ const note=form.elements.namedItem('p_reason');
+ wfEmploymentWrites.add(form);app.busy=true;
+ if(submit)submit.disabled=true;
+ if(note)note.readOnly=true;
+ let receipt;
+ try{receipt=await wfVerifyEmploymentWrite(body,payload=>call('/rest/v1/rpc/wm_set_employment_status','POST',payload,token,false));}
+ catch(error){
+  if(error?.code==='employment_status_unconfirmed'){
+   form.dataset.wfEmploymentUnconfirmed='true';
+   if(origin()){
+    if(submit)submit.textContent='重新載入後核對';
+    form.insertAdjacentHTML('beforeend','<p class="notice" role="alert">'+esc(wfEmploymentUnknown)+'</p>');
+   }
+  }else problem(error.message||'操作失敗');
+ }finally{
+  wfEmploymentWrites.delete(form);app.busy=false;
+  if(form.isConnected&&form.dataset.wfEmploymentUnconfirmed!=='true'){
+   if(submit)submit.disabled=false;
+   if(note)note.readOnly=false;
+  }
+  if(!origin()&&app.reloadQueued){app.reloadQueued=false;await reload(true);}
+ }
+ if(!receipt||!origin())return;
+ closeModal();app.reloadQueued=false;
+ const snapshot=app.data;
+ try{await reload(true);}catch{}finally{
+  if(current()&&!$('overlay').querySelector('form'))banner(app.data!==snapshot?'在職狀態已變更，歷程已保留':'在職狀態已變更，請重新載入核對。');
+ }
+}
 function wfOpenEmploymentChange(id,targetStatus){
- const m=(app.data?.members||[]).find(x=>x.id===id);
- if(!m||m.role==='owner'||(role()==='hr'&&m.role==='hr')||
-  !['owner','hr'].includes(role())||!['active','inactive'].includes(targetStatus))
-  throw Error('沒有權限調整員工在職狀態');
+ const m=wfEmploymentTarget(id,targetStatus);
+ if(!m)throw Error('沒有權限調整員工在職狀態，或員工狀態已變更');
  openModal(targetStatus==='inactive'?'停用／離職員工':'恢復員工在職',
   modalForm('wf_employment_status',[
   {name:'p_member',label:'對象',wide:true,html:'<input name="p_member" type="hidden" value="'+esc(id)+'"><p>'+esc(m.display_name)+'</p>'},
@@ -7296,6 +7358,8 @@ function wfOpenEmploymentChange(id,targetStatus){
   {name:'p_reason',label:'人員異動原因（至少 5 字）',wide:true,html:'<textarea name="p_reason" required minlength="5" maxlength="500" rows="3"></textarea>'}
   ],targetStatus==='inactive'?'確認停用':'確認恢復')+
   '<p class="muted">如有未來已發布班表或待審申請，請先安排交接再停用。</p>');
+ const form=$('overlay').querySelector('form[data-form="wf_employment_status"]');
+ if(form)wfEmploymentForms.set(form,{scope:wfWorkspaceScope(),tab:app.tab,id,status:targetStatus,prior:m.status});
 }
 document.addEventListener('click',event=>{
  const btn=event.target.closest('[data-wf-lifecycle]');
@@ -7315,6 +7379,7 @@ $('overlay').addEventListener('submit',async event=>{
  event.preventDefault();event.stopImmediatePropagation();
  if(app.mode!=='real'||!app.token){banner('請先登入企業帳號',true);return;}
  const submit=form.querySelector('[type="submit"]');
+ if(form.dataset.form==='wf_employment_status')return await wfSubmitEmploymentStatus(form,submit);
  if(submit)submit.disabled=true;
  try{
   const fields=Object.fromEntries(new FormData(form).entries());
@@ -7325,9 +7390,6 @@ $('overlay').addEventListener('submit',async event=>{
   }else if(form.dataset.form==='wf_leave_cancel_decision'){
    await call('/rest/v1/rpc/wm_decide_leave_cancellation','POST',{
     p_cancellation:fields.p_cancellation,p_approve:fields.p_approve==='true',p_note:fields.p_note},app.token);
-  }else{
-   await call('/rest/v1/rpc/wm_set_employment_status','POST',{
-    p_member:fields.p_member,p_status:fields.p_status,p_reason:fields.p_reason},app.token);
   }
   closeModal();await reload(true);
   banner('已由資料庫確認並儲存，歷程已保留');
