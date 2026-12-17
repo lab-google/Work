@@ -7086,8 +7086,8 @@ async function wfLookupLocation(button){
  const address=form.elements.namedItem('address'),raw=address.value.trim(),hint=form.querySelector('#wfLocationLookupStatus');
  if(!raw){hint.textContent='請先輸入地點地址';address.focus();return;}
  const scope=wfWorkspaceScope(),version=form.wfLocationDraftVersion||0;
- const stillHere=()=>form.isConnected&&wfWorkspaceScope()===scope&&address.value.trim()===raw;
- const draftEdited=()=>(form.wfLocationDraftVersion||0)!==version;
+ const stillHere=()=>form.isConnected&&wfWorkspaceScope()===scope;
+ const draftEdited=()=>address.value.trim()!==raw||(form.wfLocationDraftVersion||0)!==version;
  const keepDraft='地址或座標已修改，保留目前位置。';
  button.disabled=true;hint.textContent='正在查詢門牌座標…';
  const submit=form.querySelector('[type="submit"]');submit.disabled=true;
