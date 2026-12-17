@@ -2372,6 +2372,7 @@ action=async function(name,data,submitForm=null){
  if(name==='leave_policy')wfCheckLeavePolicyEditor(data);
  if(name==='leave_grant'&&!wfLeaveGrantEditors.get($('overlay').querySelector('form[data-form="leave_grant"]'))?.(data))
   throw Error('請重新確認員工、假別和年度，並輸入本次核定總時數。');
+ if(name==='leave_grant'&&app.mode==='real')return wfSubmitLeaveGrant(data,submitForm);
  if(name==='assign_department')wfCheckMemberDepartment(data.member_id,data.department_id);
  if(name==='period_adjustment'){
   const p=wfPeriodState();
@@ -2455,9 +2456,6 @@ action=async function(name,data,submitForm=null){
     p_basis:data.yearly_basis,p_needs_balance:data.balance_required==='true',
     p_carryover:Number(data.carryover_hours),p_levels:Number(data.approval_levels),
     p_document:data.requires_document==='true',p_active:data.is_active==='true'});
-   else if(name==='leave_grant')result=await rpc('wm_grant_leave_hours',{
-    p_tenant:tenant_id,p_member:data.member_id,p_year:Number(data.year),
-    p_kind:data.leave_kind,p_hours:Number(data.hours)});
    else if(name==='attendance_scan')result=await rpc('wm_scan_attendance',{
     p_tenant:tenant_id,p_from:data.from,p_to:data.through});
    else if(name==='attendance_resolve'){
@@ -3703,6 +3701,50 @@ function showLeavePolicyForm(){
  date.addEventListener('change',update);
  retry.addEventListener('click',update);
  void update();
+}
+async function wfConfirmLeaveGrant(rpc,read,tenant,data,current){
+ const uncertain=()=>Object.assign(Error('無法確認核定額度是否已儲存。請關閉後重查原員工、假別和年度，不要直接重送。'),{code:'request_unconfirmed'});
+ const member=data.member_id,kind=data.leave_kind,year=Number(data.year),hours=Number(data.hours);
+ if(!current())return null;
+ let receipt;
+ try{receipt=await rpc('wm_grant_leave_hours',{p_tenant:tenant,p_member:member,p_year:year,p_kind:kind,p_hours:hours});}
+ catch(error){if(!current())return null;if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw uncertain();throw error;}
+ if(!current())return null;
+ const id=receipt?.id;
+ if(typeof id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)||
+   id==='00000000-0000-0000-0000-000000000000'||!Number.isFinite(receipt.hours)||receipt.hours!==hours)throw uncertain();
+ const args=new URLSearchParams({select:'id,tenant_id,member_id,year,leave_kind,hours',id:'eq.'+id,
+  tenant_id:'eq.'+tenant,member_id:'eq.'+member,year:'eq.'+year,leave_kind:'eq.'+kind,limit:'2'});
+ let rows;
+ try{rows=await read('wm_leave_entitlements',args.toString());}
+ catch{if(!current())return null;throw uncertain();}
+ if(!current())return null;
+ const row=Array.isArray(rows)&&rows.length===1?rows[0]:null;
+ if(row?.id!==id||row.tenant_id!==tenant||row.member_id!==member||row.year!==year||
+    row.leave_kind!==kind||row.hours!==hours)throw uncertain();
+ return row;
+}
+async function wfSubmitLeaveGrant(data,form){
+ const scope=wfWorkspaceScope(),tenant=app.tenantId,acting=role(),tab=app.tab,token=app.token;
+ const active=()=>scope===wfWorkspaceScope()&&app.tab===tab&&role()===acting&&['owner','hr'].includes(acting);
+ const current=()=>active()&&form?.isConnected&&$('overlay').querySelector('form[data-form="leave_grant"]')===form;
+ if(!token||!tenant||!current())throw Error('企業或權限已變更，請重新開啟額度核定表單');
+ const fields=['member_id','leave_kind','year','hours'].map(name=>form.elements.namedItem(name));
+ if(fields.some(field=>!field))throw Error('額度核定表單不完整，請重新開啟');
+ const disabled=fields.map(field=>field.disabled);
+ fields.forEach(field=>{field.disabled=true;});app.busy=true;
+ let result;
+ try{result=await wfConfirmLeaveGrant((fn,payload)=>call('/rest/v1/rpc/'+fn,'POST',payload,token,false),query,tenant,data,current);}
+ finally{
+  app.busy=false;fields.forEach((field,i)=>{field.disabled=disabled[i];});
+  if(!current()&&app.reloadQueued){app.reloadQueued=false;await reload(true);}
+ }
+ if(!result||!current())return;
+ closeModal();app.reloadQueued=false;
+ try{await reload(true);}
+ catch{if(active()&&!$('overlay').querySelector('form'))banner('假期額度已核定，但清單未更新；請重新整理核對。',true);return result;}
+ if(active()&&!$('overlay').querySelector('form'))banner('員工假期額度已核定');
+ return result;
 }
 const wfLeaveGrantEditors=new WeakMap();
 function showLeaveGrantForm(){
