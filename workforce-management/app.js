@@ -2467,8 +2467,7 @@ action=async function(name,data,submitForm=null){
     if(result?.saved!==true)throw Error('無法確認出勤規則已儲存。請先重新查詢目前規則，再決定是否重送。');
    }
    else if(name==='swap_create')result=await rpc('wm_create_swap',{p_source:data.source_shift_id,p_target:data.target_shift_id,p_reason:data.reason||''});
-   else if(name==='swap_accept')result=await rpc('wm_consent_swap',{p_request:data.id,p_accepted:data.accepted===true});
-   else if(name==='swap_review')result=await rpc('wm_review_swap',{p_request:data.id,p_approved:data.approved===true});
+   else if(name==='swap_accept'||name==='swap_review')result=await wfConfirmSwapDecision(rpc,name,data);
    else if(name==='shift_move'){
     result=await call('/rest/v1/rpc/wm_move_shift','POST',{p_tenant:tenant_id,p_shift:data.id,p_start:data.starts_at},app.token,false);
     if(result?.id!==data.id||Date.parse(result?.starts_at)!==Date.parse(data.starts_at)||
@@ -2523,6 +2522,23 @@ action=async function(name,data,submitForm=null){
   throw e;
  }
 };
+async function wfConfirmSwapDecision(rpc,name,data){
+ const consent=name==='swap_accept',field=consent?'accepted':'approved';
+ const decision=data[field];
+ if(typeof data.id!=='string'||!data.id.trim()||typeof decision!=='boolean')
+  throw Error('無法辨識這筆換班決定。');
+ const uncertain=()=>Error('無法確認換班決定已儲存。請先重新查詢原申請，不要直接重送。');
+ let receipt;
+ try{
+  receipt=await rpc(consent?'wm_consent_swap':'wm_review_swap',
+   {p_request:data.id,['p_'+field]:decision});
+ }catch(error){
+  if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw uncertain();
+  throw error;
+ }
+ if(receipt?.id!==data.id||receipt[field]!==decision)throw uncertain();
+ return receipt;
+}
 async function wfCloseAttendanceCase(rpc,id,note){
  const uncertain=()=>Error('無法確認出勤異常已結案。請先重新查詢原案件，不要直接重送。');
  let result;
