@@ -2259,13 +2259,19 @@ function wfPeriodState(){
 let wfPeriodExportFlight=null;
 async function wfExportPeriodAdjustments(){
  const initial=wfPeriodState(),month=app.monthSelected;
+ if(wfPeriodExportFlight===initial)return;
  if(app.tab!=='periods'||app.mode!=='real'||initial.kind!=='closed'||!Array.isArray(initial.adjustments))
   throw Error('無法確認完整月結更正，未下載');
- if(wfPeriodExportFlight===initial)throw Error('正在準備更正 CSV');
  wfPeriodRequest=null;
  const status=wfPeriodState();
  wfPeriodExportFlight=status;
- try{await status.done;}finally{if(wfPeriodExportFlight===status)wfPeriodExportFlight=null;}
+ render();
+ try{await status.done;}finally{
+  if(wfPeriodExportFlight===status){
+   wfPeriodExportFlight=null;
+   if(app.tab==='periods'&&wfPeriodRequest===status)render();
+  }
+ }
  if(app.tab!=='periods'||wfPeriodRequest!==status||wfPeriodState()!==status||status.kind!=='closed'||
   status.closure.id!==initial.closure.id||!Array.isArray(status.adjustments))
   throw Error('月結資料或範圍已變更，未下載');
@@ -2317,6 +2323,7 @@ function showPeriods(){
   previewState?.kind==='error'?(closure?'試算失敗。下方仍為既有月結快照。':'試算失敗。前次試算已撤下，請重試。'):'';
  $('appContent').innerHTML=panel('月度工時與假勤彙整',tool+
  (previewNotice?'<p class="muted" role="status">'+previewNotice+'</p>':'')+
+ (wfPeriodExportFlight===period?'<p class="muted" role="status">正在準備月結更正 CSV…</p>':'')+
  '<div class="notice warning">這是以打卡事件配對和班表計算的行政試算；未涵蓋全部法定工時、補休及薪資規則，不可直接用來發放薪資。</div>'+
  (closure?'<p><span class="chip approved">已鎖定</span>　'+esc(taiStamp(closure.closed_at))+'，已鎖定紀錄不會被覆寫。</p>':'<p class="muted" role="status">'+esc({open:'目前未月結；請先試算並處理異常。',loading:'正在確認所選月份的月結狀態…',
   forbidden:'此角色無權查看月結狀態；試算不是月結紀錄。',invalid:'請選擇有效月份。',error:'無法確認月結狀態；請重試。'}[period.kind])+
@@ -2326,7 +2333,7 @@ function showPeriods(){
   '<p class="muted">無法取得完整更正資料，未開放匯出或新增。請重新查詢。</p><button class="btn" data-action="monthReadRetry">重試月結查詢</button>':
   table([app.mode==='demo'?'員工':'員工編號','調整','原因','時間'],adjust),
   period.adjustments===null?'':'<button class="btn small" data-action="newAdjustment" data-id="'+esc(closure.id)+'">＋ 新增調整單</button>'+
-  (app.mode==='real'?'<button class="btn small" data-action="monthAdjustmentExport">匯出月結更正 CSV</button><p class="muted">CSV 僅含月份、員工編號、調整分鐘及時間，不含原因或操作者。</p>':'')):'');
+  (app.mode==='real'?'<button class="btn small" data-action="monthAdjustmentExport" ' +(wfPeriodExportFlight===period?'disabled':'')+'>匯出月結更正 CSV</button><p class="muted">CSV 僅含月份、員工編號、調整分鐘及時間，不含原因或操作者。</p>':'')):'');
 }
 const extraNames=new Set(['department','template','requirement','availability','branch_gps',
  'assign_department','employee_status','withdraw','notify_read','month_report',

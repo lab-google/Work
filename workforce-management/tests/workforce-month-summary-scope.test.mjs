@@ -231,6 +231,20 @@ test('closed adjustment CSV reads fresh complete data, retains signed numeric mi
  assert.doesNotMatch(f.downloads[0],/internal reason|a1|Owner Snapshot/);
  assert.equal(f.reads.filter(r=>r[0]==='wm_period_closures').length,2);
 });
+test('adjustment export announces the refresh and coalesces repeat activation',async()=>{
+ let finish,start,count=0;
+ const started=new Promise(r=>{start=r;}),wait=new Promise(r=>{finish=r;});
+ const f=locked(fixture({adjustments:[adjustment],adjustRead:async()=>{if(++count>1){start();await wait;}}}));
+ await f.settled();
+ const flight=f.env.wfExportPeriodAdjustments();
+ await started;
+ assert.match(f.page.innerHTML,/正在準備月結更正 CSV/);
+ await f.env.wfExportPeriodAdjustments();
+ assert.equal(f.downloads.length,0);
+ finish();await flight;
+ assert.equal(f.downloads.length,1);
+ assert.doesNotMatch(f.page.innerHTML,/正在準備月結更正 CSV/);
+});
 test('failed or stale adjustment lookup cannot offer a partial download',async()=>{
  const missing=locked(fixture({adjustRead:async()=>{throw Error('pagination cap');}}));await missing.settled();
  assert.match(missing.page.innerHTML,/無法取得完整更正資料/);assert.doesNotMatch(missing.page.innerHTML,/monthAdjustmentExport|newAdjustment/);
