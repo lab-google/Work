@@ -3997,9 +3997,9 @@ function wfAttendanceCaseItems(period=wfTrialAttendanceCasePeriod()){
   return shift?.member_id===row.member_id&&shift?.tenant_id===row.tenant_id&&Number.isFinite(at)&&at>=begin&&at<end;
  });
 }
-async function wfLoadAttendanceCases(){
+async function wfLoadAttendanceCases(manual=false){
  if(app.mode!=='real'||app.tab!=='anomalies'||!app.user?.id||!app.token||!app.tenantId||!app.data)return;
- if(wfAttendanceResult()?.loading)return;
+ if(wfAttendanceResult()?.loading||(manual&&!manager()))return;
  const result={key:wfAttendanceCaseKey(),data:app.data,rows:null,error:null,loading:true};
  wfAttendanceCaseSearch=result;
  const tenant=app.tenantId,user=app.user.id,acting=role();
@@ -4011,7 +4011,7 @@ async function wfLoadAttendanceCases(){
   const {begin,end}=wfAttendanceCaseDates(from,through);
   const own=await wfVerifyScopedScheduleRole(tenant,user,acting,check,'出勤異常');
   check();
-  const scan=await call('/rest/v1/rpc/wm_refresh_attendance','POST',{p_tenant:tenant,p_from:from,p_to:through},app.token);check();
+  const scan=await call('/rest/v1/rpc/wm_refresh_attendance','POST',{p_tenant:tenant,p_from:from,p_to:through},app.token,false);check();
   if(scan?.from!==from||scan.through!==through||
     !Number.isSafeInteger(scan.checked_shifts)||scan.checked_shifts<0||
     !Number.isSafeInteger(scan.created_anomalies)||scan.created_anomalies<0)
@@ -4033,6 +4033,7 @@ async function wfLoadAttendanceCases(){
   const confirmed=await wfVerifyScopedScheduleRole(tenant,user,acting,check,'出勤異常');
   if(confirmed.id!==own.id)throw Error('出勤異常查閱身分已變更，請重新查詢');
   result.rows=rows.sort((a,b)=>Date.parse(b.expected_at)-Date.parse(a.expected_at)||a.id.localeCompare(b.id));
+  if(manual)banner('已完成 '+scan.checked_shifts+' 個班別檢查，新增 '+scan.created_anomalies+' 件異常');
  }catch(err){if(current())result.error=err.message;}
  finally{result.loading=false;}
  if(current())render();
@@ -4248,13 +4249,7 @@ document.addEventListener('click',async e=>{
  try{
   if(b.dataset.extra==='scanAttendance'){
    if(!manager())throw Error('只有主管可掃描出勤異常');
-   const from=app.anomalyFrom,through=app.anomalyThrough,key=wfAttendanceCaseKey();
-   wfAttendanceCaseDates(from,through);
-   const result=await action('attendance_scan',{from,through});
-   if(key!==wfAttendanceCaseKey())return;
-   if(app.mode==='real')await wfLoadAttendanceCases();
-   if(key!==wfAttendanceCaseKey())return;
-   banner('已完成 '+(result?.checked_shifts??0)+' 個班別檢查，新增 '+(result?.created_anomalies??0)+' 件異常');
+   await wfLoadAttendanceCases(true);
   }
   else if(b.dataset.extra==='lookupAttendance')await wfLoadAttendanceCases();
   else if(b.dataset.extra==='anomalyManageView'&&manager()){app.anomalyManagement=true;wfAttendanceCaseSearch=null;render();}

@@ -112,16 +112,13 @@ test('every other create button opens a form',async()=>{
  }
 });
 
-test('header scan button dispatches a backend action rather than remaining inert',async()=>{
+test('header scan uses one shared refresh and never sends the old separate scan',async()=>{
  const h=createHarness();
  h.app.tab='anomalies';
  vm.runInContext('render()',h.context);
- vm.runInContext('window.calls=[];action=async(name,payload)=>{window.calls.push([name,payload]);return {checked_shifts:1,created_anomalies:0}}',h.context);
- assert.match(h.node('pageActions').innerHTML,/data-extra="scanAttendance"/);
+ vm.runInContext('window.calls=[];action=async()=>{throw Error("unexpected separate scan")};wfLoadAttendanceCases=async(manual)=>{window.calls.push(manual)}',h.context);
  await h.dispatch('data-extra','scanAttendance');
- const calls=vm.runInContext('window.calls',h.context);
- assert.equal(calls.length,1);
- assert.equal(calls[0][0],'attendance_scan');
+ assert.equal(vm.runInContext('JSON.stringify(window.calls)',h.context),'[true]');
 });
 
 test('all emitted action names are handled and all click listeners cover both containers',()=>{
