@@ -4103,9 +4103,10 @@ async function wfSubmitAnomalyExplanation(data,form){
  if(!receipt||!origin())return;
  closeModal();wfAttendanceCaseSearch=null;wfAttendanceCaseForm=null;
  app.reloadQueued=false;
- try{await reload(true);}finally{
-  if(source.scope===wfAttendanceCaseKey()&&!$('overlay').querySelector('form'))banner('異常說明已送出');
- }
+ let refreshed=true;
+ try{await reload(true);}catch{refreshed=false;}
+ if(source.scope===wfAttendanceCaseKey()&&!$('overlay').querySelector('form'))
+  banner(refreshed?'異常說明已送出':'異常說明已送出，清單未更新。請重新查詢，不用重送。');
  return receipt;
 }
 function showAnomalyExplanation(id){
