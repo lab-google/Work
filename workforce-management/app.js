@@ -7632,9 +7632,14 @@ async function wfLoadPendingAvailability(){
    rows=await wfHistoryPages('wm_availability',columns,q.toString(),count,async(table,params)=>{check();const result=await query(table,params);check();return result;});
    finalCount=await call(countUrl,'HEAD',null,app.token);check();
   }
+  const ids=new Set();
   if(finalCount!==count||rows.some(r=>{
+   if(!r||typeof r.id!=='string'||typeof r.available!=='boolean')return true;
+   const id=r.id.toLowerCase();
+   if(ids.has(id))return true;
+   ids.add(id);
    const start=Date.parse(r.starts_at),endAt=Date.parse(r.ends_at);
-   return !/^[a-f0-9-]{36}$/i.test(r.id||'')||r.status!=='pending'||!wfPendingAllowed(r,own)||
+   return !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(r.id)||r.status!=='pending'||!wfPendingAllowed(r,own)||
     !r.member||r.member.id!==r.member_id||r.member.tenant_id!==tenant||r.member.status!=='active'||
     !Number.isFinite(start)||!Number.isFinite(endAt)||endAt<=start||start>=Date.parse(end)||endAt<=Date.parse(begin);
   }))throw Error('待審時段資料或查閱範圍已變更，請重新查詢');
