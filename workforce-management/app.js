@@ -6771,9 +6771,30 @@ async function wfOrgAdvancedClick(b){
  }else if(name==='importOrg'){
   openModal('批次匯入組織',modalForm('wf_org_import',[{name:'file',label:'組織 JSON 檔',wide:true,html:'<input type="file" name="file" accept=".json,application/json">'},{name:'payload',label:'或貼上 JSON',wide:true,html:'<textarea name="payload" rows="5" placeholder="可先匯出本企業的組織 JSON 作為範本"></textarea>'},wfOrgEffectiveField()],'驗證與預覽')+'<div id="wfOrgImportResult"></div><p class="muted">只新增／修改檔案中列出的組織單位及既有員工設定，不刪除未列出的資料。</p>');
  }else{
+  if(b.disabled)return true;
   if(!confirm(name==='revokeDelegate'?'確定撤銷代理權限？':'確定取消預定異動？'))return true;
   if(app.mode==='demo'){const d=wfTrialRead(),row=(name==='revokeDelegate'?d.orgDelegations:d.orgPlans)?.find(x=>x.id===b.dataset.id);if(!row)throw Error('找不到紀錄');if(name==='revokeDelegate')row.revoked_at=new Date().toISOString();else row.status='cancelled';wfTrialPersist(d);}
-  else await call('/rest/v1/rpc/'+(name==='revokeDelegate'?'wm_org_revoke_delegation':'wm_org_cancel_plan'),'POST',{p_tenant:app.tenantId,p_id:b.dataset.id},app.token);
+  else{
+   const scope=wfWorkspaceScope(),actor=role(),tenant=app.tenantId,token=app.token,id=b.dataset.id;
+   const current=()=>scope===wfWorkspaceScope()&&actor===role()&&app.tab==='org'&&wfOrgCanEdit()&&!wfIsEmployeeTrial();
+   if(!current()||!b.isConnected||!tenant||!token||!id||b.disabled)return true;
+   const revoke=name==='revokeDelegate',key=revoke?'revoked':'cancelled';
+   const unconfirmed=()=>Error('無法確認處理結果，請重新載入核對，不要重複送出。');
+   let confirmed=false,uncertain=false;
+   b.disabled=true;
+   try{
+    const receipt=await call('/rest/v1/rpc/'+(revoke?'wm_org_revoke_delegation':'wm_org_cancel_plan'),'POST',{p_tenant:tenant,p_id:id},token,false);
+    if(receipt?.[key]!==true){uncertain=true;throw unconfirmed();}
+    confirmed=true;
+    if(current()&&b.isConnected)await reload(true);
+   }catch(error){
+    if(!confirmed&&(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500))uncertain=true;
+    if(current()&&b.isConnected)throw uncertain?unconfirmed():error;
+   }finally{
+    if(!confirmed&&!uncertain)b.disabled=false;
+   }
+   return true;
+  }
   await reload(true);
  }
  return true;
