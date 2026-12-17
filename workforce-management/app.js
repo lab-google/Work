@@ -2129,8 +2129,14 @@ async function wfMarkInboxRead(id){
     visible[0].recipient_member_id!==own.id||visible[0].read_at!==null)throw Error('無法確認已讀，請重新查詢');
   const result=await call('/rest/v1/rpc/wm_mark_notification_read','POST',{p_id:id},app.token);check();
   if(result!==true)throw Error('無法確認已讀，請重新查詢');
+  // A confirmed write and the following read are independent outcomes.
   if(page)await wfLoadUnreadInbox('refresh');else await reload(true);
-  if(scopeCurrent())banner('已標記已讀');
+  if(!scopeCurrent())return;
+  const refreshed=wfUnreadPage();
+  const synced=page?Array.isArray(refreshed?.rows)&&!refreshed.rows.some(n=>n.id===id):
+   app.data!==data&&!wfInboxRows().some(n=>n.id===id&&!n.read_at);
+  if(synced)banner('已標記已讀');
+  else banner('已標記已讀，但清單尚未更新。請重新查詢通知。',true);
  }catch(error){if(scopeCurrent())banner(error.message,true);}
  finally{if(wfInboxMark===pending){wfInboxMark=null;if(key===wfInboxScope()&&app.data===data)render();}}
 }
