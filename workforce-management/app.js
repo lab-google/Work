@@ -7390,20 +7390,46 @@ $('overlay').addEventListener('submit',async event=>{
  if(app.mode!=='real'||!app.token){banner('請先登入企業帳號',true);return;}
  const submit=form.querySelector('[type="submit"]');
  if(form.dataset.form==='wf_employment_status')return await wfSubmitEmploymentStatus(form,submit);
+ if(form.dataset.leaveCancelWrite)return;
  if(submit)submit.disabled=true;
+ const scope=wfWorkspaceScope(),current=()=>scope===wfWorkspaceScope()&&form.isConnected;
+ let sent=false;
  try{
   const fields=Object.fromEntries(new FormData(form).entries());
-  if(form.dataset.form==='wf_leave_cancel'){
+  const request=form.dataset.form==='wf_leave_cancel';
+  let receipt,expected;
+  if(request){
    wfAssertOwnLeaveChange(fields.p_request,'cancel');
-   await call('/rest/v1/rpc/wm_request_leave_cancellation','POST',{
-    p_request:fields.p_request,p_reason:fields.p_reason},app.token);
-  }else if(form.dataset.form==='wf_leave_cancel_decision'){
-   await call('/rest/v1/rpc/wm_decide_leave_cancellation','POST',{
-    p_cancellation:fields.p_cancellation,p_approve:fields.p_approve==='true',p_note:fields.p_note},app.token);
+   const reason=String(fields.p_reason||'').trim();
+   if(reason.length<3||reason.length>500)throw Error('取消原因須為 3 至 500 字');
+   expected={request_id:fields.p_request,status:'pending'};
+   sent=true;
+   form.dataset.leaveCancelWrite='pending';
+   receipt=await call('/rest/v1/rpc/wm_request_leave_cancellation','POST',{
+    p_request:fields.p_request,p_reason:reason},app.token);
+  }else{
+   const item=(app.data?.leaveCancellations||[]).find(x=>x.id===fields.p_cancellation&&x.status==='pending');
+   if(!item?.request_id||!wfCanReview(item.member_id,'leave_cancellation'))throw Error('取消申請已變更或無權審核');
+   if(!['true','false'].includes(fields.p_approve))throw Error('無效的審核決定');
+   const approve=fields.p_approve==='true';
+   expected={id:item.id,request_id:item.request_id,status:approve?'approved':'rejected',
+    original_status:approve?'cancelled':'approved'};
+   sent=true;
+   form.dataset.leaveCancelWrite='pending';
+   receipt=await call('/rest/v1/rpc/wm_decide_leave_cancellation','POST',{
+    p_cancellation:item.id,p_approve:approve,p_note:fields.p_note},app.token);
   }
-  closeModal();await reload(true);
-  banner('已由資料庫確認並儲存，歷程已保留');
- }catch(err){banner(err.message||'操作失敗',true);if(submit)submit.disabled=false;}
+  if(!current())return;
+  if(typeof receipt?.id!=='string'||!receipt.id.trim()||
+     !Object.entries(expected).every(([key,value])=>receipt[key]===value))throw Error('取消申請回覆不符');
+  closeModal();
+  try{await reload(true);}catch{}
+  if(scope===wfWorkspaceScope()&&!$('overlay').querySelector('form'))banner(request?'取消申請已送出，原請假仍為已核准':'取消申請審核已儲存');
+ }catch(err){
+  if(!current())return;
+  if(sent){banner('無法確認取消申請結果，請重新載入原申請核對，不要直接重送。',true);return;}
+  banner(err.message||'操作失敗',true);if(submit)submit.disabled=false;
+ }
 },true);
 
 

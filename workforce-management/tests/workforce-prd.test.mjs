@@ -664,7 +664,7 @@ test('employee leave cancellation and amendment share a scoped pending check',()
  assert.equal(ctx.wfEligibleOwnLeaveChange(request,member.id,'cancel',Date.parse(later)),false);
  app.tenantId='other';
  assert.throws(()=>ctx.wfAssertOwnLeaveChange(request.id,'amend'),/本人/);
- assert.match(src,/wfAssertOwnLeaveChange\(fields.p_request,'cancel'\);\s*await call\('\/rest\/v1\/rpc\/wm_request_leave_cancellation'/);
+ assert.match(src,/wfAssertOwnLeaveChange\(fields.p_request,'cancel'\);[^]*?receipt=await call\('\/rest\/v1\/rpc\/wm_request_leave_cancellation'/);
  assert.match(src,/wfAssertOwnLeaveChange\(values.p_request,'amend'\);[^]*?await call\('\/rest\/v1\/rpc\/wm_request_leave_amendment'/);
 });
 
