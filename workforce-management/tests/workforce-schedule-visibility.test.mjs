@@ -20,8 +20,8 @@ test('primary and secondary memberships both qualify; exact target unit does not
 test('report chain and superior selection do not depend on actor unit',()=>{assert.deepEqual(ids('lead',[rule({actor_member:'lead',scopes:['superior']})]),['lead','matrix','one','owner','two']);});
 
 function editor(reply, {confirm=true}={}){
- let listener,release;
- const flight=new Promise(r=>{release=r});
+ let listener,release,reject;
+ const flight=new Promise((r,j)=>{release=r;reject=j});
  const draft=[rule({actor_member:'one',scopes:['self']})];
  const state={config:{revision:4,rules:[],enabled:true},draft:[],preview:[],busy:false};
  const app={tab:'org',mode:'real',tenantId:'TENANT-A',token:'test'};
@@ -36,7 +36,7 @@ function editor(reply, {confirm=true}={}){
  vm.runInContext(grab('function wfVisibilityCanonical','function wfVisibilityReadDraft')+
   grab('function wfVisibilityValidate','function wfOrgScheduleSettings'),ctx);
  const save=()=>listener({target:{closest:()=>({dataset:{wfVis:'save'}})}});
- return {ctx,save,app,messages,requests,state,frames,draft,release:()=>release(reply??null)};
+ return {ctx,save,app,messages,requests,state,frames,draft,release:()=>release(reply??null),fail:()=>reject(Error("offline"))};
 }
 test('visibility editor locks every rule field during save and accepts only the next exact revision',async()=>{
  const ruleSet=[rule({actor_member:'one',scopes:['self']})];
@@ -65,6 +65,23 @@ test('visibility save reply from original workspace cannot update the new screen
  const f=editor({enabled:true,rules:[rule({actor_member:'one',scopes:['self']})],revision:5});
  const writing=f.save();f.app.tenantId='TENANT-B';f.release();await writing;
  assert.equal(f.state.config.revision,4);
+ assert.equal(f.messages.length,0);
+ assert.deepEqual(f.frames,[true]);
+});
+test('transport failure locks the original visibility draft without retrying the write',async()=>{
+ const f=editor(null);
+ const writing=f.save();f.fail();await writing;
+ assert.equal(f.requests[0][4],false);
+ assert.equal(f.state.saveUncertain,true);
+ assert.equal(f.state.draft,f.draft);
+ assert.equal(f.state.config.revision,4);
+ await f.save();
+ assert.equal(f.requests.length,1);
+});
+test('transport failure after scope change does not surface old write state',async()=>{
+ const f=editor(null);
+ const writing=f.save();f.app.tenantId='TENANT-B';f.fail();await writing;
+ assert.equal(f.state.saveUncertain,undefined);
  assert.equal(f.messages.length,0);
  assert.deepEqual(f.frames,[true]);
 });

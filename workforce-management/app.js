@@ -6554,7 +6554,13 @@ document.addEventListener('click',async e=>{
    }else{
     if(!Number.isSafeInteger(revision)||revision<0||revision>=Number.MAX_SAFE_INTEGER)
      throw Error('無法確認設定版本，請重新載入');
-    const reply=await call('/rest/v1/rpc/wm_save_schedule_visibility','POST',{p_tenant:app.tenantId,p_rules:rules,p_revision:revision},app.token);
+    let reply;
+    try{
+     reply=await call('/rest/v1/rpc/wm_save_schedule_visibility','POST',{p_tenant:app.tenantId,p_rules:rules,p_revision:revision},app.token,false);
+    }catch{
+     if(current()){st.saveUncertain=true;st.preview=null;}
+     return;
+    }
     if(!current())return;
     if(reply?.enabled!==true||reply.revision!==revision+1||!Array.isArray(reply.rules)||
        wfVisibilityCanonical(reply.rules)!==wfVisibilityCanonical(rules)){
