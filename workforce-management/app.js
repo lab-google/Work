@@ -542,6 +542,19 @@ async function wfSendOwnRequest(form,data,tenant,scope,send){
  }
  return receipt;
 }
+async function wfSaveBreakPunchRule(enabled,tenant,send){
+ if(typeof enabled!=='boolean')throw Error('請選擇是否啟用休息打卡');
+ const uncertain=()=>Object.assign(Error('無法確認休息打卡設定是否已儲存，請重新載入核對，不要直接重送。'),
+  {code:'break_punch_rule_unconfirmed'});
+ let receipt;
+ try{receipt=await send({p_tenant:tenant,p_enabled:enabled});}
+ catch(error){
+  if(!Number.isInteger(error?.httpStatus)||error.httpStatus===408||error.httpStatus>=500)throw uncertain();
+  throw error;
+ }
+ if(receipt?.enabled!==enabled)throw uncertain();
+ return receipt;
+}
 async function action(name,data,form){
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
  app.busy=true;
@@ -558,7 +571,29 @@ async function action(name,data,form){
    else if(name==='org_levels')result=await call('/rest/v1/rpc/wm_save_org_levels','POST',{p_tenant:tenant_id,p_levels:data.levels,p_target:data.target},app.token);
    else if(name==='org_schedule_scope')result=await call('/rest/v1/rpc/wm_set_org_schedule_scope','POST',{p_tenant:tenant_id,p_scope:data.scope},app.token);
    else if(name==='org_department_parent')result=await call('/rest/v1/rpc/wm_set_department_parent','POST',{p_tenant:tenant_id,p_department:data.department,p_parent:data.parent||null},app.token);
-   else if(name==='break_punch_rule')result=await call('/rest/v1/rpc/wm_set_break_punch_enabled','POST',{p_tenant:tenant_id,p_enabled:data.enabled===true},app.token);
+   else if(name==='break_punch_rule'){
+    const scope=wfWorkspaceScope(),tab=app.tab,snapshot=app.data,actor=role(),token=app.token;
+    const current=()=>wfWorkspaceScope()===scope&&app.tab===tab&&role()===actor;
+    if(tab!=='settings'||!['owner','hr'].includes(actor))throw Error('只有企業負責人或人資可以設定休息打卡');
+    try{result=await wfSaveBreakPunchRule(data.enabled,tenant_id,body=>
+     call('/rest/v1/rpc/wm_set_break_punch_enabled','POST',body,token,false));}
+    catch(error){
+     if(current())throw error;
+     app.busy=false;
+     if(app.reloadQueued){app.reloadQueued=false;await reload(true);}
+     return;
+    }
+    app.busy=false;
+    if(!current()){
+     if(app.reloadQueued){app.reloadQueued=false;await reload(true);}
+     return result;
+    }
+    app.reloadQueued=false;
+    try{await reload(true);}finally{
+     if(current())banner(app.data!==snapshot?'休息打卡設定已儲存':'休息打卡設定已儲存，但無法重新載入，請更新頁面核對。');
+    }
+    return result;
+   }
    else if(name==='shift')result=await call('/rest/v1/wm_shifts','POST',{tenant_id,member_id:data.member_id,branch_id:data.branch_id,starts_at:data.starts_at,ends_at:data.ends_at,status:data.status||'published',notes:data.notes||'',created_by:app.user.id},app.token);
    else if(name==='shift_status')return await wfRunSingleShiftStatus(data,tenant_id);
    else if(name==='request'){
@@ -1996,7 +2031,13 @@ document.addEventListener('click',async e=>{
  if(!(app.mode==='demo'&&!wfIsEmployeeTrial()||['owner','hr'].includes(role())))return;
  const input=$('wfBreakPunchEnabled');if(!input||b.disabled)return;
  const enabled=input.checked;b.disabled=true;input.disabled=true;
- try{await action('break_punch_rule',{enabled});}catch{}finally{if(b.isConnected){b.disabled=false;input.disabled=false;}}
+ try{await action('break_punch_rule',{enabled});}
+ catch(error){
+  if(b.isConnected&&error?.code==='break_punch_rule_unconfirmed'){
+   b.dataset.unconfirmed='true';
+   b.textContent='請重新載入後核對';
+  }
+ }finally{if(b.isConnected&&b.dataset.unconfirmed!=='true'){b.disabled=false;input.disabled=false;}}
 });
 window.addEventListener('storage',e=>{if(e.key===wfTrialKey&&app.mode==='demo')void reload(true);});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&app.mode==='real'&&app.tab==='punch'&&app.token&&!app.busy)void reload(true);});

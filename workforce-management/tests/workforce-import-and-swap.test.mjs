@@ -981,3 +981,23 @@ test('recent availability filters to active own scope before limit, preserves st
  assert.doesNotMatch(html,/DO NOT DISPLAY|待審時段處理/);
  assert.match(app,/order=starts_at.desc,id.desc&limit=200/);
 });
+
+test('company rest punch toggle requires exactly the requested boolean acknowledgment',async()=>{
+ const start=app.indexOf('async function wfSaveBreakPunchRule('),end=app.indexOf('async function action(',start);
+ const save=new Function(app.slice(start,end)+';return wfSaveBreakPunchRule;')();
+ for(const wanted of [false,true]){
+  const accepted=await save(wanted,'org',body=>{
+   assert.deepEqual(body,{p_tenant:'org',p_enabled:wanted});return {enabled:wanted};
+  });
+  assert.deepEqual(accepted,{enabled:wanted});
+  for(const receipt of [null,{},[],{enabled:!wanted},{enabled:String(wanted)}]){
+   let sends=0;
+   await assert.rejects(save(wanted,'org',()=>{sends++;return receipt;}),{code:'break_punch_rule_unconfirmed'});
+   assert.equal(sends,1);
+  }
+ }
+ await assert.rejects(save('false','org',()=>assert.fail('invalid setting was sent')),/請選擇/);
+ await assert.rejects(save(true,'org',()=>{throw new TypeError('offline');}),{code:'break_punch_rule_unconfirmed'});
+ await assert.rejects(save(true,'org',()=>{throw Object.assign(Error('forbidden'),{httpStatus:403});}),/forbidden/);
+ assert.match(app,/wm_set_break_punch_enabled','POST',body,token,false/);
+});
