@@ -7812,10 +7812,14 @@ async function wfSavePendingAvailability(item,decision,note,queue){
     Date.parse(r.starts_at)!==Date.parse(item.starts_at)||Date.parse(r.ends_at)!==Date.parse(item.ends_at)||
     r.available!==item.available)throw Error('此時段已處理或有變動，請重新查詢');
   const isWithdraw=want==='withdrawn';
-  const result=await call('/rest/v1/rpc/'+(isWithdraw?'wm_withdraw_availability':'wm_review_availability'),'POST',
-   isWithdraw?{p_availability:item.id}:{p_availability:item.id,p_approved:want==='approved',p_note:note},app.token);
+  const unconfirmed=()=>Error('無法確認待審時段處理結果，請先重新查詢，勿直接重送');
+  let result;
+  try{
+   result=await call('/rest/v1/rpc/'+(isWithdraw?'wm_withdraw_availability':'wm_review_availability'),'POST',
+    isWithdraw?{p_availability:item.id}:{p_availability:item.id,p_approved:want==='approved',p_note:note},app.token);
+  }catch{throw unconfirmed();}
   check();
-  if(result?.id!==item.id||result?.status!==want)throw Error('無法確認待審時段處理結果，請重新查詢');
+  if(result?.id!==item.id||result?.status!==want)throw unconfirmed();
   if(!isWithdraw)closeModal();
   await reload(true);
   if(!current())return;
