@@ -6930,10 +6930,20 @@ document.addEventListener('click',async event=>{
   else if(b.dataset.org==='grantUnit')wfOrgGrantUnit(b.dataset.id);
   else if(b.dataset.org==='deleteUnit'){wfOrgDeleteModal(b.dataset.id);}
   else if(b.dataset.org==='copyInvite'){
-   const field=$('orgInviteLink');if(!field)return;
-   if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(field.value);
-   else{field.select();document.execCommand('copy');}
-   banner('專屬邀請連結已複製');
+   const field=$('orgInviteLink');if(!field||b.disabled)return;
+   const value=field.value,workspace=wfWorkspaceScope();
+   const stillCurrent=()=>b.isConnected&&field.isConnected&&field.value===value&&workspace===wfWorkspaceScope();
+   b.disabled=true;
+   try{
+    let copied=false;
+    try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(value);copied=true;}}catch{}
+    if(!stillCurrent())return;
+    if(!copied){
+     field.focus();field.select();
+     try{copied=document.execCommand('copy')===true;}catch{}
+    }
+    banner(copied?'專屬邀請連結已複製':'無法自動複製，請手動複製已選取的邀請連結',!copied);
+   }finally{b.disabled=false;}
   }
   else if(b.dataset.org==='orgTab')setTab('org');
  }catch(error){banner(error.message,true);}
