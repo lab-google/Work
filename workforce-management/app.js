@@ -8768,10 +8768,14 @@ function wfSharedScheduleReceipt(data,week,view,ownMemberId){
  }else if(view!=='org'||!Number.isInteger(data?.scope)||data.scope < -1)return false;
  if(typeof data?.label!=='string'||!data.label.trim()||!Array.isArray(data.rows))return false;
  const from=Date.parse(week+'T00:00:00+08:00'),to=Date.parse(dayAdd(week,7)+'T00:00:00+08:00');
+ const instant=value=>{
+  const match=/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
+  return match&&dayAdd(match[1],0)===match[1]?Date.parse(value):NaN;
+ };
  return data.rows.every(s=>{
   if(typeof s?.member_id!=='string'||!s.member_id.trim()||typeof s.name!=='string'||
      typeof s.starts_at!=='string'||typeof s.ends_at!=='string'||(view==='mine'&&s.member_id!==ownMemberId))return false;
-  const start=Date.parse(s.starts_at),end=Date.parse(s.ends_at);
+  const start=instant(s.starts_at),end=instant(s.ends_at);
   return start<end&&start<to&&end>from;
  });
 }

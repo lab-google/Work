@@ -46,3 +46,9 @@ test('same-week wrong-view responses never enter my schedule, even if structural
  assert.equal(valid({label,scope:-2,rows:[]},week,'mine','employee'),true);
  assert.equal(valid({label,scope:-1,rows:[row]},week,'org'),true);
 });
+
+test('shared schedule rejects timestamps that depend on browser timezone or roll into a different calendar day',()=>{
+ for(const invalid of ['2026-12-14T09:00:00','2026-12-14','2026-12-13T24:00:00+08:00'])
+  assert.equal(valid({label,scope,rows:[{...row,starts_at:invalid,ends_at:'2026-12-14T12:00:00+08:00'}]},week,'org'),false,invalid);
+ assert.equal(valid({label,scope,rows:[{...row,starts_at:'2026-12-14T01:00:00.123456Z',ends_at:'2026-12-14T12:00:00+08:00'}]},week,'org'),true);
+});
