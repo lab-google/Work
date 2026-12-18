@@ -327,6 +327,23 @@ function wfValidateTrialShift(shifts, candidate){
  const {start,end}=wfShiftInterval(candidate);
  if(shifts.some(s=>s.id!==candidate.id&&s.member_id===candidate.member_id&&s.status!=='cancelled'&&Date.parse(s.starts_at)<end&&Date.parse(s.ends_at)>start))throw Error('員工已有重疊班別，不可重複排班');
 }
+function wfTrialAdminShiftEligible(data,shift){
+ const tenant=data.tenant?.id,member=(data.members||[]).find(m=>m.id===shift.member_id&&m.tenant_id===tenant&&m.status==='active');
+ if(!tenant||!member||(data.branches||[]).every(b=>b.id!==shift.branch_id||b.tenant_id!==tenant))
+  throw Error('請選擇目前示範企業的在職人員與門市。');
+ if(member.branch_id===shift.branch_id)return;
+ const day=taiDay(shift.starts_at);
+ if(!(data.memberBranches||[]).some(x=>x.tenant_id===tenant&&x.member_id===member.id&&x.branch_id===shift.branch_id&&
+    x.active_from<=day&&(!x.active_until||x.active_until>=day)))throw Error('該員工在此日期沒有這間門市的跨店支援授權。');
+}
+function wfTrialAdminShiftTransition(data,source,change){
+ const from=source.status,to=change.status;
+ if(!data.tenant?.id||source.tenant_id!==data.tenant.id||from!==change.expected_status||
+    !Number.isFinite(Date.parse(source.updated_at))||source.updated_at!==change.expected_updated_at||
+    !(from==='draft'&&to==='published'||['draft','published'].includes(from)&&to==='cancelled'))
+  throw Error('試用班次已變更，請重新開啟班表核對。');
+ if(to==='published')wfTrialAdminShiftEligible(data,source);
+}
 // Mirror the recent same-kind punch guard only for the local employee trial.
 function wfTrialRecentPunch(workspace,memberId,kindValue,now){
  const tenant=workspace.tenant?.id;
@@ -365,10 +382,15 @@ async function demo(action='snapshot',data={}){
  case 'period_adjustment':find('closures',data.closure_id);find('members',data.member_id);add('adjustments',{closure_id:data.closure_id,member_id:data.member_id,minutes_delta:Number(data.minutes_delta),reason:data.reason,created_at:now});break;
  case 'shift':{
   const next={...data,status:data.status||'published',updated_at:now};
+  if(wfAdminMode){
+   if(next.status!=='draft')throw Error('試用排班請先儲存草稿，再由人資確認發布。');
+   wfShiftInterval(next);wfTrialAdminShiftEligible(d,next);
+  }
   wfValidateTrialShift(d.shifts,next);add('shifts',next);break;
  }
  case 'shift_status':{
   const source=find('shifts',data.id),next={...source,status:data.status,updated_at:now};
+  if(wfAdminMode)wfTrialAdminShiftTransition(d,source,data);
   wfValidateTrialShift(d.shifts,next);Object.assign(source,next);break;
  }
  case 'shift_move':{
@@ -609,7 +631,7 @@ async function action(name,data,form){
  app.busy=true;
  try{
   let result;
-  if(app.mode==='demo'){result=await demo(name,name==='shift_status'?{id:data.id,status:data.status}:data);}
+  if(app.mode==='demo'){result=await demo(name,data);}
   else{
    if(!app.token||!app.tenantId)throw Error('請先登入企業');
    const tenant_id=app.tenantId;
@@ -1382,15 +1404,15 @@ function modalForm(name,fields,submit='儲存'){return '<form data-form="'+name+
 function input(name,type='text',value='',extras=''){return '<input id="'+name+'" name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extras+(name==='notes'?'':' required')+'>';}
 function selectField(name,html){return '<select id="'+name+'" name="'+name+'" required>'+html+'</select>';}
 function showShift(){
- const day=wfScheduleMonthFocus()||app.date;
+ const day=wfScheduleMonthFocus()||app.date,trialDraft=wfAdminMode&&app.mode==='demo';
  const body=modalForm('shift',[
  {name:'member_id',label:'員工',html:memberFilter(getSelected())},
  {name:'branch_id',label:'上班分店',html:branchFilter()},
  {name:'starts_at',label:'上班時間',html:input('starts_at','datetime-local',day+'T09:00')},
  {name:'ends_at',label:'下班時間',html:input('ends_at','datetime-local',day+'T18:00')},
- {name:'status',label:'狀態',html:selectField('status','<option value="published">立即發布</option><option value="draft">儲存草稿</option>')},
+ {name:'status',label:'狀態',html:trialDraft?'<input type="hidden" name="status" value="draft"><span>未發布（員工看不到）</span>':selectField('status','<option value="published">立即發布</option><option value="draft">儲存草稿</option>')},
  {name:'notes',label:'備註',html:input('notes','text','','maxlength="120"'),wide:true}
- ],'建立班次');
+ ],trialDraft?'儲存草稿':'建立班次');
  openModal('新增排班｜'+day,body);
  $('overlay').querySelector('form[data-form="shift"]').dataset.defaultStartDay=day;
 }
@@ -8814,6 +8836,23 @@ setTab=function(tab){
  if((wfMiniMode||wfAdminMode)&&!wfSurfaceTabs().has(tab))return;
  return wfSurfaceSetTab(tab);
 };
+let wfTrialRosterDisclosure=null;
+function wfTrialRosterSection(main){
+ const calendar=main.querySelector('#weekPicker')?.closest('.panel'),rows=main.querySelector('#wfScheduleDetails');
+ if(!calendar||!rows)return null;
+ const scope=wfWorkspaceScope(),section=document.createElement('details');
+ section.className='wf-org-settings';section.dataset.wfTrialRoster='';
+ section.innerHTML='<summary>試用排班發布</summary><p class="muted">草稿只給管理者看。發布後員工才會在自己的班表看到；取消會移除可見班次並保留原紀錄。本區不修改正式班表。</p>'+
+  '<button type="button" class="btn primary" data-action="newShift">＋ 新增班次草稿</button>';
+ section.open=wfTrialRosterDisclosure?.scope===scope&&wfTrialRosterDisclosure.open===true;
+ section.querySelector('summary').addEventListener('click',()=>{wfTrialRosterDisclosure={scope,open:!section.open};});
+ section.addEventListener('toggle',()=>{if(section.isConnected)wfTrialRosterDisclosure={scope,open:section.open};});
+ section.append(calendar,rows);
+ // Keep the public demo focused on draft, publish, and explicit cancellation.
+ section.querySelectorAll('[data-extra="moveShift"]').forEach(b=>b.remove());
+ section.querySelectorAll('[draggable="true"]').forEach(card=>card.draggable=false);
+ return section;
+}
 const wfSurfaceRender=render;
 render=function(){
  if(!wfMiniMode&&!wfAdminMode){const result=wfSurfaceRender();wfGroupSidebar();return result;}
@@ -8852,8 +8891,9 @@ render=function(){
    const title=p.querySelector('.section-title h2')?.textContent.trim();
    return titles.has(title)||(canViewLeaveBalance&&title==='假期額度');
   });
-  main.replaceChildren(...keep);$('pageActions').innerHTML='';
-  if(!keep.length)main.innerHTML=panel('企業設定','<p>請登入具備設定權限的企業帳號後使用此功能。</p>');
+  const trialRoster=app.mode==='demo'&&app.tab==='schedule'?wfTrialRosterSection(main):null;
+  main.replaceChildren(...(trialRoster?[trialRoster,...keep]:keep));$('pageActions').innerHTML='';
+  if(!keep.length&&!trialRoster)main.innerHTML=panel('企業設定','<p>請登入具備設定權限的企業帳號後使用此功能。</p>');
   main.querySelectorAll('[data-action="copyWeek"]').forEach(b=>b.remove());
   $('pageDescription').textContent=({schedule:'設定班型、人力需求與排班規則。',requests:'設定假別、審核層級及員工假期額度。',anomalies:'設定出勤異常判定與提醒規則。',line:'查看企業 LINE 通知發送狀況。'})[app.tab];
  }

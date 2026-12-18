@@ -1155,3 +1155,26 @@ test('trial schedule shows only personal cross-store grants and labels Taiwan in
  assert.match(src,/不是已排定的班次；實際工作時間請等主管發布班次/);
  assert.match(src,/wfTrialOwnBranchSupportPanel\(app.data,me,today\(\)\)/);
 });
+
+test('trial HR can publish only a reviewed valid draft and cancel without destroying its identity',()=>{
+ const a=src.indexOf('function wfTrialAdminShiftEligible('),b=src.indexOf('// Mirror the recent same-kind punch guard',a);
+ const ctx=vm.createContext({taiDay:value=>new Date(Date.parse(value)+8*3600000).toISOString().slice(0,10)});
+ new vm.Script(src.slice(a,b)).runInContext(ctx);
+ const shift={id:'X',tenant_id:'T',member_id:'a',branch_id:'secondary',starts_at:'2026-12-21T22:00:00+08:00',status:'draft',updated_at:'2026-12-18T01:00:00Z'};
+ const change={status:'published',expected_status:'draft',expected_updated_at:'2026-12-18T01:00:00Z'};
+ const staff={id:'a',tenant_id:'T',branch_id:'home',status:'active'};
+ const data={tenant:{id:'T'},members:[staff],branches:[{id:'home',tenant_id:'T'},{id:'secondary',tenant_id:'T'}],memberBranches:[]};
+ assert.throws(()=>ctx.wfTrialAdminShiftTransition(data,shift,change),/沒有這間門市/);
+ data.memberBranches=[{tenant_id:'T',member_id:'a',branch_id:'secondary',active_from:'2026-12-21',active_until:'2026-12-21'}];
+ assert.doesNotThrow(()=>ctx.wfTrialAdminShiftTransition(data,shift,change));
+ assert.throws(()=>ctx.wfTrialAdminShiftTransition(data,{...shift,updated_at:'2026-12-18T02:00:00Z'},change),/已變更/);
+ assert.throws(()=>ctx.wfTrialAdminShiftTransition(data,{...shift,tenant_id:'elsewhere'},change),/已變更/);
+ assert.throws(()=>ctx.wfTrialAdminShiftTransition(data,{...shift,updated_at:undefined},{...change,expected_updated_at:undefined}),/已變更/);
+ const published={...shift,status:'published',updated_at:'2026-12-18T03:00:00Z'};
+ assert.throws(()=>ctx.wfTrialAdminShiftTransition(data,published,{...change,expected_status:'published',expected_updated_at:'2026-12-18T03:00:00Z'}),/已變更/);
+ staff.status='inactive';
+ assert.doesNotThrow(()=>ctx.wfTrialAdminShiftTransition(data,published,{status:'cancelled',expected_status:'published',expected_updated_at:'2026-12-18T03:00:00Z'}));
+ assert.equal(published.id,'X');
+ assert.match(src,/app.mode==='demo'&&app.tab==='schedule'\?wfTrialRosterSection\(main\):null/);
+ assert.match(src,/試用排班請先儲存草稿/);
+});
