@@ -327,6 +327,15 @@ function wfValidateTrialShift(shifts, candidate){
  const {start,end}=wfShiftInterval(candidate);
  if(shifts.some(s=>s.id!==candidate.id&&s.member_id===candidate.member_id&&s.status!=='cancelled'&&Date.parse(s.starts_at)<end&&Date.parse(s.ends_at)>start))throw Error('員工已有重疊班別，不可重複排班');
 }
+// Mirror the recent same-kind punch guard only for the local employee trial.
+function wfTrialRecentPunch(workspace,memberId,kindValue,now){
+ const tenant=workspace.tenant?.id;
+ return !!tenant&&(workspace.punches||[]).some(row=>{
+  if(row.tenant_id!==tenant||row.member_id!==memberId||row.kind!==kindValue)return false;
+  const at=Date.parse(row.punched_at);
+  return at>now-30_000&&at<=now;
+ });
+}
 async function demo(action='snapshot',data={}){
  const d=wfTrialRead(),row=x=>({id:crypto.randomUUID(),tenant_id:DEMO_ID,...x}),now=new Date().toISOString();
  if(action==='snapshot'){if(typeof wfIsEmployeeTrial==='function'&&wfIsEmployeeTrial())wfTrialPrepareEmployee(d);wfTrialBalances(d);return d;}
@@ -405,7 +414,14 @@ async function demo(action='snapshot',data={}){
   unit.parent_department_id=data.parent||null;if(Array.isArray(d.attendanceRules?.org_level_names)&&wfOrgMaxDepth(d.departments)>d.attendanceRules.org_level_names.length)throw Error('請先在組織層級設定增加所需層級');const local=wfTrialSetup.orgDepartments.find(x=>x.id===unit.id);if(local)local.parent_department_id=unit.parent_department_id;break;
  }
  case 'break_punch_rule':if(wfIsEmployeeTrial())throw Error('只有企業管理者可以設定休息打卡');d.attendanceRules={...d.attendanceRules,break_punch_enabled:data.enabled===true};break;
- case 'clock':if(wfIsEmployeeTrial()&&data.member_id!==wfTrialActor(d)?.id)throw Error('只能為本人打卡');if(['BREAK_START','BREAK_END'].includes(data.kind)&&d.attendanceRules?.break_punch_enabled!==true)throw Error('企業尚未啟用休息打卡');add('punches',{member_id:data.member_id,kind:data.kind,punched_at:now,source:'admin_demo'});break;
+ case 'clock':{
+  const trial=wfIsEmployeeTrial();
+  if(trial&&data.member_id!==wfTrialActor(d)?.id)throw Error('只能為本人打卡');
+  if(['BREAK_START','BREAK_END'].includes(data.kind)&&d.attendanceRules?.break_punch_enabled!==true)throw Error('企業尚未啟用休息打卡');
+  if(trial&&wfTrialRecentPunch(d,data.member_id,data.kind,Date.parse(now)))
+   throw Error('這個打卡動作剛剛已完成，請勿重複點擊；未新增試用打卡紀錄。');
+  add('punches',{member_id:data.member_id,kind:data.kind,punched_at:now,source:'admin_demo'});break;
+ }
  case 'attendance_explain':{const x=find('attendanceCases',data.id),me=wfTrialActor(d);if(!wfIsEmployeeTrial()||x.member_id!==me?.id||x.status!=='open')throw Error('只能說明本人的待處理案件');const note=String(data.note||'').trim();if(note.length<3||note.length>500)throw Error('請填寫 3～500 字說明');x.employee_note=note;x.employee_noted_at=now;break;}
  case 'attendance_resolve':{if(wfIsEmployeeTrial())throw Error('只有管理者可以結案');const x=find('attendanceCases',data.id),note=String(data.note||'').trim();if(x.status!=='open'||note.length<3||note.length>500)throw Error('案件已結案或理由不完整');x.status='resolved';x.resolution_note=note;x.resolved_at=now;break;}
  case 'request':{const applicant=find('members',data.member_id);if(wfIsEmployeeTrial()&&applicant.id!==wfTrialActor(d)?.id)throw Error('只能送出本人申請');const reviewer=d.members.find(m=>m.id===applicant.reports_to&&m.status==='active'&&['manager','owner','hr'].includes(m.role));if(wfIsEmployeeTrial()&&!reviewer)throw Error('尚未設定上級主管');add('requests',{...data,reviewer_member_id:reviewer?.id||null,status:'pending',created_at:now});if(reviewer)add('notifications',{recipient_member_id:reviewer.id,title:'新的待審申請',body:applicant.display_name+' 提出'+kind(data.kind)+'申請。',created_at:now,read_at:null});break;}

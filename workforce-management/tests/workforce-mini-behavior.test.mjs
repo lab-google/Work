@@ -433,3 +433,20 @@ test('trial invitation only offers eligible department and active leave reviewer
  for(const args of [['n','south'],['n','foreign'],['s','team'],['n','team',['south']]])assert.deepEqual(wfTrialInviteReviewers(workspace,...args),[]);
  assert.match(source,/if\(f.p_reports_to&&!wfTrialInviteReviewers\(app.data,f.p_branch,f.p_department,grants.p_secondary\).some/);
 });
+
+test('trial rapid punch guard matches only the same worker and action within the same tenant',()=>{
+ const a=source.indexOf('function wfTrialRecentPunch('),b=source.indexOf('async function demo(',a);
+ const recent=new Function(source.slice(a,b)+';return wfTrialRecentPunch')();
+ const now=Date.parse('2026-12-18T23:59:59+08:00');
+ const punch=(ms,extra={})=>({member_id:'A',tenant_id:'T',kind:'IN',punched_at:new Date(now+ms).toISOString(),...extra});
+ const tenant={tenant:{id:'T'},punches:[punch(-29999)]};
+ assert.equal(recent(tenant,'A','IN',now),true);
+ for(const history of [
+  [punch(-30000)], [punch(1)], [punch(-200,{member_id:'B'})], [punch(-200,{kind:'OUT'})],
+  [punch(-200,{tenant_id:'U'})], [{...punch(-200),punched_at:'malformed'}]
+ ])assert.equal(recent({...tenant,punches:history},'A','IN',now),false);
+ assert.equal(recent(tenant,'A','OUT',now),false);
+ const action=source.slice(source.indexOf(" case 'clock':{"),source.indexOf(" case 'attendance_explain':"));
+ assert.match(action,/if\(trial&&wfTrialRecentPunch\(d,data.member_id,data.kind,Date.parse\(now\)\)\)/);
+ assert.ok(action.indexOf('wfTrialRecentPunch(')<action.indexOf("add('punches'"));
+});
