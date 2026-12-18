@@ -42,7 +42,7 @@ function fixture(opts={}){
   app,URLSearchParams,wfAuthGeneration:0,wfWorkspaceGeneration:0,
   dayAdd:(date,n)=>{const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);},
   taiDay:s=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(s)),
-  manager:()=>true,role:()=>authority,schedule:()=>{heading.content='';},render,
+  manager:()=>true,wfCanEditSchedule:()=>true,role:()=>authority,schedule:()=>{heading.content='';},render,
   personLabel:(_,id)=>id||'synthetic',branch:id=>({name:id}),esc:String,taiStamp:String,
   panel:(title,html)=>title+html,table:(titles,rows)=>rows.join(''),tr:parts=>parts.join('|'),
   $:()=>({insertAdjacentHTML:(position,html)=>{heading.content+=html;}}),
@@ -72,7 +72,7 @@ function fixture(opts={}){
  });
  vm.runInContext(excerpt('function wfWorkspaceScope(){','async function call(')+
   excerpt('app.autoSuggestions=null;\nfunction wfAutoWeekWindows(', 'document.addEventListener(\'click\',async e=>{')+
-  excerpt('async function wfReadTenantKeyset(','async function wfRunStaffingCoverage('),env);
+  excerpt('function wfPublishedCoverageSlices(','async function wfRunStaffingCoverage('),env);
  return {app,env,A,B,uid,heading,writes,banners,traffic,verifications,get data(){return backend;},
   changeTenant:tenant=>{app.tenantId=tenant;app.data=data(tenant);backend=data(tenant);env.wfWorkspaceGeneration++;env.schedule();},
   snapshot:()=>env.wfCurrentSchedulePreview(),run:(submit=false)=>env.wfAutoOperate(submit)};
@@ -200,7 +200,7 @@ test('Demo keeps its illustrative plan and exact draft receipt and rejects misma
  for(const badReceipt of [false,true]){
   const f=fixture({badReceipt});f.app.mode='demo';
   await f.run();
-  assert.match(f.heading.content,/DEMO 使用示範快照/);
+  assert.match(f.heading.content,/試用版使用試用版紀錄，不代表完整排班資料/);
   assert.equal(f.snapshot().result.suggestions.length,1);
   await f.run(true);assert.equal(f.writes.length,1);
   assert.match(f.banners.at(-1)[0],badReceipt?/無法確認建立草稿/:/已建立 1 個草稿/);

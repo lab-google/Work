@@ -3387,12 +3387,17 @@ function wfAutoWeekWindows(date,rules){
 function proposeWorkforceWeek(d=app.data||{},date=app.date){
  const rules=d.requirements||[],{monday,windows}=wfAutoWeekWindows(date,rules);
  const assigned=[...(d.shifts||[]).filter(s=>s.status!=='cancelled').map(s=>({...s}))];
+ const approvedLeaves=(d.requests||[]).filter(r=>r.kind==='leave'&&r.status==='approved');
  const suggestions=[],gaps=[];
  const weekdayNames=['日','一','二','三','四','五','六'];
  if(!rules.length)return {suggestions,gaps:[{day:monday,reason:'尚未設定分店最低人力需求'}]};
  for(const {date,weekday,rule,startMs,endMs} of windows){
-   let covering=assigned.filter(s=>s.branch_id===rule.branch_id&&new Date(s.starts_at)<=startMs&&new Date(s.ends_at)>=endMs).length;
-   let vacancies=Math.max(0,Number(rule.needed)-covering);
+   // A suggestion covers the whole window. Size it to the largest simultaneous
+   // shortfall, counting distinct people and subtracting only approved leave.
+   const overlapsWindow=r=>Date.parse(r.starts_at)<endMs&&Date.parse(r.ends_at)>startMs;
+   const [coverage]=wfPublishedCoverageSlices([{start:startMs,end:endMs,needed:rule.needed}],
+    assigned.filter(s=>s.branch_id===rule.branch_id&&overlapsWindow(s)),approvedLeaves.filter(overlapsWindow));
+   let vacancies=coverage.slices.reduce((max,s)=>Math.max(max,s.missing),0);
    while(vacancies>0&&suggestions.length<30){
     const candidates=(d.members||[]).filter(m=>m.status==='active'&&m.branch_id===rule.branch_id).map(m=>{
      const ms=assigned.filter(s=>s.member_id===m.id);
@@ -3575,7 +3580,8 @@ schedule=function(){
  (p?.suggestions?.length?'<button class="btn primary" data-extra="autoCommit"'+disabled+'>確認建立 '+p.suggestions.length+' 個班表草稿</button>':'')+'</div>':'';
  const scopeNote=app.mode==='demo'?'試用版使用試用版紀錄，不代表完整排班資料。':
   role()==='manager'?'以台灣週、本人及所轄人員可見資料估算；不代表整間分店人力。':'以目前企業可查閱的台灣週資料估算。';
- const preview=p?table(['員工','分店','開始','結束','建議原因'],
+ const preview=p&&!p.suggestions.length&&!p.gaps.length?
+  '<p role="status">這份預覽中的最低人力需求已由現有班表滿足，無須新增草稿。</p>':p?table(['員工','分店','開始','結束','建議原因'],
   p.suggestions.map(s=>tr([personLabel(s.member_id),esc(branch(s.branch_id)?.name||''),taiStamp(s.starts_at),taiStamp(s.ends_at),esc(s.reason)]))):
   '<p class="muted">設定分店所需人數，產生排班建議，確認後儲存為草稿。</p>';
  const gaps=p?.gaps?.length===1&&!p.gaps[0].branch_id?

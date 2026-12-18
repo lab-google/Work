@@ -38,7 +38,8 @@ test('auto schedule makes fair, nonoverlapping Monday suggestions',()=>{
  const start=src.indexOf('function wfAutoWeekWindows(');
  const end=src.indexOf('const wfAutoMaxRows=',start);
  assert.ok(start>0&&end>start);
- const body=src.slice(start,end);
+ const ca=src.indexOf('function wfPublishedCoverageSlices('),cb=src.indexOf('async function wfReadTenantKeyset(',ca);
+ const body=src.slice(ca,cb)+src.slice(start,end);
  const dayAdd=(d,n)=>{const x=new Date(d+'T12:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10);};
  const taiDay=s=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(s));
  const data={date:'2026-11-09',data:{
@@ -52,6 +53,27 @@ test('auto schedule makes fair, nonoverlapping Monday suggestions',()=>{
  assert.notEqual(result.suggestions[0].member_id,result.suggestions[1].member_id);
  assert.equal(result.suggestions[0].starts_at,'2026-11-09T01:00:00.000Z');
 });
+// Run the shipped planner with the same unique-person interval calculation as the coverage report.
+function relayPlan(spec){
+ const a=src.indexOf('function wfAutoWeekWindows('),b=src.indexOf('const wfAutoMaxRows=',a);
+ const x=src.indexOf('function wfPublishedCoverageSlices('),y=src.indexOf('async function wfReadTenantKeyset(',x);
+ const dayAdd=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const stamp=(d,t)=>d+'T'+t+':00+08:00',day='2026-11-09';
+ const side=(v)=>stamp(v[0]==='+'?dayAdd(day,1):day,v.replace(/^\+/, ''));
+ const rows=(xs)=>xs.map(([member_id,s,e,status='published',branch_id='branch'])=>({member_id,branch_id,status,starts_at:side(s),ends_at:side(e)}));
+ const data={mode:'real',date:day,data:{members:['A','B','C','D'].map(id=>({id,branch_id:'branch',status:'active',employee_code:id})),
+  requirements:[{branch_id:'branch',weekday:1,starts_local:spec.start||'09:00',ends_local:spec.end||'17:00',needed:spec.needed||1}],
+  shifts:rows(spec.shifts),requests:rows(spec.leaves||[]).map(r=>({...r,kind:'leave'})),availability:[]}};
+ return new Function('app','dayAdd','taiDay',src.slice(x,y)+src.slice(a,b)+';return proposeWorkforceWeek();')(data,dayAdd,iso=>new Date(Date.parse(iso)+28800000).toISOString().slice(0,10)).suggestions.length;
+}
+for(const [what,expected,spec] of [
+ ['two employees hand over without a gap',0,{shifts:[['A','09:00','13:00'],['B','13:00','17:00']]}],
+ ['one minute without coverage still needs a person',1,{shifts:[['A','09:00','12:59'],['B','13:00','17:00']]}],
+ ['one person with two simultaneous rows is not two workers',1,{needed:2,shifts:[['A','09:00','17:00'],['A','09:00','17:00','draft']]}],
+ ['approved leave removes only the covered employee for its duration',1,{shifts:[['A','09:00','17:00']],leaves:[['A','11:00','12:00','approved']]}],
+ ['a cancelled shift and another branch do not fill the relay',1,{shifts:[['A','09:00','13:00'],['B','13:00','17:00','cancelled'],['C','13:00','17:00','published','other']]}],
+ ['the handover can cross Taiwan midnight',0,{start:'22:00',end:'06:00',shifts:[['A','22:00','+00:00'],['B','+00:00','+06:00','draft']]}],
+])test('automatic staffing coverage: '+what,()=>assert.equal(relayPlan(spec),expected));
 test('CSV parser supports Chinese headers, quoted commas and branch lookup',()=>{
  const start=src.indexOf('const WF_EMPLOYMENT_TYPES='),end=src.indexOf('function downloadCsv(){',start);
  assert.ok(start>0&&end>start);
