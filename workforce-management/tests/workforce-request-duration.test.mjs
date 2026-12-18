@@ -20,8 +20,8 @@ test('overtime keeps its existing 24-hour hard limit',()=>{
 });
 
 const requestReceiptCode=extract('const wfUnconfirmedRequestForms=', 'async function action(');
-const runReceipt=(state={scope:'A'})=>new Function('state', requestReceiptCode+
- 'const wfWorkspaceScope=()=>state.scope;const wfPunchUuid=s=>typeof s==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s);return wfSendOwnRequest;')(state);
+const runReceipt=(state={scope:'A'},query=async()=>[])=>new Function('state','query',requestReceiptCode+
+ 'const wfWorkspaceScope=()=>state.scope;const wfPunchUuid=s=>typeof s==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s);return wfSendOwnRequest;')(state,query);
 const id='12000000-0000-4000-8000-000000000001';
 const data={kind:'leave',member_id:'member',leave_kind:'annual',starts_at:'2026-12-31T23:55+08:00',ends_at:'2027-01-01T00:05+08:00'};
 const good={id,status:'pending',tenant_id:'tenant',member_id:'member',kind:'leave',leave_kind:'annual',starts_at:'2026-12-31T15:55:00Z',ends_at:'2026-12-31T16:05:00Z'};
@@ -41,11 +41,37 @@ test('standard request confirms only the submitted pending row and exact Taipei 
   assert.match(form.notice.textContent,/先到申請紀錄/);
  }
 });
-test('overtime uses its existing narrow SQL receipt; timing must match',async()=>{
+test('overtime confirms the same pending request, worker, company and actual time interval',async()=>{
  const overtime={...data,kind:'overtime',overtime_timing:'retroactive'};
  const receipt={id,status:'pending',overtime_timing:'retroactive'};
- assert.equal(await runReceipt()(build(),overtime,'tenant','A',async()=>receipt),receipt);
- await assert.rejects(runReceipt()(build(),overtime,'tenant','A',async()=>({...receipt,overtime_timing:'advance'})),/無法確認/);
+ const row={...good,kind:'overtime',overtime_timing:'retroactive'};
+ let reads=0;
+ const confirmed=runReceipt(undefined,async(table,filter)=>{
+  const params=new URLSearchParams(filter);
+  assert.equal(table,'wm_requests');
+  assert.equal(params.get('id'),'eq.'+id);
+  assert.equal(params.get('tenant_id'),'eq.tenant');
+  assert.equal(params.get('member_id'),'eq.member');
+  reads++;
+  return [row];
+ });
+ assert.equal(await confirmed(build(),overtime,'tenant','A',async()=>receipt),receipt);
+ assert.equal(reads,1);
+ for(const bad of [[],[row,row],[{...row,tenant_id:'other'}],[{...row,member_id:'other'}],
+  [{...row,kind:'leave'}],[{...row,ends_at:row.starts_at}],[{...row,overtime_timing:'advance'}],null]){
+  const form=build();let writes=0;
+  const attempt=runReceipt(undefined,async()=>{if(bad===null)throw TypeError('read failed');return bad;});
+  const post=async()=>{writes++;return receipt;};
+  await assert.rejects(attempt(form,overtime,'tenant','A',post),/無法確認/);
+  await assert.rejects(attempt(form,overtime,'tenant','A',post),/尚未確認/);
+  assert.equal(writes,1);
+  assert.equal(form.notice.hidden,false);
+ }
+ const state={scope:'A'};
+ const changed=runReceipt(state,async()=>{state.scope='B';return [row];});
+ assert.equal(await changed(build(),overtime,'tenant','A',async()=>receipt),null);
+ await assert.rejects(runReceipt(undefined,async()=>{throw Error('should not read');})(
+  build(),overtime,'tenant','A',async()=>({...receipt,overtime_timing:'advance'})),/無法確認/);
 });
 test('only definitive rejection permits retry; disconnect/timeout/5xx do not',async()=>{
  const send=runReceipt(),form=build(),err=status=>Object.assign(Error('server'),{httpStatus:status});

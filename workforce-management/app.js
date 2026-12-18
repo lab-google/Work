@@ -515,7 +515,7 @@ const wfUnconfirmedRequestForms=new WeakSet();
 function wfOwnRequestReceipt(receipt,data,tenant){
  const row=Array.isArray(receipt)&&receipt.length===1?receipt[0]:receipt;
  if(!row||!wfPunchUuid(row.id)||row.status!=='pending')return false;
- if(data.kind==='overtime')return row.overtime_timing===data.overtime_timing;
+ if(data.kind==='overtime'&&row.overtime_timing!==data.overtime_timing)return false;
  return row.tenant_id===tenant&&row.member_id===data.member_id&&row.kind===data.kind&&
   (data.kind!=='leave'||row.leave_kind===data.leave_kind)&&
   Number.isFinite(Date.parse(data.starts_at))&&Date.parse(row.starts_at)===Date.parse(data.starts_at)&&
@@ -531,7 +531,21 @@ async function wfSendOwnRequest(form,data,tenant,scope,send){
   if(e?.httpStatus>=400&&e.httpStatus<500&&e.httpStatus!==408)throw e;
  }
  if(wfWorkspaceScope()!==scope)return null;
- if(!wfOwnRequestReceipt(receipt,data,tenant)){
+ let confirmed=receipt;
+ if(data.kind==='overtime'){
+  confirmed=null;
+  const row=Array.isArray(receipt)&&receipt.length===1?receipt[0]:receipt;
+  if(row&&wfPunchUuid(row.id)&&row.status==='pending'&&row.overtime_timing===data.overtime_timing){
+   const params=new URLSearchParams({select:'id,tenant_id,member_id,kind,status,overtime_timing,starts_at,ends_at',
+    id:'eq.'+row.id,tenant_id:'eq.'+tenant,member_id:'eq.'+data.member_id,limit:'2'});
+   try{
+    const rows=await query('wm_requests',params.toString());
+    if(Array.isArray(rows)&&rows.length===1&&rows[0]?.id===row.id)confirmed=rows[0];
+   }catch{}
+   if(wfWorkspaceScope()!==scope)return null;
+  }
+ }
+ if(!wfOwnRequestReceipt(confirmed,data,tenant)){
   wfUnconfirmedRequestForms.add(form);
   const notice=form.querySelector('#wfRequestReceiptNotice');
   if(notice){
