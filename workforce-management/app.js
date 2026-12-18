@@ -7186,14 +7186,29 @@ function wfLocationDraftEdited(form){form.wfLocationDraftVersion=(form.wfLocatio
 function wfLocationSetPoint(form,p){
  wfLocationDraftEdited(form);
  form.elements.namedItem('latitude').value=p[0].toFixed(7);form.elements.namedItem('longitude').value=p[1].toFixed(7);
+ if(form.wfLocationBaseline)wfLocationResetAvailability(form);
 }
-async function wfSyncLocationMap(form,{center=false,baseline=false}={}){
+// Keep the persisted address and coordinates together for the lifetime of this editor.
+function wfLocationDraftPosition(form){
+ return Object.fromEntries(['address','latitude','longitude'].map(k=>[k,form.elements.namedItem(k).value]));
+}
+function wfLocationResetAvailability(form){
+ const reset=form.querySelector('#wfLocationReset'),origin=form.wfLocationBaseline;
+ if(reset)reset.disabled=!origin||Object.entries(wfLocationDraftPosition(form)).every(([k,v])=>origin[k]===v);
+}
+function wfRestoreLocationPosition(form){
+ const origin=form.wfLocationBaseline;if(!origin)return;
+ wfLocationDraftEdited(form);
+ for(const [key,value] of Object.entries(origin))form.elements.namedItem(key).value=value;
+ form.querySelector('#wfLocationLookupStatus').textContent='已恢復原始地址與座標，其他設定保留。';
+ wfLocationResetAvailability(form);
+}
+async function wfSyncLocationMap(form,{center=false}={}){
  if(!form?.isConnected)return;
  const box=form.querySelector('#wfLocationMap'),note=form.querySelector('#wfLocationMapNote'),reset=form.querySelector('#wfLocationReset');
  if(!box||!note)return;
  let p=wfLocationPoint(form);
- if(baseline)form.wfLocationBaseline=p?.slice()||null;
- reset.disabled=!form.wfLocationBaseline;
+ wfLocationResetAvailability(form);
  if(!p){if(wfLocationMap?.form===form){const st=wfLocationMap;if(st.marker)st.map.removeLayer(st.marker);if(st.circle)st.map.removeLayer(st.circle);st.marker=st.circle=null;}note.textContent='請先查詢地址或輸入經緯度，再調整地圖位置。';box.hidden=true;return;}
  box.hidden=false;
  try{
@@ -7238,23 +7253,24 @@ function wfOrgAddressEdit(id=''){
  {name:'address',label:'地點地址',wide:true,html:'<div class="wf-location-lookup"><input id="address" name="address" maxlength="200" value="'+esc(b?.address||'')+'" placeholder="請輸入完整門牌地址"><button type="button" class="btn" data-org="lookupAddress">查詢經緯度</button></div><p id="wfLocationLookupStatus" class="muted" role="status"></p>'},
  {name:'longitude',label:'經度',html:'<input id="longitude" name="longitude" type="number" min="-180" max="180" step="any" aria-describedby="wfLocationCoordinateHint" value="'+esc(b?.longitude??'')+'">'},
  {name:'latitude',label:'緯度',html:'<input id="latitude" name="latitude" type="number" min="-90" max="90" step="any" aria-describedby="wfLocationCoordinateHint" value="'+esc(b?.latitude??'')+'">'},
- {name:'wf_location_map',label:'',wide:true,html:'<div class="wf-location-map-wrap"><div id="wfLocationMap" aria-label="可拖曳圖釘的打卡位置地圖" hidden></div><div class="wf-location-map-footer"><span id="wfLocationMapNote" class="muted" role="status">正在準備地圖…</span><button type="button" class="btn small" id="wfLocationReset" disabled>恢復原始位置</button></div></div>'},
+ {name:'wf_location_map',label:'',wide:true,html:'<div class="wf-location-map-wrap"><div id="wfLocationMap" aria-label="可拖曳圖釘的打卡位置地圖" hidden></div><div class="wf-location-map-footer"><span id="wfLocationMapNote" class="muted" role="status">正在準備地圖…</span><button type="button" class="btn small" id="wfLocationReset" disabled>恢復原始地址與座標</button></div></div>'},
  {name:'gps_required',label:'強制 GPS 打卡',wide:true,html:selectField('gps_required','<option value="false" '+(!b?.gps_required?'selected':'')+'>否</option><option value="true" '+(b?.gps_required?'selected':'')+'>是</option>')+'<p class="muted" id="wfLocationCoordinateHint" role="status"></p>'},
  {name:'radius_m',label:'允許打卡半徑（公尺）',wide:true,html:input('radius_m','number',b?.radius_m??200,'min="30" max="5000" step="1" required')}
  ],'儲存地點')+'<p class="muted">座標來自 Address 台灣門牌資料，請核對實際打卡位置；查不到時可手動填寫。</p>');
  const form=$('overlay').querySelector('form');form.querySelector('[name="p_branch"]')?.closest('.field')?.setAttribute('hidden','');
- const addr=form.elements.namedItem('address');addr.addEventListener('input',()=>{wfLocationDraftEdited(form);form.elements.namedItem('longitude').value='';form.elements.namedItem('latitude').value='';form.querySelector('#wfLocationLookupStatus').textContent='地址已修改，請重新查詢或手動填寫座標。';wfSyncLocationMap(form,{baseline:true});});
+ form.wfLocationBaseline=wfLocationDraftPosition(form);
+ const addr=form.elements.namedItem('address');addr.addEventListener('input',()=>{wfLocationDraftEdited(form);form.elements.namedItem('longitude').value='';form.elements.namedItem('latitude').value='';form.querySelector('#wfLocationLookupStatus').textContent='地址已修改，請重新查詢或手動填寫座標。';wfSyncLocationMap(form);});
  form.elements.namedItem('gps_required').addEventListener('change',()=>wfLocationCoordinateRequirement(form));
  wfLocationCoordinateRequirement(form);
  form.closest('.modal')?.classList.add('wf-location-editor-modal');
  for(const name of ['longitude','latitude']){
   const input=form.elements.namedItem(name);
-  input.addEventListener('input',()=>wfLocationDraftEdited(form));
+  input.addEventListener('input',()=>{wfLocationDraftEdited(form);wfLocationResetAvailability(form);});
   input.addEventListener('change',()=>wfSyncLocationMap(form,{center:true}));
  }
  form.elements.namedItem('radius_m').addEventListener('input',()=>{if(wfLocationMap?.form===form)wfLocationMap.circle?.setRadius(wfLocationRadius(form));});
- form.querySelector('#wfLocationReset').addEventListener('click',()=>{if(form.wfLocationBaseline){wfLocationSetPoint(form,form.wfLocationBaseline);wfSyncLocationMap(form,{center:true});}});
- wfSyncLocationMap(form,{center:true,baseline:true});
+ form.querySelector('#wfLocationReset').addEventListener('click',()=>{wfRestoreLocationPosition(form);wfSyncLocationMap(form,{center:true});});
+ wfSyncLocationMap(form,{center:true});
 }
 async function wfLookupLocation(button){
  const form=button.closest('form');if(!form||button.disabled||form.dataset.form!=='wf_org_address'||!wfOrgCanEdit())return;
@@ -7274,7 +7290,7 @@ async function wfLookupLocation(button){
   if(!['matched','inferred'].includes(result.status)||!Number.isFinite(result.longitude)||Math.abs(result.longitude)>180||!Number.isFinite(result.latitude)||Math.abs(result.latitude)>90){hint.textContent='未找到可確認的門牌座標，請核對地址或手動輸入。';return;}
   form.elements.namedItem('longitude').value=String(result.longitude);form.elements.namedItem('latitude').value=String(result.latitude);
   hint.textContent='已帶入座標'+(result.address?'：'+result.address:'')+'，請確認位置。';
-  await wfSyncLocationMap(form,{center:true,baseline:true});
+  await wfSyncLocationMap(form,{center:true});
  }catch(error){if(stillHere())hint.textContent=draftEdited()?keepDraft:'門牌查詢暫時無法使用，請稍後重試或手動輸入。';}
  finally{if(form.isConnected){button.disabled=false;submit.disabled=false;}}
 }

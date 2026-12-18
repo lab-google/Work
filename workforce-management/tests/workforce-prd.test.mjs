@@ -1063,3 +1063,27 @@ test('historical org rejects impossible Taipei date-times without UTC normalizat
   assert.throws(()=>testAt({at}),/有效時間/);
  assert.equal(testAt({at:'2024-02-29T00:00'}),'2024-02-28T16:00:59.000Z');
 });
+
+test('location restore keeps the saved address and coordinates together without dropping other edits',()=>{
+ const a=src.indexOf('function wfLocationDraftEdited('),b=src.indexOf('async function wfSyncLocationMap(',a);
+ const ctx=vm.createContext({});
+ new vm.Script(src.slice(a,b)).runInContext(ctx);
+ const inputs={address:{value:'原地點'},latitude:{value:'25.033976007'},longitude:{value:'121.564530008'},
+  radius_m:{value:'145'},gps_required:{value:'true'},name:{value:'保留新名稱'}};
+ const reset={disabled:false},status={};
+ const form={elements:{namedItem:k=>inputs[k]},querySelector:s=>s==='#wfLocationReset'?reset:status};
+ form.wfLocationBaseline=ctx.wfLocationDraftPosition(form);
+ ctx.wfLocationResetAvailability(form);assert.equal(reset.disabled,true);
+ inputs.address.value='新地址'; inputs.latitude.value=inputs.longitude.value='';
+ ctx.wfLocationResetAvailability(form);assert.equal(reset.disabled,false);
+ // A new lookup or manual edit must not replace the location captured at open.
+ ctx.wfLocationSetPoint(form,[24.9,121.2]);assert.equal(reset.disabled,false);
+ const generation=form.wfLocationDraftVersion;
+ ctx.wfRestoreLocationPosition(form);
+ assert.equal(form.wfLocationDraftVersion,generation+1);
+ assert.equal(reset.disabled,true);
+ assert.deepEqual([inputs.address.value,inputs.latitude.value,inputs.longitude.value],['原地點','25.033976007','121.564530008']);
+ assert.deepEqual([inputs.radius_m.value,inputs.gps_required.value,inputs.name.value],['145','true','保留新名稱']);
+ assert.match(status.textContent,/已恢復原始地址與座標/);
+ assert.equal((src.match(/wfLocationBaseline=wfLocationDraftPosition\(form\)/g)||[]).length,1);
+});
