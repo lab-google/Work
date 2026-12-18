@@ -7771,6 +7771,7 @@ $('overlay').addEventListener('submit',async event=>{
    Approved preferences influence automatic drafts; pending blackout windows
    block risky automatic scheduling until the employee request is reviewed. */
 let wfPendingAvailability=null,wfPendingForm=null,wfPendingWrite=null,wfPendingDates=null;
+const wfPendingUnconfirmed=new WeakMap();
 function wfPendingScope(){
  return [wfWorkspaceScope(),app.tab,app.date,role()].join('|');
 }
@@ -7853,6 +7854,7 @@ async function wfSavePendingAvailability(item,decision,note,queue){
  };
  try{
   check();
+  if(wfPendingUnconfirmed.get(queue)?.has(item.id))throw Error("無法確認待審時段處理結果，請先重新查詢，勿直接重送");
   const own=await wfVerifyScopedScheduleRole(tenant,user,acting,check,'待審時段');
   const want=decision==='withdrawn'?'withdrawn':decision==='approved'?'approved':'rejected';
   if(want!==decision||!wfPendingAllowed(item,own)||
@@ -7867,11 +7869,15 @@ async function wfSavePendingAvailability(item,decision,note,queue){
     Date.parse(r.starts_at)!==Date.parse(item.starts_at)||Date.parse(r.ends_at)!==Date.parse(item.ends_at)||
     r.available!==item.available)throw Error('此時段已處理或有變動，請重新查詢');
   const isWithdraw=want==='withdrawn';
-  const unconfirmed=()=>Error('無法確認待審時段處理結果，請先重新查詢，勿直接重送');
+  const unconfirmed=()=>{
+   if(!wfPendingUnconfirmed.has(queue))wfPendingUnconfirmed.set(queue,new Set());
+   wfPendingUnconfirmed.get(queue).add(item.id);
+   return Error('無法確認待審時段處理結果，請先重新查詢，勿直接重送');
+  };
   let result;
   try{
    result=await call('/rest/v1/rpc/'+(isWithdraw?'wm_withdraw_availability':'wm_review_availability'),'POST',
-    isWithdraw?{p_availability:item.id}:{p_availability:item.id,p_approved:want==='approved',p_note:note},app.token);
+    isWithdraw?{p_availability:item.id}:{p_availability:item.id,p_approved:want==='approved',p_note:note},app.token,false);
   }catch{throw unconfirmed();}
   check();
   if(result?.id!==item.id||result?.status!==want)throw unconfirmed();

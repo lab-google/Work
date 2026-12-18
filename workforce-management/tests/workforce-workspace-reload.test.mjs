@@ -320,6 +320,17 @@ test('availability review and withdrawal require exact pending row and confirmed
  await assert.rejects(f.env.wfSavePendingAvailability(q.rows[0],'approved','fixture',q),/無法確認/);
  assert.deepEqual(f.toasts,[]);
 });
+for(const acting of ['manager','employee'])test(acting+' cannot POST twice on unchanged uncertain queue',async()=>{
+ const f=pendingAvailabilityFixture({acting,count:1,decisionProof:false});
+ await f.env.wfLoadPendingAvailability();
+ const q=f.env.wfPendingQueue(),decision=acting==='employee'?'withdrawn':'approved';
+ for(let n=0;n<2;n++)await assert.rejects(f.env.wfSavePendingAvailability(q.rows[0],decision,'fixture',q),/無法確認/);
+ assert.equal(f.requests.filter(r=>r[0]==='POST').length,1);
+ await f.env.wfLoadPendingAvailability();
+ assert.notEqual(f.env.wfPendingQueue(),q);
+ assert.equal(f.env.wfPendingQueue().rows.length,0);
+ assert.deepEqual(f.toasts,[]);
+});
 test('pending review never sends after A/B/A and employee cannot review',async()=>{
  const holdExact=deferred(),f=pendingAvailabilityFixture({count:1,holdExact});await f.env.wfLoadPendingAvailability();
  const q=f.env.wfPendingQueue(),submit=f.env.wfSavePendingAvailability(q.rows[0],'approved','fixture',q);
