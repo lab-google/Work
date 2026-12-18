@@ -488,3 +488,13 @@ test('employee history retries the failed third page with its exact cursor or re
  await f.ctx.wfLoadRequestHistory('retry');
  assert.equal(seen.length,before);
 });
+
+test('unknown HTTP outcome after decision dispatch locks retry even if refreshed request remains pending',async()=>{
+ for(const httpStatus of [408,503]){
+  const f=fixture({type:'leave',failure:Object.assign(Error('upstream failure'),{httpStatus}),reloadStatus:'pending'});
+  for(let i=0;i<2;i++)await assert.rejects(f.ctx.approve('request',true),/不要直接重送/);
+  assert.equal(f.requests.length,1);
+  assert.deepEqual(f.refreshes,['A']);
+  assert.deepEqual(f.notes,[]);
+ }
+});

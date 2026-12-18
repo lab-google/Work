@@ -1755,9 +1755,13 @@ async function wfReviewRequest(id,approved,reason='',form=null){
   }
   refresh=true;
  }catch(failure){
-  error=failure;
+  const status=failure?.httpStatus;
+  if(app.mode==='real'&&(status===408||status>=500)){
+   wfUnconfirmedRequestDecisions.add(decisionKey);
+   error=wfRequestDecisionUnconfirmed();
+  }else error=failure;
   // Another session might have already decided. Reload the queue, never retry a decision.
-  refresh=failure?.code==='request_decision_unconfirmed'||[400,403,409].includes(failure?.httpStatus);
+  refresh=error?.code==='request_decision_unconfirmed'||[400,403,409].includes(failure?.httpStatus);
  }finally{
   app.busy=false;
   if(refresh||app.reloadQueued||scope!==wfWorkspaceScope()){
