@@ -3741,7 +3741,9 @@ async function wfConfirmLeaveGrant(rpc,read,tenant,data,current){
     row.leave_kind!==kind||row.hours!==hours)throw uncertain();
  return row;
 }
+const wfUnconfirmedLeaveGrantForms=new WeakSet();
 async function wfSubmitLeaveGrant(data,form){
+ if(wfUnconfirmedLeaveGrantForms.has(form))return;
  const scope=wfWorkspaceScope(),tenant=app.tenantId,acting=role(),tab=app.tab,token=app.token;
  const active=()=>scope===wfWorkspaceScope()&&app.tab===tab&&role()===acting&&['owner','hr'].includes(acting);
  const current=()=>active()&&form?.isConnected&&$('overlay').querySelector('form[data-form="leave_grant"]')===form;
@@ -3752,6 +3754,17 @@ async function wfSubmitLeaveGrant(data,form){
  fields.forEach(field=>{field.disabled=true;});app.busy=true;
  let result;
  try{result=await wfConfirmLeaveGrant((fn,payload)=>call('/rest/v1/rpc/'+fn,'POST',payload,token,false),query,tenant,data,current);}
+ catch(error){
+  if(error?.code==='request_unconfirmed'){
+   wfUnconfirmedLeaveGrantForms.add(form);
+   if(current()){
+    const submit=form.querySelector('[type="submit"]');
+    if(submit)submit.disabled=true;
+    form.insertAdjacentHTML('beforeend','<p class="notice" role="alert">'+esc(error.message)+'</p>');
+   }
+  }
+  throw error;
+ }
  finally{
   app.busy=false;fields.forEach((field,i)=>{field.disabled=disabled[i];});
   if(!current()&&app.reloadQueued){app.reloadQueued=false;await reload(true);}
@@ -3785,7 +3798,7 @@ function showLeaveGrantForm(){
  const key=()=>JSON.stringify(['member_id','leave_kind','year'].map(k=>fields.namedItem(k).value));
  let target=key(),entered=demo?{target:key(),value:hours.value}:null,receipt=null;
  async function readGrant(){
-  if(demo||!live())return;
+  if(demo||!live()||wfUnconfirmedLeaveGrantForms.has(form))return;
   const [member,kind,year]=JSON.parse(key());
   receipt=null;submit.disabled=true;retry.hidden=true;
   if(!member||!kind||!/^\d{4}$/.test(year)||Number(year)<2000||Number(year)>2150){
@@ -3802,7 +3815,7 @@ function showLeaveGrantForm(){
      r.leave_kind!==kind||r.year!==Number(year)||!Number.isFinite(r.hours)||r.hours<0||r.hours>4000))
     throw Error('無法確認核定額度');
    current.textContent=rows.length?'目前核定總時數：'+rows[0].hours+' 小時（不是剩餘時數）。':'此員工在所選假別及年度尚未核定額度。';
-   request.ready=true;submit.disabled=false;
+   request.ready=true;submit.disabled=wfUnconfirmedLeaveGrantForms.has(form);
   }catch{
    if(live()&&receipt===request&&request.key===key()){
     current.textContent='無法確認原額度，暫停儲存；請重試。';retry.hidden=false;
