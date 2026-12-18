@@ -335,7 +335,7 @@ test('HR-LVE correction subtype persists independently from display text',()=>{
  const sql=migration('20261111_workforce_structured_correction_type.sql');
  for(const key of ['correction_type','漏上班卡','漏下班卡','上下班皆漏卡',
   '出勤時間更正','未分類','wm_request_correction_type'])assert.ok(sql.includes(key),key);
- assert.match(src,/x\.correction_type/);
+ assert.match(src,/function wfRequestTypeLabel\(row\)[\s\S]*?row\.correction_type/);
 });
 test('weekly hours reuse break-aware session engine, including midnight shifts',()=>{
  const begin=src.indexOf('function attendanceRows('),end=src.indexOf('async function runAttendanceDetail()',begin);

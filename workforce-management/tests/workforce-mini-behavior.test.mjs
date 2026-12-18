@@ -355,3 +355,24 @@ test('today overview paginates within scope and discards earlier pages if worksp
  await assert.rejects(wfLoadTodayShiftOverview(tenant,actor,day,check),/stale workspace/);
  assert.equal(calls.length,2);assert.equal(wfTodayOverviewRows(day),null);
 });
+
+test('trial request history and review share type and full Taipei period without reading other data',()=>{
+ const a=source.indexOf('function wfRequestTypeLabel('),b=source.indexOf('function requests(',a);
+ const {wfRequestTypeLabel,wfRequestPeriodCell}=new Function('kind','wfLeaveRecordLabel','esc','taiStamp',
+  source.slice(a,b)+';return {wfRequestTypeLabel,wfRequestPeriodCell}')(
+  v=>({leave:'請假',overtime:'加班',correction:'補卡',swap:'換班'})[v],
+  ()=> '事假',v=>String(v).replace(/"/g,'&quot;'),
+  stamp=>new Date(Date.parse(stamp)+28800000).toISOString().replace('T',' ').slice(0,16));
+ const row={kind:'leave',starts_at:'2026-12-23T14:00:00Z',ends_at:'2026-12-23T22:00:00Z'};
+ assert.equal(wfRequestTypeLabel(row),'請假 · 事假');
+ assert.equal(wfRequestTypeLabel({kind:'overtime',overtime_timing:'retroactive'}),'加班 · 事後補提');
+ assert.equal(wfRequestTypeLabel({kind:'overtime',overtime_timing:'constructor'}),'加班 · 未分類');
+ assert.equal(wfRequestTypeLabel({kind:'correction',reason:'【漏上班卡】原因'}),'補卡 · 漏上班卡');
+ assert.equal(wfRequestTypeLabel({kind:'swap'}),'換班');
+ const cell=wfRequestPeriodCell(row);
+ assert.match(cell,/開始：<time[^>]+>2026-12-23 22:00/);
+ assert.match(cell,/結束：<time[^>]+>2026-12-24 06:00/);
+ assert.match(wfRequestPeriodCell({...row,ends_at:'not dated'}),/結束：—/);
+ assert.match(source,/const requestRows=xs=>xs.map\(x=>tr\(\[esc\(wfRequestTypeLabel\(x\)\),wfRequestPeriodCell\(x\)/);
+ assert.match(source,/return tr\(\[personLabel\(r.member_id\),esc\(wfRequestTypeLabel\(r\)\),wfRequestPeriodCell\(r\)/);
+});
