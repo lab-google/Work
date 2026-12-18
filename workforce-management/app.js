@@ -478,6 +478,11 @@ async function reload(silent=false){
       corrections,leavePolicies,attendanceRules:attendanceRuleRows[0]||null,requestDocs,scheduleRules:scheduleRuleRows.find(x=>x.tenant_id===tenant&&x.effective_from<=scheduleRuleDay)||null,memberBranches,leaveCancellations,availabilityPolicy,leaveAmendments,
       leaveBalances:{},requestStages:[],server_at:new Date().toISOString()};
     const actor=members.find(m=>m.tenant_id===tenant&&m.user_id===userId);
+    if(!wfAdminMode){
+     const check=()=>{if(obsolete())throw Error('登入或企業已變更');};
+     try{data.todayRoster={day:scheduleRuleDay,rows:await wfLoadTodayShiftOverview(tenant,actor,scheduleRuleDay,check)};}catch{}
+     if(obsolete())return restart();
+    }
     if(actor?.role==='manager')data.orgReviewAccess=await call('/rest/v1/rpc/wm_org_review_access','POST',{p_tenant:tenant},app.token);
     if(['owner','hr'].includes(actor?.role)){[data.orgDelegations,data.orgPlans]=await Promise.all([call('/rest/v1/rpc/wm_org_list_delegations','POST',{p_tenant:tenant},app.token),call('/rest/v1/rpc/wm_org_list_plans','POST',{p_tenant:tenant},app.token)]);}
     if(obsolete())return restart();
@@ -663,16 +668,16 @@ function requestShortcutButtons(){
  return '<div class="request-shortcuts"><button type="button" class="btn primary" data-action="newLeaveRequest">＋ 請假</button><button type="button" class="btn" data-action="newOvertimeRequest">＋ 加班</button><button type="button" class="btn" data-action="newCorrectionRequest">＋ 補卡</button></div>';
 }
 function overview(){
- const d=app.data,m=d.members||[],s=d.shifts||[],req=d.requests||[],p=d.punches||[];
- const day=today(),todayShifts=wfPublishedDayShifts(s,app.tenantId,day);
+ const d=app.data,m=d.members||[],req=d.requests||[],p=d.punches||[];
+ const day=today(),todayShifts=wfTodayOverviewRows(day);
  const todayPunch=p.filter(x=>taiDay(x.punched_at)===today());
  const pending=req.filter(x=>x.status==='pending');
  heading(requestShortcutButtons());
- const cards='<div class="cards">'+stat('員工總數',m.filter(x=>x.status==='active').length,'目前在職人數')+stat('今日排班',todayShifts.length,'已發布的班次')+stat('今日打卡',todayPunch.length,'今日打卡次數')+stat('待審申請',pending.length,'請假、加班、補卡')+'</div>';
- const shiftRows=todayShifts.map(s=>tr([personLabel(s.member_id),esc(branch(s.branch_id)?.name||''),wfMiniTodayShiftTime(s,day),status(s.status)]));
+ const cards='<div class="cards">'+stat('員工總數',m.filter(x=>x.status==='active').length,'目前在職人數')+stat('今日排班',todayShifts?.length??'—','已發布的班次')+stat('今日打卡',todayPunch.length,'今日打卡次數')+stat('待審申請',pending.length,'請假、加班、補卡')+'</div>';
+ const shiftRows=todayShifts?.map(s=>tr([personLabel(s.member_id),esc(branch(s.branch_id)?.name||''),wfMiniTodayShiftTime(s,day),status(s.status)]));
  const act=p.slice(0,6).map(x=>'<li><span><b>'+personLabel(x.member_id)+'</b>　'+esc(kind(x.kind))+'</span><small>'+taiStamp(x.punched_at)+'</small></li>').join('')||'<li class="muted">尚無打卡紀錄</li>';
  const reqRows=pending.slice(0,6).map(x=>tr([personLabel(x.member_id),esc(kind(x.kind)),taiDay(x.starts_at),status(x.status)]));
- $('appContent').innerHTML=cards+'<div class="panels">'+panel('今日排班',table(['員工','分店','時間','狀態'],shiftRows),'<button class="btn small" data-action="gotoSchedule">完整班表</button>')+panel('最近打卡','<ul class="activity">'+act+'</ul>')+'</div>'+panel('待審核申請',table(['員工','項目','開始日期','狀態'],reqRows),'<button class="btn small" data-action="gotoApprovals">進入審核</button>');
+ $('appContent').innerHTML=cards+'<div class="panels">'+panel('今日排班',todayShifts?table(['員工','分店','時間','狀態'],shiftRows):wfTodayOverviewUnavailable(),'<button class="btn small" data-action="gotoSchedule">完整班表</button>')+panel('最近打卡','<ul class="activity">'+act+'</ul>')+'</div>'+panel('待審核申請',table(['員工','項目','開始日期','狀態'],reqRows),'<button class="btn small" data-action="gotoApprovals">進入審核</button>');
 }
 function schedule(){
  const control=$('appContent').ownerDocument?.activeElement;
@@ -5272,6 +5277,29 @@ function wfPublishedDayShifts(rows,tenant,day,memberId=null){
   return start<end&&start<to&&end>from;
  }).sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at)||Date.parse(a.ends_at)-Date.parse(b.ends_at));
 }
+// The generic calendar cache is ordered by start time and limited to 600 rows.
+// Future shifts can displace every current-day row. Read only the day/role in use.
+async function wfLoadTodayShiftOverview(tenant,actor,day,check,read=wfReadTenantKeyset){
+ if(!actor||!tenant||actor.tenant_id!==tenant||actor.status!=='active'||!actor.id||
+    !['owner','hr','manager','employee'].includes(actor.role)||!wfValidWeeklyDate(day))
+  throw Error('無法確認今日班表查詢範圍');
+ const from=new Date(day+'T00:00:00+08:00').toISOString(),to=new Date(dayAdd(day,1)+'T00:00:00+08:00').toISOString();
+ const memberId=actor.role==='employee'?actor.id:null;
+ const filters={select:'id,tenant_id,member_id,branch_id,starts_at,ends_at,status',
+  status:'eq.published',starts_at:'lt.'+to,ends_at:'gt.'+from};
+ if(memberId)filters.member_id='eq.'+memberId;
+ const rows=await read('wm_shifts',filters,tenant,check,'今日班表');check();
+ const visible=wfPublishedDayShifts(rows,tenant,day,memberId);
+ if(visible.length!==rows.length)throw Error('今日班表資料不完整');
+ return visible;
+}
+function wfTodayOverviewRows(day){
+ if(app.mode==='demo')return wfPublishedDayShifts(app.data?.shifts,app.tenantId,day);
+ return app.data?.todayRoster?.day===day?app.data.todayRoster.rows:null;
+}
+function wfTodayOverviewUnavailable(){
+ return '<p class="muted" role="status">暫時無法確認今日班表，請重新載入。</p><button type="button" class="btn small" data-action="retryLoad">重新載入</button>';
+}
 function wfMiniTodayShiftTime(shift,day){
  return wfScheduleCardTime(shift)+(taiDay(shift.starts_at)!==day?
   '<div class="muted" data-wf-shift-start-day>開始日：'+esc(taiDay(shift.starts_at))+'</div>':'');
@@ -8713,11 +8741,11 @@ render=function(){
   void wfSyncMiniMenu();
   const own=(app.data.members||[]).find(m=>m.user_id===app.user?.id&&m.tenant_id===app.tenantId);
   if(app.tab==='overview'&&!manager()){
-   const todayKey=today(),shifts=wfMiniTodayShifts(app.data.shifts,own,app.tenantId,todayKey);
+   const todayKey=today(),daily=wfTodayOverviewRows(todayKey),shifts=daily?wfMiniTodayShifts(daily,own,app.tenantId,todayKey):null;
    const pending=(app.data.requests||[]).filter(x=>x.member_id===own?.id&&x.status==='pending').length;
    const punches=(app.data.punches||[]).filter(x=>x.member_id===own?.id);
    $('pageActions').innerHTML=requestShortcutButtons();$('pageDescription').textContent='查看自己的班表、打卡及申請進度。';
-   main.innerHTML='<div class="cards">'+stat('今日班次',shifts.length)+stat('待審申請',pending)+'</div>'+panel('今日班表',table(['門市','時間'],shifts.map(x=>tr([esc(branch(x.branch_id)?.name||'—'),wfMiniTodayShiftTime(x,todayKey)]))))+panel('最近打卡',table(['時間','類型'],punches.slice(0,5).map(x=>tr([taiStamp(x.punched_at),esc(kind(x.kind))]))));return;
+   main.innerHTML='<div class="cards">'+stat('今日班次',shifts?.length??'—')+stat('待審申請',pending)+'</div>'+panel('今日班表',shifts?table(['門市','時間'],shifts.map(x=>tr([esc(branch(x.branch_id)?.name||'—'),wfMiniTodayShiftTime(x,todayKey)]))):wfTodayOverviewUnavailable())+panel('最近打卡',table(['時間','類型'],punches.slice(0,5).map(x=>tr([taiStamp(x.punched_at),esc(kind(x.kind))]))));return;
   }
   for(const p of main.querySelectorAll('.panel')){
    const title=p.querySelector('.section-title h2')?.textContent.trim();

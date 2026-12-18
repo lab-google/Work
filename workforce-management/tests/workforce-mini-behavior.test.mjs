@@ -260,7 +260,7 @@ test('MINI today includes own previously started shifts but not midnight endpoin
  assert.deepEqual(fn.wfMiniTodayShifts(rows,null,'company','2026-12-17'),[]);
  assert.match(fn.wfMiniTodayShiftTime(prior,'2026-12-17'),/開始日：2026-12-16/);
  assert.doesNotMatch(fn.wfMiniTodayShiftTime(today,'2026-12-17'),/開始日/);
- assert.match(source,/shifts=wfMiniTodayShifts\(app.data.shifts,own,app.tenantId,todayKey\)/);
+ assert.match(source,/shifts=daily\?wfMiniTodayShifts\(daily,own,app.tenantId,todayKey\)/);
 });
 
 test('manager home and employee trial count only published overlapping Taipei shifts in the same workspace',()=>{
@@ -283,6 +283,75 @@ test('manager home and employee trial count only published overlapping Taipei sh
  assert.deepEqual(ids(logic.wfPublishedDayShifts(rows,'T','2027-01-01')),['ongoing','morning','late-shift']);
  assert.deepEqual(ids(logic.wfMiniTodayShifts(rows,{id:'a',tenant_id:'T',status:'active'},'T','2027-01-01')),['late-shift']);
  assert.deepEqual(logic.wfPublishedDayShifts(rows,'','2027-01-01'),[]);
- assert.match(source,/todayShifts=wfPublishedDayShifts\(s,app.tenantId,day\)/);
+ assert.match(source,/todayShifts=wfTodayOverviewRows\(day\)/);
  assert.match(source,/const todays=wfMiniTodayShifts\(ownShifts,me,app.tenantId,today\(\)\)/);
+});
+
+test('today overview reads the complete overlap independently of calendar cache and respects personal scope',async()=>{
+ const a=source.indexOf('function wfMiniTodayShifts('),b=source.indexOf('function wfMiniTodayShiftTime(',a);
+ const app={mode:'real',tenantId:'tenant-a',data:{shifts:[]}};
+ const {wfLoadTodayShiftOverview,wfTodayOverviewRows}=new Function('app','wfValidWeeklyDate','dayAdd',
+  source.slice(a,b)+';return {wfLoadTodayShiftOverview,wfTodayOverviewRows}')(
+  app,d=>d==='2026-12-18',(d,n)=>new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10));
+ const actor={id:'member-a',tenant_id:app.tenantId,status:'active',role:'employee'};
+ const shift={id:'overnight',tenant_id:app.tenantId,member_id:actor.id,status:'published',
+  starts_at:'2026-12-17T22:00:00+08:00',ends_at:'2026-12-18T06:00:00+08:00'};
+ const day='2026-12-18',check=()=>{};
+ let calls=0;
+ const read=async(table,filters,tenant,guard)=>{
+  calls++;
+  assert.equal(table,'wm_shifts'); assert.equal(tenant,'tenant-a');assert.equal(guard,check);
+  assert.equal(filters.status,'eq.published');assert.equal(filters.member_id,'eq.member-a');
+  assert.equal(filters.starts_at,'lt.2026-12-18T16:00:00.000Z');
+  assert.equal(filters.ends_at,'gt.2026-12-17T16:00:00.000Z');
+  return [shift];
+ };
+ assert.equal(wfTodayOverviewRows(day),null); // do not trust empty/unrelated cached rows
+ const rows=await wfLoadTodayShiftOverview(app.tenantId,actor,day,check,read);
+ assert.equal(calls,1);assert.deepEqual(rows,[shift]);
+ app.data.todayRoster={day,rows};
+ assert.deepEqual(wfTodayOverviewRows(day),[shift]);
+ assert.equal(wfTodayOverviewRows('2026-12-19'),null);
+ await assert.rejects(wfLoadTodayShiftOverview(app.tenantId,{...actor,status:'inactive'},day,check,read),/範圍/);
+ await assert.rejects(wfLoadTodayShiftOverview(app.tenantId,actor,day,check,async()=>[{...shift,member_id:'other'}]),/不完整/);
+ await assert.rejects(wfLoadTodayShiftOverview(app.tenantId,actor,day,()=>{throw Error('stale');},async()=>[shift]),/stale/);
+ const noRows=await wfLoadTodayShiftOverview(app.tenantId,{...actor,role:'manager'},day,check,async(_t,f)=>{
+  assert.equal(f.member_id,undefined);return [];
+ });
+ assert.deepEqual(noRows,[]);
+ assert.equal(calls,1);
+});
+
+test('today overview paginates within scope and discards earlier pages if workspace changes',async()=>{
+ const ks=source.slice(source.indexOf('async function wfReadTenantKeyset('),source.indexOf('async function wfRunStaffingCoverage('));
+ const logic=source.slice(source.indexOf('function wfMiniTodayShifts('),source.indexOf('function wfMiniTodayShiftTime('));
+ const tenant='tenant-a',day='2026-12-18',actor={id:'member-a',tenant_id:tenant,status:'active',role:'employee'};
+ const app={mode:'real',tenantId:tenant,data:{shifts:[]}};
+ let generation=0;
+ const stamp=(d,n)=>new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10);
+ const batch=Array.from({length:251},(_,i)=>({
+  id:'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),tenant_id:tenant,member_id:actor.id,status:'published',
+  starts_at:'2026-12-17T22:00:00+08:00',ends_at:'2026-12-18T06:00:00+08:00'
+ }));
+ let calls=[],stale=false,fail=false;
+ const {wfLoadTodayShiftOverview,wfTodayOverviewRows}=new Function('app','query','wfValidWeeklyDate','dayAdd',
+  ks+logic+';return {wfLoadTodayShiftOverview,wfTodayOverviewRows}')(app,async(table,query)=>{
+  const q=new URLSearchParams(query); calls.push(q);
+  assert.equal(table,'wm_shifts');assert.equal(q.get('tenant_id'),'eq.tenant-a');assert.equal(q.get('member_id'),'eq.member-a');
+  assert.equal(q.get('status'),'eq.published');assert.equal(q.get('order'),'id.asc');
+  assert.equal(q.get('starts_at'),'lt.2026-12-18T16:00:00.000Z');assert.equal(q.get('ends_at'),'gt.2026-12-17T16:00:00.000Z');
+  if(calls.length===2&&fail)throw Error('503');
+  if(calls.length===2&&stale)generation+=2; // A->B->A: same tenant, different generation
+  const from=q.get('id')?.slice(3)||'';
+  return batch.filter(x=>x.id>from).slice(0,Number(q.get('limit')));
+ },d=>d===day,stamp);
+ const check=()=>{if(generation!==0)throw Error('stale workspace');};
+ assert.equal((await wfLoadTodayShiftOverview(tenant,actor,day,check)).length,251);
+ assert.deepEqual(calls.map(q=>q.get('id')),[null,'gt.'+batch[249].id,'gt.'+batch[250].id]);
+ calls=[];fail=true;
+ await assert.rejects(wfLoadTodayShiftOverview(tenant,actor,day,check),/503/);
+ assert.equal(wfTodayOverviewRows(day),null);
+ calls=[];fail=false;stale=true;
+ await assert.rejects(wfLoadTodayShiftOverview(tenant,actor,day,check),/stale workspace/);
+ assert.equal(calls.length,2);assert.equal(wfTodayOverviewRows(day),null);
 });
