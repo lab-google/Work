@@ -373,7 +373,7 @@ test('trial request history and review share type and full Taipei period without
  assert.match(cell,/開始：<time[^>]+>2026-12-23 22:00/);
  assert.match(cell,/結束：<time[^>]+>2026-12-24 06:00/);
  assert.match(wfRequestPeriodCell({...row,ends_at:'not dated'}),/結束：—/);
- assert.match(source,/const requestRows=xs=>xs.map\(x=>\[esc\(wfRequestTypeLabel\(x\)\),wfRequestPeriodCell\(x\)/);
+ assert.match(source,/const requestRows=xs=>xs.map\(x=>\{[\s\S]*?return \[esc\(wfRequestTypeLabel\(x\)\),wfRequestPeriodCell\(x\)/);
  assert.match(source,/return \[personLabel\(r.member_id\),esc\(wfRequestTypeLabel\(r\)\),wfRequestPeriodCell\(r\)/);
 });
 

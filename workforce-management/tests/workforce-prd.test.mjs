@@ -541,7 +541,9 @@ test('local trial uses durable isolated data and default attendance settings can
  assert.ok(swapped.notifications.some(n=>n.recipient_member_id===recipient.id&&n.title==='換班審核結果'));
  vm.runInContext("app.trialEmployeeCode='W006'",context);
  const stale=await vm.runInContext("demo()",context);context.stale=stale;
- await vm.runInContext("demo('request',{member_id:app.data.members.find(m=>m.employee_code==='W006').id,kind:'leave',leave_kind:'personal',starts_at:'2026-12-10T01:00:00Z',ends_at:'2026-12-10T03:00:00Z',reason:'跨分頁更新'})",context);
+ await assert.rejects(vm.runInContext("demo('request',{member_id:app.data.members.find(m=>m.employee_code==='W006').id,kind:'leave',leave_kind:'personal',starts_at:'2026-12-10T01:00:00Z',ends_at:'2026-12-10T03:00:00Z',reason:'不可送給沒有試用審核入口的負責人'})",context),/沒有此類申請的審核權限/);
+ vm.runInContext("app.trialEmployeeCode='W003'",context);
+ await vm.runInContext("demo('request',{member_id:app.data.members.find(m=>m.employee_code==='W003').id,kind:'leave',leave_kind:'personal',starts_at:'2026-12-10T01:00:00Z',ends_at:'2026-12-10T03:00:00Z',reason:'跨分頁更新'})",context);
  assert.throws(()=>vm.runInContext("wfTrialPersist(stale)",context),/其他分頁已更新/);
  assert.doesNotMatch(src,/\/rpc\/wm_demo_/);
 });
@@ -1213,4 +1215,38 @@ test('trial attendance closure rechecks the persisted employee explanation rathe
  assert.deepEqual(stored.punches,raw.punches);
  await assert.rejects(ctx.demo('attendance_resolve',{...request,reviewed:nowReviewed}),/異常案件已變更或結案/);
  assert.equal(persisted,1);
+});
+
+test('employee trial creates requests and notifications only when the assigned manager can review the exact request type',async()=>{
+ const a=src.indexOf('function wfTrialRoutedRequestKind('),b=src.indexOf('const wfTrialApplicantFields=',a);
+ const i=src.indexOf("async function demo(action='snapshot'"),j=src.indexOf('async function query(',i);
+ const member={id:'a',tenant_id:'T',status:'active',role:'employee',reports_to:'m',department_id:'unit'};
+ const reviewer={id:'m',tenant_id:'T',status:'active',role:'manager',org_review_enabled:true,org_review_kinds:['leave']};
+ const base={tenant:{id:'T'},members:[member,reviewer],departments:[{id:'unit'}],requests:[],notifications:[]};
+ let saved=structuredClone(base),writes=0;
+ const ctx=vm.createContext({app:{trialEmployeeCode:'W003'},DEMO_ID:'T',crypto:globalThis.crypto,
+  wfTrialRead:()=>structuredClone(saved),wfTrialBalances:()=>{},
+  wfTrialPersist:d=>{saved=d;writes++;},wfIsEmployeeTrial:()=>true,wfTrialActor:d=>d.members[0],
+  wfOrgChain:(id,units)=>units.filter(x=>x.id===id),kind:k=>k==='overtime'?'加班':k});
+ new vm.Script(src.slice(a,b)+src.slice(i,j)).runInContext(ctx);
+ assert.equal(ctx.wfTrialRequestReviewer(base,member,'leave')?.id,'m');
+ for(const type of ['correction','overtime','swap','unsupported'])assert.equal(ctx.wfTrialRequestReviewer(base,member,type),null);
+ for(const attributes of [
+  {tenant_id:'another-workspace'},{role:'hr'},{role:'owner'},{status:'inactive'},
+  {org_review_enabled:false},{org_managed_unit_ids:['elsewhere']},{id:'unrelated'}
+ ]){
+  assert.equal(ctx.wfTrialRequestReviewer({...base,members:[member,{...reviewer,...attributes}]},member,'leave'),null);
+ }
+ const data={member_id:'a',kind:'overtime',reason:'整理資料'};
+ await assert.rejects(ctx.demo('request',data),err=>err.code==='trial_request_reviewer_unavailable');
+ assert.equal(writes,0);assert.equal(saved.requests.length,0);assert.equal(saved.notifications.length,0);
+ saved.members[1].org_review_kinds.push('overtime');
+ await ctx.demo('request',data);
+ assert.equal(writes,1);assert.equal(saved.requests.length,1);assert.equal(saved.notifications.length,1);
+ assert.equal(saved.requests[0].reviewer_member_id,'m');
+ assert.equal(saved.notifications[0].recipient_member_id,'m');
+ saved.members[1].org_review_enabled=false;
+ assert.equal(ctx.wfTrialRequestReviewer(saved,saved.members[0],'overtime',saved.requests[0].reviewer_member_id),null);
+ assert.equal(saved.requests[0].status,'pending');
+ assert.equal(saved.requests[0].reviewer_member_id,'m');
 });
