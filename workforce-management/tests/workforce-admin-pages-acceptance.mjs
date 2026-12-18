@@ -79,13 +79,14 @@ async function readonlyRoute(context,company,forward){
     const body=req.postDataJSON(),tenant=await verifiedTenant();
     assert.ok(body.p_tenant===tenant&&body.p_year===2070&&body.p_month===1,'Only the selected synthetic month may be simulated');
     const attempt=++observed.month;
-    return route.fulfill({status:attempt===1?200:503,headers:{'access-control-allow-origin':pages},
-     json:attempt===1?{tenant_id:tenant,year:2070,month:1,rows:[
+    const rows=[
       {employee_code:'SIM-QA',name:'模擬試算',scheduled_minutes:60,observed_minutes:60,leave_minutes:0,incomplete_count:0,
        hourly_rate:null,estimated_cost:0},
       {employee_code:'SIM-ZERO',name:'模擬實際零成本',scheduled_minutes:60,observed_minutes:60,leave_minutes:0,incomplete_count:0,
        hourly_rate:0,estimated_cost:0}
-     ]}:
+     ];
+    return route.fulfill({status:attempt===1?200:503,headers:{'access-control-allow-origin':pages},
+     json:attempt===1?{tenant_id:tenant,year:2070,month:1,member_count:rows.length,rows}:
       {message:'隔離測試：模擬重新試算失敗'}});
    }
    if(m==='POST'&&path.startsWith('/rest/v1/rpc/')&&readRpcs.has(path.split('/').at(-1))){
