@@ -7040,13 +7040,28 @@ async function wfOrgCommit(payload,effective=today()){
  }
  if(workspace!==wfWorkspaceScope())return;closeModal();await reload(true);banner(future?'已排定組織異動生效日期':'組織設定已更新');
 }
+function wfOrgPlanLabel(plan,d){
+ const payload=plan?.payload,parts=[];
+ if(payload?.format==='work-org-v1'&&payload.tenant_id===d.tenant?.id&&payload.tenant_id){
+  const units=Array.isArray(payload.units)?payload.units:[],members=Array.isArray(payload.members)?payload.members:[];
+  for(const u of units.slice(0,3)){
+   if(!u?.id||typeof u.name!=='string')continue;
+   const parent=Object.hasOwn(u,'parent_department_id')?(u.parent_department_id?(units.find(x=>x?.id===u.parent_department_id)?.name||d.departments?.find(x=>x.id===u.parent_department_id)?.name||'未取得上級名稱'):'無（獨立體系）'):'未提供';
+   parts.push(u.name+'（預定上級：'+parent+'）');
+  }
+  for(const m of members.slice(0,3-parts.length)){const who=d.members?.find(x=>x.id===m?.id);if(who)parts.push('人員：'+who.display_name);}
+  if(parts.length&&units.length+members.length>parts.length)parts.push('另有 '+(units.length+members.length-parts.length)+' 筆');
+ }
+ return parts.length?parts.join('、'):'未提供對象明細';
+}
+function wfOrgPlanReference(plan){return plan?.id?'異動編號：'+plan.id:'無異動編號';}
 function wfOrgAdvancedPanel(){
  if(!wfOrgCanEdit()||wfIsEmployeeTrial())return '';
  const d=app.data||{},grants=d.orgDelegations||[],plans=d.orgPlans||[];
  const names=Object.fromEntries(wfOrgReviewKinds());
  return panel('組織進階管理','<div class="flex" style="flex-wrap:wrap"><button type="button" class="btn" data-org="delegation">＋ 代理審核</button><button type="button" class="btn" data-org="history">歷史組織圖</button><button type="button" class="btn" data-org="exportOrg">匯出組織 JSON</button><button type="button" class="btn" data-org="importOrg">批次匯入／預覽</button></div><div id="wfOrgAdvancedLists">'+
  (grants.length?'<h3>代理審核</h3>'+table(['原主管','代理人','期間','授權類型','狀態'],grants.map(g=>tr([personLabel(g.principal_id),personLabel(g.delegate_id),esc(g.starts_on+' ～ '+g.ends_on),esc((g.kinds||[]).map(k=>names[k]||k).join('、')),g.revoked_at?'已撤銷':g.ends_on<today()?'已到期':'<button type="button" class="btn small danger" data-org="revokeDelegate" data-id="'+esc(g.id)+'">撤銷</button>']))):'')+
- (plans.length?'<h3>預定異動</h3>'+table(['生效日','異動','狀態','操作'],plans.map(p=>tr([esc(p.effective_on),esc((p.units??p.payload?.units?.length??0)+' 單位／'+(p.members??p.payload?.members?.length??0)+' 人員'),esc(({pending:'等待生效',applied:'已生效',failed:'失敗',cancelled:'已取消'})[p.status]||p.status)+(p.error?'<br><small>'+esc(p.error)+'</small>':''),p.status==='pending'?'<button type="button" class="btn small danger" data-org="cancelPlan" data-id="'+esc(p.id)+'">取消</button>':'—']))):'')+'</div>');
+ (plans.length?'<h3>預定異動</h3>'+wfManageTable(['異動對象','生效日','狀態','操作'],plans.map(p=>[esc(wfOrgPlanLabel(p,d))+wfManageSub((p.units??p.payload?.units?.length??0)+' 單位／'+(p.members??p.payload?.members?.length??0)+' 人員')+wfManageSub(wfOrgPlanReference(p)),esc(p.effective_on),esc(({pending:'等待生效',applied:'已生效',failed:'失敗',cancelled:'已取消'})[p.status]||p.status)+(p.error?'<br><small>'+esc(p.error)+'</small>':''),p.status==='pending'?'<button type="button" class="btn small danger" data-org="cancelPlan" data-id="'+esc(p.id)+'">取消</button>':'—']),'plan'):'')+'</div>');
 }
 function wfOrgHistoryChart(snapshot){
  const units=snapshot.units||[],members=snapshot.members||[],seen=new Set(),lookup=new Map(units.map(u=>[u.id,u]));
@@ -7083,8 +7098,10 @@ async function wfOrgAdvancedClick(b){
   openModal('批次匯入組織',modalForm('wf_org_import',[{name:'file',label:'組織 JSON 檔',wide:true,html:'<input type="file" name="file" accept=".json,application/json">'},{name:'payload',label:'或貼上 JSON',wide:true,html:'<textarea name="payload" rows="5" placeholder="可先匯出本企業的組織 JSON 作為範本"></textarea>'},wfOrgEffectiveField()],'驗證與預覽')+'<div id="wfOrgImportResult"></div><p class="muted">只新增／修改檔案中列出的組織單位及既有員工設定，不刪除未列出的資料。</p>');
  }else{
   if(b.disabled)return true;
-  if(!confirm(name==='revokeDelegate'?'確定撤銷代理權限？':'確定取消預定異動？'))return true;
-  if(app.mode==='demo'){const d=wfTrialRead(),row=(name==='revokeDelegate'?d.orgDelegations:d.orgPlans)?.find(x=>x.id===b.dataset.id);if(!row)throw Error('找不到紀錄');if(name==='revokeDelegate')row.revoked_at=new Date().toISOString();else row.status='cancelled';wfTrialPersist(d);}
+  const plan=name==='cancelPlan'?(app.data?.orgPlans||[]).find(p=>p.id===b.dataset.id&&p.status==='pending'):null;
+  if(name==='cancelPlan'&&!plan)throw Error('這筆異動已不是等待生效，請更新清單。');
+  if(!confirm(plan?['確定取消這筆預定異動？',plan.effective_on,wfOrgPlanLabel(plan,app.data),wfOrgPlanReference(plan)].join('\n'):'確定撤銷代理權限？'))return true;
+  if(app.mode==='demo'){const d=wfTrialRead(),row=(name==='revokeDelegate'?d.orgDelegations:d.orgPlans)?.find(x=>x.id===b.dataset.id);if(!row)throw Error('找不到紀錄');if(name==='revokeDelegate')row.revoked_at=new Date().toISOString();else{if(row.status!=='pending')throw Error('這筆異動已不是等待生效，請更新清單。');row.status='cancelled';}wfTrialPersist(d);}
   else{
    const scope=wfWorkspaceScope(),actor=role(),tenant=app.tenantId,token=app.token,id=b.dataset.id;
    const current=()=>scope===wfWorkspaceScope()&&actor===role()&&app.tab==='org'&&wfOrgCanEdit()&&!wfIsEmployeeTrial();

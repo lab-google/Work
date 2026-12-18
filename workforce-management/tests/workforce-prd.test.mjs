@@ -1250,3 +1250,17 @@ test('employee trial creates requests and notifications only when the assigned m
  assert.equal(saved.requests[0].status,'pending');
  assert.equal(saved.requests[0].reviewer_member_id,'m');
 });
+
+test('scheduled organization rows name the submitted target, suppress foreign details and keep exact references',()=>{
+ const a=src.indexOf('function wfOrgPlanLabel('),b=src.indexOf('function wfOrgAdvancedPanel(',a);
+ const ctx=vm.createContext({});new vm.Script(src.slice(a,b)).runInContext(ctx);
+ const d={tenant:{id:'T'},departments:[{id:'P',name:'總處'}],members:[{id:'m',display_name:'小美'}]};
+ const plan=(id,units,members=[])=>({id,payload:{format:'work-org-v1',tenant_id:'T',units,members}});
+ const A=plan('a',[{id:'a',name:'總店',parent_department_id:null}]),B=plan('b',[{id:'b',name:'門市',parent_department_id:'P'}]);
+ assert.equal(ctx.wfOrgPlanLabel(A,d),'總店（預定上級：無（獨立體系））');
+ assert.equal(ctx.wfOrgPlanLabel(B,d),'門市（預定上級：總處）');
+ assert.equal(ctx.wfOrgPlanLabel(plan('c',[],[{id:'m'}]),d),'人員：小美');
+ assert.equal(ctx.wfOrgPlanLabel({...B,payload:{...B.payload,tenant_id:'X'}},d),'未提供對象明細');
+ assert.equal(ctx.wfOrgPlanLabel({id:'only',units:1,members:0},d),'未提供對象明細');
+ assert.notEqual(ctx.wfOrgPlanReference(A),ctx.wfOrgPlanReference(B));
+});
