@@ -7132,7 +7132,7 @@ async function wfLookupLocation(button){
   const result=await lookupWorkAddress(raw);
   if(!stillHere())return;
   if(draftEdited()){hint.textContent=keepDraft;return;}
-  if(!['matched','inferred'].includes(result.status)||!Number.isFinite(result.longitude)||!Number.isFinite(result.latitude)){hint.textContent='未找到可確認的門牌座標，請核對地址或手動輸入。';return;}
+  if(!['matched','inferred'].includes(result.status)||!Number.isFinite(result.longitude)||Math.abs(result.longitude)>180||!Number.isFinite(result.latitude)||Math.abs(result.latitude)>90){hint.textContent='未找到可確認的門牌座標，請核對地址或手動輸入。';return;}
   form.elements.namedItem('longitude').value=String(result.longitude);form.elements.namedItem('latitude').value=String(result.latitude);
   hint.textContent='已帶入座標'+(result.address?'：'+result.address:'')+'，請確認位置。';
   await wfSyncLocationMap(form,{center:true,baseline:true});
