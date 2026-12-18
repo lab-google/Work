@@ -3869,13 +3869,14 @@ function wfLeaveBalanceForm(selected){
 }
 function wfValidateLeaveBalances(rows,on){
  const hours=['granted_hours','carryover_hours','approved_hours','pending_hours','remaining_hours'];
- const id=x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x);
+ const id=x=>typeof x==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x);
  const day=x=>typeof x==='string'&&wfValidWeeklyDate(x);
  if(!Array.isArray(rows)||rows.some(r=>!id(r?.policy_id)||typeof r.kind!=='string'||!r.kind||
   typeof r.label!=='string'||!r.label||!['calendar','anniversary'].includes(r.yearly_basis)||
   !day(r.starts_on)||!day(r.ends_before)||r.starts_on>on||r.ends_before<=on||
   r.year!==Number(r.starts_on.slice(0,4))||hours.some(k=>typeof r[k]!=='number'||!Number.isFinite(r[k])||r[k]<0))||
-  new Set(rows.map(r=>r.kind)).size!==rows.length||rows.some(r=>{
+  new Set(rows.map(r=>r.kind)).size!==rows.length||
+  new Set(rows.map(r=>r.policy_id.toLowerCase())).size!==rows.length||rows.some(r=>{
    // SQL uses exact numeric hours; allow only rounding noise from JSON doubles,
    // not a different ledger balance. A negative balance is clamped to zero.
    const expected=Math.max(0,r.granted_hours+r.carryover_hours-r.approved_hours-r.pending_hours);
