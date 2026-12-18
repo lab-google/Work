@@ -292,6 +292,13 @@ function wfTrialSwapPair(data,request,now=Date.now()){
  const to=valid(request.target_shift_id,request.target_member_id,request.swap_target_offer);
  return from&&to&&from.id!==to.id&&from.member_id!==to.member_id?[from,to]:null;
 }
+// Compare the two proposed new owners against their other non-cancelled duties.
+function wfTrialSwapConflicts(shifts,source,target){
+ const conflict=(shift,member,exchanged)=>shifts.some(x=>
+  x.id!==exchanged&&x.member_id===member&&x.status!=='cancelled'&&
+  Date.parse(x.starts_at)<Date.parse(shift.ends_at)&&Date.parse(x.ends_at)>Date.parse(shift.starts_at));
+ return conflict(source,target.member_id,target.id)||conflict(target,source.member_id,source.id);
+}
 function wfAttendanceRulePayload(data){
   const grace=Number(data.grace_minutes),sla=Number(data.anomaly_sla_hours);
   const normalize=v=>{const x=String(v??'');return /^([01]\d|2[0-3]):[0-5]\d(?::00)?$/.test(x)?x.slice(0,5):null;};
@@ -399,6 +406,7 @@ async function demo(action='snapshot',data={}){
    const source=find('shifts',data.source_shift_id),target=find('shifts',data.target_shift_id),applicant=find('members',source.member_id),recipient=find('members',target.member_id);
    if(source.member_id===target.member_id||source.status!=='published'||target.status!=='published'||Date.parse(source.starts_at)<=Date.now()||Date.parse(target.starts_at)<=Date.now()||applicant.status!=='active'||recipient.status!=='active'||(wfIsEmployeeTrial()&&source.member_id!==wfTrialActor(d)?.id))throw Error('請選擇本人及另一位員工未開始的已發布班次');
    if(d.requests.some(r=>r.kind==='swap'&&r.status==='pending'&&[r.source_shift_id,r.target_shift_id].some(id=>id===source.id||id===target.id)))throw Error('該班次已有待審換班申請');
+   if(wfTrialSwapConflicts(d.shifts,source,target))throw Error('換班會與其他班表時間衝突，請重新選擇');
    add('requests',{kind:'swap',member_id:source.member_id,target_member_id:target.member_id,reviewer_member_id:applicant.reports_to||null,source_shift_id:source.id,target_shift_id:target.id,swap_source_offer:wfTrialSwapSlot(source),swap_target_offer:wfTrialSwapSlot(target),starts_at:source.starts_at,ends_at:source.ends_at,status:'pending',reason:data.reason||'換班申請',created_at:now});
    add('notifications',{recipient_member_id:recipient.id,title:'待確認換班申請',body:applicant.display_name+' 邀請你交換班次。',created_at:now,read_at:null});break;
   }
@@ -416,8 +424,7 @@ async function demo(action='snapshot',data={}){
     if(wfIsEmployeeTrial()&&!wfTrialReviewScope(d,recipient,'swap',actor))throw Error('核准換班必須同時具有雙方員工的審核權限');
     const pair=wfTrialSwapPair(d,r);if(!pair)throw Error('班表已變更或已開始，請重新申請');
     const [a,b]=pair;
-    const conflicts=(shift,member,except)=>d.shifts.some(x=>x.id!==except&&x.member_id===member&&x.status!=='cancelled'&&Date.parse(x.starts_at)<Date.parse(shift.ends_at)&&Date.parse(x.ends_at)>Date.parse(shift.starts_at));
-    if(conflicts(a,b.member_id,b.id)||conflicts(b,a.member_id,a.id))throw Error('換班後與其他班表時間衝突');
+    if(wfTrialSwapConflicts(d.shifts,a,b))throw Error('換班後與其他班表時間衝突');
     [a.member_id,b.member_id]=[b.member_id,a.member_id];a.updated_at=b.updated_at=now;
    }
    r.status=data.approved===true?'approved':'rejected';r.decided_at=now;r.decided_by=wfIsEmployeeTrial()?actor.id:null;r.decision_note=data.approved===true?'雙方同意，班表已交換':'主管未核准換班';
@@ -3114,7 +3121,8 @@ async function wfCurrentSwapSnapshot(){
  if(mode==='demo'){
   const d=wfTrialRead(),actor=wfIsEmployeeTrial()?wfTrialActor(d):null;
   if(wfIsEmployeeTrial()&&!actor)throw Error('無法確認示範員工身分');
-  return {shifts:upcoming(d.shifts||[]),members:d.members||[],isDemo:true,sourceMemberId:actor?.id||null,scope};
+  return {shifts:upcoming(d.shifts||[]),members:d.members||[],isDemo:true,sourceMemberId:actor?.id||null,scope,
+   canExchange:(source,target)=>!wfTrialSwapConflicts(d.shifts||[],source,target)};
  }
  if(!app.token||!app.tenantId||!app.user?.id)throw Error('請先登入並選擇企業');
  const tenant=app.tenantId,userId=app.user.id,p='tenant_id=eq.'+encodeURIComponent(tenant);
@@ -3128,12 +3136,12 @@ function wfSwapOptions(){
  const demo=app.mode==='demo',tenant=app.tenantId;
  const memberId=wfIsEmployeeTrial()?(getSelected()||''):demo?null:(wfAvailabilitySelf()?.id||'');
  const active=new Set((app.data?.members||[]).filter(m=>m.status==='active'&&(demo||m.tenant_id===tenant)).map(m=>m.id));
- const now=Date.now();
- const all=(app.data?.shifts||[]).filter(s=>s.status==='published'&&Date.parse(s.starts_at)>now&&active.has(s.member_id)&&(demo||s.tenant_id===tenant));
+ const now=Date.now(),shifts=app.data?.shifts||[];
+ const all=shifts.filter(s=>s.status==='published'&&Date.parse(s.starts_at)>now&&active.has(s.member_id)&&(demo||s.tenant_id===tenant));
  const sources=memberId===null?all:all.filter(s=>s.member_id===memberId);
  return {sources,targets:id=>{
   const source=sources.find(s=>s.id===id);
-  return source?all.filter(s=>s.member_id!==source.member_id):[];
+  return source?all.filter(s=>s.member_id!==source.member_id&&(!demo||!wfTrialSwapConflicts(shifts,source,s))):[];
  }};
 }
 function showSwapDialog(){

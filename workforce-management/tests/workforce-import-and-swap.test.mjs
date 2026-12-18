@@ -79,7 +79,8 @@ test('Swap submit guard accepts only fresh and authorized distinct published shi
  const start=swap.indexOf('function workforceSwapCanSubmit(');
  const end=swap.indexOf("document.addEventListener('submit'",start);
  assert.ok(start>0&&end>start);
- const canSubmit=new Function(swap.slice(start,end)+';return workforceSwapCanSubmit;')();
+ const pair=swap.slice(swap.indexOf('function swapPairAvailable('),swap.indexOf('function rebuildSwapTargets('));
+ const canSubmit=new Function(pair+swap.slice(start,end)+';return workforceSwapCanSubmit;')();
  const from={value:'one'},to={value:'two'};
  const form={querySelector:s=>s.includes('source_shift_id')?from:to};
  const cache={checkedAt:10000,isDemo:false,userId:'user-1',
@@ -96,6 +97,10 @@ test('Swap submit guard accepts only fresh and authorized distinct published shi
  to.value='one';
  assert.equal(canSubmit(form,cache,20000),false,'identical shifts must fail');
  to.value='two';
+ cache.isDemo=true;cache.sourceMemberId='employee-one';cache.canExchange=()=>false;
+ assert.equal(canSubmit(form,cache,20000),false,'trial cannot submit a conflict by editing the form');
+ cache.canExchange=()=>true;assert.equal(canSubmit(form,cache,20000),true);
+ cache.isDemo=false;delete cache.canExchange;
  cache.members[0].user_id='another-user';
  assert.equal(canSubmit(form,cache,20000),false,'employee cannot swap for someone else');
 });
@@ -1073,4 +1078,23 @@ test('created swap requires a pending receipt and the original two shift IDs',as
  changed=true;
  await assert.rejects(confirm(rpc,read([row]),tenant,input,()=>changed),{code:'request_unconfirmed'});
  assert.equal(writes,3);assert.equal(reads,2,'bad receipt and changed workspace must not read');
+});
+
+test('demo shift exchange rejects only real overlap for either owner and rechecks before final review',()=>{
+ const a=app.indexOf('function wfTrialSwapConflicts('),b=app.indexOf('function wfAttendanceRulePayload(',a);
+ const conflicts=new Function(app.slice(a,b)+';return wfTrialSwapConflicts;')();
+ const shift=(id,member_id,d,start,end,status='published')=>({...{id,member_id,status},starts_at:d+'T'+start+':00+08:00',ends_at:d+'T'+end+':00+08:00'});
+ const source=shift('x','A','2026-12-21','09:00','18:00'),target=shift('y','B','2026-12-22','09:00','18:00');
+ const startsWhenEnds=shift('touch','A','2026-12-22','18:00','22:00');
+ const overlapA=shift('a','A','2026-12-22','17:59','22:00'),overlapB=shift('b','B','2026-12-21','06:00','09:01');
+ assert.equal(conflicts([source,target,startsWhenEnds],source,target),false);
+ assert.equal(conflicts([source,target,overlapA],source,target),true);
+ assert.equal(conflicts([source,target,overlapB],source,target),true);
+ assert.equal(conflicts([source,target,{...overlapB,status:'cancelled'}],source,target),false);
+ assert.equal(conflicts([source,target,{...overlapB,member_id:'C'}],source,target),false);
+ const sameTime={...source,id:'other',member_id:'B'};
+ assert.equal(conflicts([source,sameTime],source,sameTime),false);
+ assert.match(app,/if\(wfTrialSwapConflicts\(d.shifts,source,target\)\)throw/);
+ assert.match(app,/if\(wfTrialSwapConflicts\(d.shifts,a,b\)\)throw/);
+ assert.match(app,/canExchange:\(source,target\)=>!wfTrialSwapConflicts/);
 });

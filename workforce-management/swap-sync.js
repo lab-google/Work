@@ -22,13 +22,17 @@ function fillSwapSelect(select,shifts,members,preferred){
  select.replaceChildren(...shifts.map(s=>new Option(swapLabel(s,members),s.id)));
  if(preferred&&shifts.some(x=>x.id===preferred))select.value=preferred;
 }
+function swapPairAvailable(cache,first,other){
+ return !!first&&!!other&&first.member_id!==other.member_id&&(!cache.canExchange||cache.canExchange(first,other));
+}
 function rebuildSwapTargets(form,cache){
  const from=form.querySelector('[name="source_shift_id"]');
  const to=form.querySelector('[name="target_shift_id"]');
  if(!from||!to)return;
  const selected=cache.shifts.find(x=>x.id===from.value);
  const old=to.value;
- const targets=cache.shifts.filter(x=>selected&&x.member_id!==selected.member_id)
+ const candidates=cache.shifts.filter(x=>selected&&x.member_id!==selected.member_id);
+ const targets=candidates.filter(x=>swapPairAvailable(cache,selected,x))
   .sort((a,b)=>{
    const diffA=Math.abs(Date.parse(a.starts_at)-Date.parse(selected.starts_at));
    const diffB=Math.abs(Date.parse(b.starts_at)-Date.parse(selected.starts_at));
@@ -42,7 +46,9 @@ function rebuildSwapTargets(form,cache){
  const notice=form.querySelector('[data-swap-sync-status]');
  if(notice)notice.textContent=targets.length
   ?'已同步最新班表；請確認雙方班次後送出。'
-  :'目前沒有另一位員工可交換的已發布班次。';
+  :candidates.length?'雙方現有班表與選項時間衝突，請改選自己的班次。':'目前沒有另一位員工可交換的已發布班次。';
+ const hint=form.querySelector('[data-swap-conflict-hint]');
+ if(hint)hint.textContent=targets.length<candidates.length?'已排除會與任一方現有班表重疊的班次。':'';
 }
 async function syncSwapForm(){
  const form=document.querySelector(SWAP_UI_SELECTOR);
@@ -65,6 +71,10 @@ async function syncSwapForm(){
   const source=fresh.isDemo?fresh.shifts.filter(s=>!fresh.sourceMemberId||s.member_id===fresh.sourceMemberId):
    fresh.shifts.filter(s=>fresh.members.some(m=>m.id===s.member_id&&m.user_id===fresh.userId));
   if(!source.length)throw new Error('目前沒有自己可交換的已發布班次');
+  if(fresh.canExchange){
+   const hint=document.createElement('p');hint.dataset.swapConflictHint='';hint.className='muted';
+   (to.closest('.field')||to.parentElement).appendChild(hint);
+  }
   swapFormCache.set(form,{...fresh,checkedAt:Date.now()});
   fillSwapSelect(from,source,fresh.members,sourceBefore);
   from.disabled=false;
@@ -99,7 +109,7 @@ function workforceSwapCanSubmit(form,cache,now=Date.now()){
  if(!from?.value||!to?.value||from.value===to.value)return false;
  const first=cache.shifts.find(s=>s.id===from.value&&s.status==='published');
  const other=cache.shifts.find(s=>s.id===to.value&&s.status==='published');
- if(!first||!other||first.member_id===other.member_id)return false;
+ if(!swapPairAvailable(cache,first,other))return false;
  return !!(cache.isDemo?(!cache.sourceMemberId||first.member_id===cache.sourceMemberId):cache.members.some(m=>m.id===first.member_id&&m.user_id===cache.userId));
 }
 document.addEventListener('submit',event=>{
