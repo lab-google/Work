@@ -1590,9 +1590,13 @@ function wfRenderPunchRecovery(){
  const node=$('wfPunchRecovery');if(node)node.innerHTML=wfPunchRecoveryHtml(wfOwnPunchContext());
 }
 function wfWebPunchReceipt(row,context,pending){
+ const stamp=row?.punched_at;
+ const valid=typeof stamp==='string'&&/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(stamp);
+ if(!valid||!Number.isFinite(Date.parse(stamp)))return false;
+ const midnight=new Date(valid[1]+'T00:00:00Z');
+ if(!Number.isFinite(midnight.getTime())||midnight.toISOString().slice(0,10)!==valid[1])return false;
  return !!row&&wfPunchUuid(row.id)&&row.tenant_id===context.tenant&&row.member_id===context.member&&
-  row.actor_id===context.actor&&row.kind===pending.kind&&row.idempotency_key===pending.key&&row.source==='web'&&
-  typeof row.punched_at==='string'&&Number.isFinite(Date.parse(row.punched_at));
+  row.actor_id===context.actor&&row.kind===pending.kind&&row.idempotency_key===pending.key&&row.source==='web';
 }
 async function wfPunchBounded(work){
  let timer;
