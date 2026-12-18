@@ -287,6 +287,32 @@ test('manager home and employee trial count only published overlapping Taipei sh
  assert.match(source,/const todays=wfMiniTodayShifts\(ownShifts,me,app.tenantId,today\(\)\)/);
 });
 
+test('employee personal and organization trial weeks use the same published interval boundary',()=>{
+ const a=source.indexOf('function wfPublishedDayShifts('),b=source.indexOf('// The generic calendar cache',a);
+ const week=new Function('wfValidWeeklyDate','dayAdd',source.slice(a,b)+';return wfPublishedWeekShifts')(
+  d=>d==='2026-12-28'||d==='2027-01-04',(d,n)=>new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10));
+ const row=(id,from,to,extra={})=>({id,tenant_id:'T',status:'published',member_id:'M',starts_at:from,ends_at:to,...extra});
+ const starts='2026-12-27T22:10:00+08:00',ends='2026-12-28T06:20:00+08:00';
+ const items=[
+  row('carry',starts,ends),
+  row('monday','2026-12-28T09:00:00+08:00','2026-12-28T12:00:00+08:00'),
+  row('both-weeks','2027-01-03T23:00:00+08:00','2027-01-04T05:00:00+08:00'),
+  row('already-ended',starts,'2026-12-28T00:00:00+08:00'),
+  row('future-boundary','2027-01-04T00:00:00+08:00','2027-01-04T06:20:00+08:00'),
+  row('draft',starts,ends,{status:'draft'}),row('canceled',starts,ends,{status:'cancelled'}),
+  row('different-company',starts,ends,{tenant_id:'U'}),
+  row('different-employee',starts,ends,{member_id:'X'}),
+  row('invalid-interval',ends,starts),row('missing-end',starts,null)
+ ];
+ const names=xs=>xs.map(x=>x.id);
+ assert.deepEqual(names(week(items,'T','2026-12-28','M')),['carry','monday','both-weeks']);
+ assert.deepEqual(names(week(items,'T','2026-12-28')),['carry','different-employee','monday','both-weeks']);
+ assert.deepEqual(names(week(items,'T','2027-01-04','M')),['both-weeks','future-boundary']);
+ assert.deepEqual(names(week(items,'T','2026-12-32','M')),[]);
+ assert.match(source,/const weekRows=wfPublishedWeekShifts\(ownShifts,app.tenantId,mon,id\)/);
+ assert.match(source,/data-wf-week-carry>上週延續/);
+});
+
 test('today overview reads the complete overlap independently of calendar cache and respects personal scope',async()=>{
  const a=source.indexOf('function wfMiniTodayShifts('),b=source.indexOf('function wfMiniTodayShiftTime(',a);
  const app={mode:'real',tenantId:'tenant-a',data:{shifts:[]}};

@@ -631,7 +631,7 @@ test('clearing any calendar view does not invalidate its date or discard schedul
 });
 
 test('employee trial schedule names the Taipei finish date only when it crosses midnight',()=>{
- const from=src.indexOf(' const shiftRows=xs=>',src.indexOf('function wfEmployeeTrialRender()'));
+ const from=src.indexOf(' const shiftRows=',src.indexOf('function wfEmployeeTrialRender()'));
  const to=src.indexOf(' const punchRows=',from);
  assert.ok(from>0&&to>from);
  const helpers=src.split('\n').filter(line=>line.startsWith('function taiDay(')||line.startsWith('function taiTime('));
@@ -644,6 +644,10 @@ test('employee trial schedule names the Taipei finish date only when it crosses 
   [create('2027-01-01T01:00:00Z','2027-01-01T09:00:00Z'),'09:00–17:00'],
  ];
  for(const [shift,expected] of pairs)assert.equal(rows([shift])[0][2],expected);
+ assert.match(rows([pairs[0][0]],'2026-12-30')[0][0],/^2026-12-29.*上週延續/);
+ assert.equal(rows([pairs[0][0]],'2026-12-29')[0][0],'2026-12-29');
+ assert.equal(rows([pairs[2][0]],'2027-01-01')[0][0],'2027-01-01');
+
 });
 
 test('trial overtime uses Taipei periods and the same timing boundaries as server',()=>{
