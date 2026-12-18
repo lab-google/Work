@@ -373,6 +373,28 @@ test('trial request history and review share type and full Taipei period without
  assert.match(cell,/開始：<time[^>]+>2026-12-23 22:00/);
  assert.match(cell,/結束：<time[^>]+>2026-12-24 06:00/);
  assert.match(wfRequestPeriodCell({...row,ends_at:'not dated'}),/結束：—/);
- assert.match(source,/const requestRows=xs=>xs.map\(x=>tr\(\[esc\(wfRequestTypeLabel\(x\)\),wfRequestPeriodCell\(x\)/);
- assert.match(source,/return tr\(\[personLabel\(r.member_id\),esc\(wfRequestTypeLabel\(r\)\),wfRequestPeriodCell\(r\)/);
+ assert.match(source,/const requestRows=xs=>xs.map\(x=>\[esc\(wfRequestTypeLabel\(x\)\),wfRequestPeriodCell\(x\)/);
+ assert.match(source,/return \[personLabel\(r.member_id\),esc\(wfRequestTypeLabel\(r\)\),wfRequestPeriodCell\(r\)/);
+});
+
+test('both trial roles keep labeled fields, one set of actions and table accessibility on narrow screens',()=>{
+ const a=source.indexOf('const wfTrialApplicantFields='),b=source.indexOf('function wfTrialReviewQueue(',a);
+ const {wfTrialRequestTable,wfTrialApplicantFields,wfTrialReviewFields}=new Function('esc',source.slice(a,b)+
+  ';return {wfTrialRequestTable,wfTrialApplicantFields,wfTrialReviewFields}')(String);
+ const css=readFileSync(new URL('../style.css',import.meta.url),'utf8');
+ const own=wfTrialRequestTable('自身申請',wfTrialApplicantFields,[['事假','兩個日期','原因','主管','待審','<button data-action="withdrawReq">撤回</button>']]);
+ const manager=wfTrialRequestTable('審核清單',wfTrialReviewFields,[['員工','事假','兩個日期','原因','待審','<button data-action="approve">核准</button><button data-action="reject">駁回</button>']]);
+ for(const html of [own,manager]){
+  assert.match(html,/<table[^>]+role="table"/);
+  assert.equal((html.match(/scope="col"/g)||[]).length,6);
+  assert.equal((html.match(/role="cell"/g)||[]).length,6);
+  assert.match(html,/data-field="status"><span class="wf-trial-field-label" aria-hidden="true">狀態/);
+  for(const value of ['兩個日期','原因','待審'])assert.match(html,new RegExp(value));
+ }
+ assert.equal((own.match(/data-action="withdrawReq"/g)||[]).length,1);
+ assert.equal((manager.match(/data-action="approve"/g)||[]).length,1);
+ assert.equal((manager.match(/data-action="reject"/g)||[]).length,1);
+ assert.match(wfTrialRequestTable('無資料',wfTrialApplicantFields,[]),/colspan="6" class="empty">目前沒有資料/);
+ assert.match(css,/@media screen and \(max-width:700px\)\s*\{[\s\S]*?wf-trial-request-row\{display:grid/);
+ assert.match(css,/data-field="status"\]\{grid-row:1;grid-column:2/);
 });

@@ -8970,15 +8970,26 @@ function wfTrialCanReview(data,request,actor=wfTrialActor(data)){
 function wfTrialReviewScope(data,member,kind,actor){
  return !!actor&&actor.role==='manager'&&actor.org_review_enabled!==false&&!!member&&member.status==='active'&&member.id!==actor.id&&(!Array.isArray(actor.org_review_kinds)||actor.org_review_kinds.includes(kind))&&(Array.isArray(actor.org_managed_unit_ids)?[member.department_id,...(member.org_secondary_unit_ids||[])].some(id=>wfOrgChain(id,data.departments||[]).some(u=>actor.org_managed_unit_ids.includes(u.id))):member.reports_to===actor.id);
 }
+const wfTrialApplicantFields=[['type','類型'],['period','申請期間'],['reason','原因'],['reviewer','審核主管'],['status','狀態'],['actions','操作']];
+const wfTrialReviewFields=[['applicant','申請人'],['type','類型'],['period','期間'],['reason','原因'],['status','狀態'],['actions','操作']];
+function wfTrialRequestTable(label,fields,rows){
+ const header=fields.map(([,name])=>'<th role="columnheader" scope="col">'+esc(name)+'</th>').join('');
+ const body=rows.map(values=>'<tr role="row" class="wf-trial-request-row">'+fields.map(([key,name],i)=>
+  '<td role="cell" data-field="'+key+'"><span class="wf-trial-field-label" aria-hidden="true">'+esc(name)+'</span>'+
+  '<div class="wf-trial-field-value">'+values[i]+'</div></td>').join('')+'</tr>').join('');
+ return '<div class="table-wrap wf-trial-request-wrap"><table class="data-table wf-trial-request-table" role="table" aria-label="'+esc(label)+'">'+
+  '<thead role="rowgroup"><tr role="row">'+header+'</tr></thead><tbody role="rowgroup">'+
+  (body||'<tr role="row"><td role="cell" colspan="'+fields.length+'" class="empty">目前沒有資料</td></tr>')+'</tbody></table></div>';
+}
 function wfTrialReviewQueue(){
  const requests=(app.data.requests||[]).filter(r=>wfTrialCanReview(app.data,r));
  const rows=requests.map(r=>{
   const swap=r.kind==='swap',canReviewBoth=!swap||wfTrialReviewScope(app.data,person(r.target_member_id),'swap',wfTrialEmployee());
   const blocked=!swap?'':!wfTrialSwapPair(app.data,r)?'班次已變更或已開始':!r.target_accepted_at?'等待對方同意':!canReviewBoth?'無雙方審核權限':'';
   const approve=blocked?'<span class="muted">'+blocked+'</span>':'<button class="btn small primary" data-action="approve" data-id="'+esc(r.id)+'">核准</button>';
-  return tr([personLabel(r.member_id),esc(wfRequestTypeLabel(r)),wfRequestPeriodCell(r),esc(r.reason||'—'),status(r.status),r.status==='pending'?'<div class="flex">'+approve+'<button class="btn small danger" data-action="reject" data-id="'+esc(r.id)+'">駁回</button></div>':esc(r.decision_note||'已處理')]);
+  return [personLabel(r.member_id),esc(wfRequestTypeLabel(r)),wfRequestPeriodCell(r),esc(r.reason||'—'),status(r.status),r.status==='pending'?'<div class="flex">'+approve+'<button class="btn small danger" data-action="reject" data-id="'+esc(r.id)+'">駁回</button></div>':esc(r.decision_note||'已處理')];
  });
- $('appContent').innerHTML='<div class="cards">'+stat('待審件數',requests.filter(r=>r.status==='pending').length)+stat('已核准',requests.filter(r=>r.status==='approved').length)+stat('已駁回',requests.filter(r=>r.status==='rejected').length)+'</div>'+panel('我的簽核工作清單',table(['申請人','類型','期間','原因','狀態','操作'],rows)+'<p class="muted">僅顯示指派給你的下屬申請，不含本人或其他獨立體系的申請。</p>');
+ $('appContent').innerHTML='<div class="cards">'+stat('待審件數',requests.filter(r=>r.status==='pending').length)+stat('已核准',requests.filter(r=>r.status==='approved').length)+stat('已駁回',requests.filter(r=>r.status==='rejected').length)+'</div>'+panel('我的簽核工作清單',wfTrialRequestTable('我的簽核工作清單',wfTrialReviewFields,rows)+'<p class="muted">僅顯示指派給你的下屬申請，不含本人或其他獨立體系的申請。</p>');
 }
 function wfTrialSwapConsentPanel(id){
  const slot=s=>esc(branch(s.branch_id)?.name||'—')+'｜'+esc(taiStamp(s.starts_at))+' ～ '+esc(taiStamp(s.ends_at));
@@ -9003,7 +9014,7 @@ function wfEmployeeTrialRender(){
   return tr([esc(startDay),esc(branch(x.branch_id)?.name||'—'),esc(time),status(x.status)]);
  });
  const punchRows=xs=>xs.map(x=>tr([esc(taiStamp(x.punched_at)),esc(kind(x.kind)),esc(wfPunchSourceLabel(x.source))]));
- const requestRows=xs=>xs.map(x=>tr([esc(wfRequestTypeLabel(x)),wfRequestPeriodCell(x),esc(x.reason||'—'),personLabel(x.reviewer_member_id||me.reports_to),status(x.status),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':'—']));
+ const requestRows=xs=>xs.map(x=>[esc(wfRequestTypeLabel(x)),wfRequestPeriodCell(x),esc(x.reason||'—'),personLabel(x.reviewer_member_id||me.reports_to),status(x.status),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':'—']);
  const shortcut=(tab,label)=>'<button type="button" class="btn" data-employee-trial-tab="'+tab+'">'+label+'</button>';
  if(app.tab==='overview'){
   const todays=wfMiniTodayShifts(ownShifts,me,app.tenantId,today());
@@ -9017,7 +9028,7 @@ function wfEmployeeTrialRender(){
  }else if(app.tab==='requests'){
   $('pageActions').innerHTML=requestShortcutButtons();
   const balances=app.data.leaveBalances?.[id]||[];
-  main.innerHTML=panel('我的申請紀錄',table(['類型','申請期間','原因','審核主管','狀態','操作'],requestRows(ownRequests)))+panel('我的假期額度',table(['假別','核定時數','待審占用','剩餘時數'],balances.map(b=>tr([esc(b.label),esc(b.granted_hours)+' 小時',esc(b.pending_hours)+' 小時',esc(b.remaining_hours)+' 小時']))));
+  main.innerHTML=panel('我的申請紀錄',wfTrialRequestTable('我的申請紀錄',wfTrialApplicantFields,requestRows(ownRequests)))+panel('我的假期額度',table(['假別','核定時數','待審占用','剩餘時數'],balances.map(b=>tr([esc(b.label),esc(b.granted_hours)+' 小時',esc(b.pending_hours)+' 小時',esc(b.remaining_hours)+' 小時']))));
  main.insertAdjacentHTML('beforeend',wfTrialSwapConsentPanel(id));
  }else if(app.tab==='approvals'){wfTrialReviewQueue();
  }else if(app.tab==='inbox'){

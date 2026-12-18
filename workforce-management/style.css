@@ -651,3 +651,21 @@ main:has(.wf-manage-panel) .page-head{display:none}
 
 /* Static navigation: the same final layout is present before application JS. */
 .wf-menu-group>summary{cursor:pointer;padding:9px 8px;font-weight:700;color:inherit;font-size:13px;border-radius:6px}.wf-menu-children{margin:0 0 4px 12px;padding-left:6px;border-left:1px solid var(--wm-line,#d8d5df);display:flex;flex-direction:column;gap:2px}.sidebar nav [hidden]{display:none!important}
+
+/* Preserve the same request history fields/actions on narrow screens and desktop. */
+.wf-trial-request-table .wf-trial-field-label{display:none}
+@media screen and (max-width:700px) {
+ .wf-trial-request-wrap{overflow:visible}
+ .wf-trial-request-table{display:block;white-space:normal}
+ .wf-trial-request-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .wf-trial-request-table tbody{display:block}
+ .wf-trial-request-table .wf-trial-request-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px 12px;padding:12px;margin:0 0 10px;border:1px solid #e3dbe9;border-radius:8px}
+ .wf-trial-request-table .wf-trial-request-row td{min-width:0;padding:0;border:0;background:transparent;font-weight:400;grid-column:1/-1;overflow-wrap:anywhere}
+ .wf-trial-request-table .wf-trial-request-row:hover td{background:transparent}
+ .wf-trial-request-table .wf-trial-request-row td:first-child{grid-row:1;grid-column:1;font-weight:620}
+ .wf-trial-request-table .wf-trial-request-row td[data-field="status"]{grid-row:1;grid-column:2;text-align:right}
+ .wf-trial-request-table .wf-trial-field-label{display:block;font-size:12px;color:#62566c;margin-bottom:2px}
+ .wf-trial-request-table td[data-field="period"] time{font-variant-numeric:tabular-nums}
+ .wf-trial-request-table td[data-field="actions"] .flex{display:flex;flex-wrap:wrap;gap:8px}
+ .wf-trial-request-table td[data-field="actions"] .btn{min-height:44px}
+}
