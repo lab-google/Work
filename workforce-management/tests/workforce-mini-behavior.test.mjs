@@ -398,3 +398,20 @@ test('both trial roles keep labeled fields, one set of actions and table accessi
  assert.match(css,/@media screen and \(max-width:700px\)\s*\{[\s\S]*?wf-trial-request-row\{display:grid/);
  assert.match(css,/data-field="status"\]\{grid-row:1;grid-column:2/);
 });
+
+test('trial applicant sees only final recorded decision feedback next to their original request',()=>{
+ const a=source.indexOf('function wfTrialApplicantReason('),b=source.indexOf('function wfTrialRequestTable(',a);
+ const render=new Function('esc',source.slice(a,b)+';return wfTrialApplicantReason')(v=>String(v).replace(/</g,'&lt;'));
+ const row={reason:'本人的原始說明',decision_note:'  本人原申請須附交接人員 <保留>  '};
+ const rejected=render({...row,status:'rejected'});
+ assert.match(rejected,/本人的原始說明/);
+ assert.match(rejected,/駁回原因/);
+ assert.match(rejected,/本人原申請須附交接人員 &lt;保留>/);
+ assert.doesNotMatch(rejected,/<保留>/);
+ assert.match(render({...row,status:'rejected',decision_note:'  '}),/未留下說明/);
+ assert.match(render({...row,status:'approved'}),/審核說明/);
+ assert.doesNotMatch(render({...row,status:'approved',decision_note:null}),/審核說明/);
+ for(const status of ['pending','withdrawn'])assert.equal(render({...row,status}),row.reason);
+ assert.match(source,/ownRequests=\(app.data.requests\|\|\[\]\).filter\(x=>x.tenant_id===app.tenantId&&x.member_id===id\)/);
+ assert.match(source,/wfRequestPeriodCell\(x\),wfTrialApplicantReason\(x\)/);
+});

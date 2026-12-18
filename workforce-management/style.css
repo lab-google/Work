@@ -654,6 +654,7 @@ main:has(.wf-manage-panel) .page-head{display:none}
 
 /* Preserve the same request history fields/actions on narrow screens and desktop. */
 .wf-trial-request-table .wf-trial-field-label{display:none}
+.wf-trial-request-feedback{margin-top:8px;padding-top:8px;border-top:1px solid #e3dbe9;max-width:38ch;white-space:pre-wrap;overflow-wrap:anywhere}
 @media screen and (max-width:700px) {
  .wf-trial-request-wrap{overflow:visible}
  .wf-trial-request-table{display:block;white-space:normal}

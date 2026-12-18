@@ -8970,8 +8970,15 @@ function wfTrialCanReview(data,request,actor=wfTrialActor(data)){
 function wfTrialReviewScope(data,member,kind,actor){
  return !!actor&&actor.role==='manager'&&actor.org_review_enabled!==false&&!!member&&member.status==='active'&&member.id!==actor.id&&(!Array.isArray(actor.org_review_kinds)||actor.org_review_kinds.includes(kind))&&(Array.isArray(actor.org_managed_unit_ids)?[member.department_id,...(member.org_secondary_unit_ids||[])].some(id=>wfOrgChain(id,data.departments||[]).some(u=>actor.org_managed_unit_ids.includes(u.id))):member.reports_to===actor.id);
 }
-const wfTrialApplicantFields=[['type','類型'],['period','申請期間'],['reason','原因'],['reviewer','審核主管'],['status','狀態'],['actions','操作']];
+const wfTrialApplicantFields=[['type','類型'],['period','申請期間'],['reason','申請原因'],['reviewer','審核主管'],['status','狀態'],['actions','操作']];
 const wfTrialReviewFields=[['applicant','申請人'],['type','類型'],['period','期間'],['reason','原因'],['status','狀態'],['actions','操作']];
+function wfTrialApplicantReason(row){
+ const note=typeof row.decision_note==='string'?row.decision_note.trim():'';
+ const hasFeedback=row.status==='rejected'||(row.status==='approved'&&note);
+ return esc(row.reason||'—')+(hasFeedback?
+  '<div class="wf-trial-request-feedback"><strong>'+(row.status==='rejected'?'駁回原因':'審核說明')+
+  '</strong><div>'+esc(note||'未留下說明')+'</div></div>':'');
+}
 function wfTrialRequestTable(label,fields,rows){
  const header=fields.map(([,name])=>'<th role="columnheader" scope="col">'+esc(name)+'</th>').join('');
  const body=rows.map(values=>'<tr role="row" class="wf-trial-request-row">'+fields.map(([key,name],i)=>
@@ -9007,14 +9014,14 @@ function wfTrialSwapConsentPanel(id){
 function wfEmployeeTrialRender(){
  const me=wfTrialEmployee(),main=$('appContent');heading();
  if(!me){main.innerHTML=panel('沒有示範主管','<p>請切換企業試用版確認示範主管仍在職。</p>');return;}
- const id=me.id,ownShifts=(app.data.shifts||[]).filter(x=>x.member_id===id&&x.status==='published'),ownRequests=(app.data.requests||[]).filter(x=>x.member_id===id).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)),events=(app.data.punches||[]).filter(x=>x.member_id===id).sort((a,b)=>Date.parse(b.punched_at)-Date.parse(a.punched_at));
+ const id=me.id,ownShifts=(app.data.shifts||[]).filter(x=>x.member_id===id&&x.status==='published'),ownRequests=(app.data.requests||[]).filter(x=>x.tenant_id===app.tenantId&&x.member_id===id).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)),events=(app.data.punches||[]).filter(x=>x.member_id===id).sort((a,b)=>Date.parse(b.punched_at)-Date.parse(a.punched_at));
  const shiftRows=xs=>xs.map(x=>{
   const startDay=taiDay(x.starts_at),endDay=taiDay(x.ends_at);
   const time=taiTime(x.starts_at)+'–'+taiTime(x.ends_at)+(endDay===startDay?'':'（'+endDay+'）');
   return tr([esc(startDay),esc(branch(x.branch_id)?.name||'—'),esc(time),status(x.status)]);
  });
  const punchRows=xs=>xs.map(x=>tr([esc(taiStamp(x.punched_at)),esc(kind(x.kind)),esc(wfPunchSourceLabel(x.source))]));
- const requestRows=xs=>xs.map(x=>[esc(wfRequestTypeLabel(x)),wfRequestPeriodCell(x),esc(x.reason||'—'),personLabel(x.reviewer_member_id||me.reports_to),status(x.status),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':'—']);
+ const requestRows=xs=>xs.map(x=>[esc(wfRequestTypeLabel(x)),wfRequestPeriodCell(x),wfTrialApplicantReason(x),personLabel(x.reviewer_member_id||me.reports_to),status(x.status),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':'—']);
  const shortcut=(tab,label)=>'<button type="button" class="btn" data-employee-trial-tab="'+tab+'">'+label+'</button>';
  if(app.tab==='overview'){
   const todays=wfMiniTodayShifts(ownShifts,me,app.tenantId,today());
