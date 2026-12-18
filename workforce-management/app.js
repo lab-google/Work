@@ -1774,7 +1774,7 @@ async function wfReviewRequest(id,approved,reason='',form=null){
   refresh=true;
  }catch(failure){
   const status=failure?.httpStatus;
-  if(app.mode==='real'&&(status===408||status>=500)){
+  if(app.mode==='real'&&(!Number.isInteger(status)||status===408||status>=500)){
    wfUnconfirmedRequestDecisions.add(decisionKey);
    error=wfRequestDecisionUnconfirmed();
   }else error=failure;

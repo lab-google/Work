@@ -84,10 +84,11 @@ test('a receipt for another request or a wrong decision refreshes once without s
 });
 
 test('offline failure does not retry or close the editable rejection draft',async()=>{
- const f=fixture({failure:Error('offline')});
- await assert.rejects(f.ctx.wfReviewRequest('request',false,'測試理由',{isConnected:true}),/offline/);
+ const f=fixture({failure:new TypeError('Failed to fetch'),reloadStatus:'pending'});
+ await assert.rejects(f.ctx.wfReviewRequest('request',false,'測試理由',{isConnected:true}),/無法確認/);
+ await assert.rejects(f.ctx.wfReviewRequest('request',false,'測試理由',{isConnected:true}),/不要直接重送/);
  assert.equal(f.requests.length,1);
- assert.deepEqual(f.refreshes,[]);
+ assert.deepEqual(f.refreshes,['A']);
  assert.equal(f.closed(),0);
  assert.equal(f.app.busy,false);
 });
