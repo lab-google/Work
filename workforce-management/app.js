@@ -5347,9 +5347,10 @@ async function commitShiftMove(source){
  source.saving=true;source.dispatched=false;input.disabled=true;wfRenderShiftMovePreview();
  try{await wfSaveShiftMove(source,preview,check);}
  catch(error){
-  if(error.code==='shift_move_unconfirmed'||source.dispatched&&error instanceof TypeError){
+  if(error?.code==='shift_move_unconfirmed'||source.dispatched&&
+      (error instanceof TypeError||error?.httpStatus===408||error?.httpStatus>=500)){
    source.unconfirmed=true;
-   if(!error.code)throw Error('改期已嘗試送出，但連線沒有回執。請重新整理確認結果，不要直接重送。');
+   if(error?.code!=='shift_move_unconfirmed')throw Error('改期已嘗試送出，但連線沒有回執。請重新整理確認結果，不要直接重送。');
   }
   throw error;
  }
