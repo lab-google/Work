@@ -1101,3 +1101,32 @@ test('employee trial submission observes configured cutoff, including exact boun
  assert.match(fn({cutoff_hours:24},'malformed',now).error,/有效的開始時間/);
  assert.match(src,/if\(wfIsEmployeeTrial\(\)\)\{\s*if\(data.member_id!==wfTrialActor\(d\)\?\.id\)[\s\S]*?wfTrialAvailabilityCutoff\(d.availabilityPolicy,data.starts_at\)/);
 });
+
+test('trial HR preview uses actual legacy roster scope without enabling unsaved rules',()=>{
+ const a=src.indexOf('function wfTrialScheduleVisibility('),b=src.indexOf('function wfTrialSharedSchedule(',a);
+ const o=src.indexOf('function wfOrgChain('),p=src.indexOf('function wfOrgMaxDepth(',o);
+ const r=src.indexOf('function wfVisibilityMemberIds('),s=src.indexOf('let wfVisibilityState=',r);
+ const ctx=vm.createContext({});
+ new vm.Script(src.slice(o,p)+src.slice(r,s)+src.slice(a,b)).runInContext(ctx);
+ const dept=(id,parent_department_id)=>({id,parent_department_id});
+ const member=(id,department_id,extra={})=>({id,department_id,status:'active',role:'employee',...extra});
+ const actor=member('a','unit'),manager=member('m','unit',{role:'manager',org_managed_unit_ids:['unit']});
+ const demo={attendanceRules:{org_schedule_level:0,org_schedule_scope:0},departments:[dept('root',null),dept('unit','root'),dept('sub','unit'),dept('other','root')],
+  members:[actor,manager,member('peer','unit'),member('subordinate','sub'),member('outsider','other'),member('inactive','unit',{status:'inactive'})]};
+ const ids=(who,view='org')=>[...ctx.wfTrialScheduleVisibility(demo,who,view).ids].sort();
+ const company=['a','m','outsider','peer','subordinate'];
+ assert.deepEqual(ids(actor),['a','m','peer','subordinate']);
+ assert.deepEqual(ids(actor,'mine'),['a']);
+ demo.attendanceRules.org_schedule_level=-1;
+ assert.deepEqual(ids(actor),company);
+ demo.attendanceRules.org_schedule_level=-2;
+ assert.deepEqual(ids(actor),['a']);
+ assert.deepEqual(ids(manager),['a','m','peer','subordinate']);
+ demo.scheduleVisibility={enabled:true,rules:[{actor_member:'a',effect:'allow',scopes:['company']},
+  {actor_member:'a',effect:'deny',scopes:['company'],target_member:'outsider'}]};
+ assert.deepEqual(ids(actor),['a','m','peer','subordinate']);
+ assert.deepEqual(ids(actor,'mine'),['a']);
+ assert.match(src,/const \{ids\}=wfTrialScheduleVisibility\(app.data,actor\);/);
+ assert.match(src,/\{scope,label,ids\}=wfTrialScheduleVisibility\(data,wfTrialEmployee\(\),view\)/);
+ assert.match(src,/!state.config.enabled&&app.mode!=='demo'/);
+});

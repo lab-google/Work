@@ -6683,7 +6683,7 @@ function wfVisibilityMarkup(state){
  const field=(name,label,opts,selected,blank)=>'<div class="field"><label>'+esc(label)+'</label><select data-vis-field="'+name+'" aria-label="'+esc(label)+'">'+wfVisibilityOptions(opts,selected,blank)+'</select></div>';
  const cards=state.draft.map((r,i)=>'<section class="org-surface" data-vis-rule="'+i+'" style="margin:12px 0;padding:14px"><div class="flex" style="justify-content:space-between"><strong>規則 '+(i+1)+'</strong><button type="button" class="btn small danger" data-wf-vis="remove" data-index="'+i+'">移除</button></div><div class="toolbar" style="flex-wrap:wrap;align-items:end">'+field('effect','規則類型',[['allow','允許查看'],['deny','禁止查看']],r.effect,'請選擇')+field('actor_title','適用職位',titles,r.actor_title,'不限職位')+field('actor_unit','適用單位（含下級）',uopts,r.actor_unit,'不限單位')+field('actor_member','個別員工例外',mopts,r.actor_member,'不限個人')+'</div><p><strong>可以查看的對象範圍</strong></p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px">'+WF_VIS_SCOPES.map(([id,label])=>'<label><input type="checkbox" data-vis-scope="'+id+'" '+(r.scopes.includes(id)?'checked':'')+'> '+esc(label)+'</label>').join('')+'</div><details open style="margin-top:12px"><summary>額外指定目標組織（可複選）</summary><div style="max-height:200px;overflow:auto;padding:8px">'+uopts.map(([id,label])=>'<label style="display:block;padding:4px"><input type="checkbox" data-vis-unit="'+esc(id)+'" '+(r.target_units.includes(id)?'checked':'')+'> '+esc(label)+'</label>').join('')+'</div><label><input type="checkbox" data-vis-field="include_children" '+(r.include_children?'checked':'')+'> 同時包含指定組織的下級單位</label></details><div class="toolbar" style="flex-wrap:wrap">'+field('target_title','僅查看目標職位',titles,r.target_title,'不限目標職位')+field('target_member','僅查看指定人員',mopts,r.target_member,'不限目標人員')+'</div></section>').join('');
  return (state.saveUncertain?'<p class="notice warning" role="alert">無法確認權限是否已儲存。先重新載入核對，不要直接重送。</p><button type="button" class="btn" data-wf-vis="retry">重新載入設定（捨棄草稿）</button>':'')+
- '<fieldset style="border:0;padding:0;margin:0;min-width:0" '+(state.busy?'disabled':'')+'><p class="muted">'+(state.config.enabled?'已啟用職位與組織規則。':'尚未啟用：仍使用原本班表範圍。首次儲存將切換成新規則。')+' 本人永遠可見；負責人與獲授權主管預設可查看其管理對象；禁止規則優先於允許。只影響組織班表，不授予修改或審核權。</p>'+cards+'<div class="flex" style="flex-wrap:wrap"><button type="button" class="btn" data-wf-vis="add">＋ 新增權限規則</button><button type="button" class="btn primary" data-wf-vis="save" '+(state.busy||state.saveUncertain?'disabled':'')+'>儲存並啟用規則</button></div><p class="muted">儲存後可預覽指定員工實際能看到的人員。</p><div class="toolbar"><div class="field"><label for="wfVisibilityPreviewMember">預覽員工</label><select id="wfVisibilityPreviewMember">'+wfVisibilityOptions(mopts,state.previewMember||'','請選擇員工')+'</select></div><button type="button" class="btn" data-wf-vis="preview" '+(!state.config.enabled||state.busy||state.saveUncertain?'disabled':'')+'>預覽可見人員</button></div><div id="wfVisibilityPreview">'+(state.preview?'<p>共 '+state.preview.length+' 位可見人員（不代表每人均有已發布班次）</p>'+table(['姓名','職位','組織'],state.preview.map(m=>tr([esc(m.name),esc(m.job_title||'—'),esc(m.department||'—')]))):'')+'</div></fieldset>';
+ '<fieldset style="border:0;padding:0;margin:0;min-width:0" '+(state.busy?'disabled':'')+'><p class="muted">'+(state.config.enabled?'已啟用職位與組織規則。':'尚未啟用：仍使用原本班表範圍。首次儲存將切換成新規則。')+' 本人永遠可見；負責人與獲授權主管預設可查看其管理對象；禁止規則優先於允許。只影響組織班表，不授予修改或審核權。</p>'+cards+'<div class="flex" style="flex-wrap:wrap"><button type="button" class="btn" data-wf-vis="add">＋ 新增權限規則</button><button type="button" class="btn primary" data-wf-vis="save" '+(state.busy||state.saveUncertain?'disabled':'')+'>儲存並啟用規則</button></div><p class="muted">'+(app.mode==='demo'&&!state.config.enabled?'可先預覽已生效的舊版班表範圍，不必啟用新規則。':'儲存後可預覽指定員工實際能看到的人員。')+'</p><div class="toolbar"><div class="field"><label for="wfVisibilityPreviewMember">預覽員工</label><select id="wfVisibilityPreviewMember">'+wfVisibilityOptions(mopts,state.previewMember||'','請選擇員工')+'</select></div><button type="button" class="btn" data-wf-vis="preview" '+(!state.config.enabled&&app.mode!=='demo'||state.busy||state.saveUncertain?'disabled':'')+'>預覽可見人員</button></div><div id="wfVisibilityPreview">'+(state.preview?'<p>共 '+state.preview.length+' 位可見人員（不代表每人均有已發布班次）</p>'+table(['姓名','職位','組織'],state.preview.map(m=>tr([esc(m.name),esc(m.job_title||'—'),esc(m.department||'—')]))):'')+'</div></fieldset>';
 }
 function wfVisibilityRefresh(){const el=$('wfVisibilityEditor');if(el&&wfVisibilityState)el.innerHTML=wfVisibilityMarkup(wfVisibilityState);}
 function wfVisibilityCanonical(v){return JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);}
@@ -6748,7 +6748,12 @@ document.addEventListener('click',async e=>{
    const member=st.previewMember;
    if(!member)throw Error('請選擇預覽員工');
    if(wfVisibilityCanonical(st.draft)!==wfVisibilityCanonical(st.config.rules))throw Error('請先儲存變更再預覽');
-   if(app.mode==='demo'){const ids=wfVisibilityMemberIds(app.data,app.data.members.find(m=>m.id===st.previewMember),st.config.rules);st.preview=app.data.members.filter(m=>ids.has(m.id)).map(m=>({id:m.id,name:m.display_name,job_title:m.job_title,department:app.data.departments.find(d=>d.id===m.department_id)?.name}));}
+   if(app.mode==='demo'){
+    const actor=app.data.members.find(m=>m.id===member&&m.status==='active');
+    if(!actor)throw Error('找不到可預覽的在職員工');
+    const {ids}=wfTrialScheduleVisibility(app.data,actor);
+    st.preview=app.data.members.filter(m=>ids.has(m.id)).map(m=>({id:m.id,name:m.display_name,job_title:m.job_title,department:app.data.departments.find(d=>d.id===m.department_id)?.name}));
+   }
    else {
     const reply=await call('/rest/v1/rpc/wm_preview_schedule_visibility','POST',{p_tenant:app.tenantId,p_member:member},app.token);
     if(!current()||st.previewMember!==member)return;
@@ -8898,22 +8903,36 @@ function wfFocusEmployeeScheduleTab(view){
  button?.focus({preventScroll:true});
 }
 function wfEmployeeScheduleWeek(){return wfSharedWeekFromDate(app.date)||wfSharedWeekFromDate(today())||WF_SHARED_WEEK_MIN;}
-function wfTrialSharedSchedule(week,view){
- if(view==='org'&&app.data.scheduleVisibility?.enabled){
-  const me=wfTrialEmployee(),ids=wfVisibilityMemberIds(app.data,me,app.data.scheduleVisibility.rules),units=app.data.departments||[],members=new Map(app.data.members.filter(m=>ids.has(m.id)).map(m=>[m.id,m])),from=Date.parse(week+'T00:00:00+08:00'),to=Date.parse(dayAdd(week,7)+'T00:00:00+08:00');
-  return {scope:0,label:'職位與組織可見權限',rows:(app.data.shifts||[]).filter(x=>members.has(x.member_id)&&x.status==='published'&&Date.parse(x.starts_at)<to&&Date.parse(x.ends_at)>from).map(x=>{const m=members.get(x.member_id);return {member_id:m.id,name:m.display_name,department:units.find(d=>d.id===m.department_id)?.name,branch:branch(x.branch_id)?.name,starts_at:x.starts_at,ends_at:x.ends_at};})};
- }
- const me=wfTrialEmployee(),units=app.data.departments||[],target=view==='mine'?null:wfOrgNamedTarget(),scope=view==='mine'?-2:target??wfOrgScheduleScope(),allowed=new Set(),roots=[];
- if(scope>=0)for(const id of [me?.department_id,...(me?.org_secondary_unit_ids||[])]){
-  const chain=wfOrgChain(id,units);const root=target!==null&&target>0?chain[target-1]:chain[Math.max(0,chain.length-1-scope)];
+// Resolve the current simulated visibility once for both HR preview and the employee roster.
+function wfTrialScheduleVisibility(data,actor,view='org'){
+ if(view==='org'&&data.scheduleVisibility?.enabled)
+  return {scope:0,label:'職位與組織可見權限',ids:wfVisibilityMemberIds(data,actor,data.scheduleVisibility.rules)};
+ const units=data.departments||[],rules=data.attendanceRules||{},configured=rules.org_schedule_level;
+ const target=view==='mine'||!Number.isInteger(configured)?null:configured;
+ const legacy=rules.org_schedule_scope;
+ const scope=view==='mine'?-2:target??(Number.isInteger(legacy)&&legacy>=-2&&legacy<=10?legacy:0);
+ const allowed=new Set(),roots=[];
+ if(scope>=0)for(const id of [actor?.department_id,...(actor?.org_secondary_unit_ids||[])]){
+  const chain=wfOrgChain(id,units),root=target!==null&&target>0?chain[target-1]:chain[Math.max(0,chain.length-1-scope)];
   if(root&&!allowed.has(root.id)){allowed.add(root.id);roots.push(root);}
  }
  for(let changed=true;changed;){changed=false;for(const d of units)if(allowed.has(d.parent_department_id)&&!allowed.has(d.id)){allowed.add(d.id);changed=true;}}
- const baseline=view==='org'?wfVisibilityMemberIds(app.data,me,[]):new Set();
- const members=new Map((app.data.members||[]).filter(m=>m.status==='active'&&(m.id===me?.id||scope===-1||baseline.has(m.id)||[m.department_id,...(m.org_secondary_unit_ids||[])].some(id=>allowed.has(id)))).map(m=>[m.id,m]));
+ const baseline=view==='org'?wfVisibilityMemberIds(data,actor,[]):new Set();
+ const ids=new Set(actor?(data.members||[]).filter(m=>m.status==='active'&&
+  (m.id===actor.id||scope===-1||baseline.has(m.id)||[m.department_id,...(m.org_secondary_unit_ids||[])].some(id=>allowed.has(id)))).map(m=>m.id):[]);
+ const label=scope===-1||view==='org'&&actor?.role==='owner'?'全企業':
+  (roots.map(x=>x.name).sort().join(' / ')||'僅本人')+(view==='org'&&actor?.role==='manager'?' ＋ 管理範圍':'');
+ return {scope,label,ids};
+}
+function wfTrialSharedSchedule(week,view){
+ const data=app.data,{scope,label,ids}=wfTrialScheduleVisibility(data,wfTrialEmployee(),view);
+ const units=data.departments||[],members=new Map((data.members||[]).filter(m=>ids.has(m.id)).map(m=>[m.id,m]));
  const from=Date.parse(week+'T00:00:00+08:00'),to=Date.parse(dayAdd(week,7)+'T00:00:00+08:00');
- const rows=(app.data.shifts||[]).filter(x=>members.has(x.member_id)&&x.status==='published'&&Date.parse(x.starts_at)<to&&Date.parse(x.ends_at)>from).map(x=>{const m=members.get(x.member_id);return {member_id:m.id,name:m.display_name,department:units.find(d=>d.id===m.department_id)?.name,branch:branch(x.branch_id)?.name,starts_at:x.starts_at,ends_at:x.ends_at};});
- return {scope,label:scope===-1||view==='org'&&me?.role==='owner'?'全企業':(roots.map(x=>x.name).sort().join(' / ')||'僅本人')+(view==='org'&&me?.role==='manager'?' ＋ 管理範圍':''),rows};
+ const rows=(data.shifts||[]).filter(x=>members.has(x.member_id)&&x.status==='published'&&Date.parse(x.starts_at)<to&&Date.parse(x.ends_at)>from).map(x=>{
+  const m=members.get(x.member_id);
+  return {member_id:m.id,name:m.display_name,department:units.find(d=>d.id===m.department_id)?.name,branch:branch(x.branch_id)?.name,starts_at:x.starts_at,ends_at:x.ends_at};
+ });
+ return {scope,label,rows};
 }
 function wfSharedScheduleKey(){return [wfWorkspaceScope(),wfEmployeeScheduleView(),wfEmployeeScheduleWeek()].join('|');}
 function wfSharedScheduleActive(key,snapshot){return app.tab==='schedule'&&wfSharedScheduleKey()===key&&app.data===snapshot;}
