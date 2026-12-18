@@ -1178,3 +1178,39 @@ test('trial HR can publish only a reviewed valid draft and cancel without destro
  assert.match(src,/app.mode==='demo'&&app.tab==='schedule'\?wfTrialRosterSection\(main\):null/);
  assert.match(src,/試用排班請先儲存草稿/);
 });
+
+test('trial attendance closure rechecks the persisted employee explanation rather than the open form',async()=>{
+ const a=src.indexOf('function wfTrialAttendanceSnapshot('),b=src.indexOf('async function wfSubmitTrialAttendanceResolution(',a);
+ const i=src.indexOf("async function demo(action='snapshot'"),j=src.indexOf('async function query(',i);
+ const row={id:'case-a',tenant_id:'T',member_id:'member-a',shift_id:'shift-a',status:'open',kind:'late',
+  expected_at:'2026-12-18T01:00:00Z',observed_at:'2026-12-18T01:15:00Z',
+  employee_note:'原先說明',employee_noted_at:'2026-12-18T02:00:00Z'};
+ const raw={tenant:{id:'T'},attendanceCases:[row],punches:[{id:'unchanged'}]};
+ let stored=structuredClone(raw),persisted=0,employee=false;
+ const ctx=vm.createContext({DEMO_ID:'T',crypto:globalThis.crypto,
+  wfTrialRead:()=>structuredClone(stored),wfTrialBalances:()=>{},
+  wfTrialPersist:d=>{stored=d;persisted++;},wfIsEmployeeTrial:()=>employee,manager:()=>true});
+ new vm.Script(src.slice(a,b)+src.slice(i,j)).runInContext(ctx);
+ const submitted=ctx.wfTrialAttendanceSnapshot(row),request={id:row.id,note:'已查閱並核對',reviewed:submitted};
+ stored.attendanceCases[0].employee_note='更新後的說明';
+ stored.attendanceCases[0].employee_noted_at='2026-12-18T02:01:00Z';
+ const updated=await ctx.demo('attendance_resolve',request);
+ assert.equal(updated.reviewChanged.employee_note,'更新後的說明');
+ assert.equal(stored.attendanceCases[0].status,'open');assert.equal(persisted,0);
+ const nowReviewed=ctx.wfTrialAttendanceSnapshot(updated.reviewChanged);
+ for(const version of [null,{...nowReviewed,tenant:'OTHER'},{...nowReviewed,member:'OTHER'},
+  {...nowReviewed,shift:'OTHER'}]){
+  await assert.rejects(ctx.demo('attendance_resolve',{...request,reviewed:version}),/異常案件已變更/);
+ }
+ assert.equal(ctx.wfTrialAttendanceResolutionVersion('T',updated.reviewChanged,{...nowReviewed,notedAt:submitted.notedAt}),'changed');
+ employee=true;
+ await assert.rejects(ctx.demo('attendance_resolve',{...request,reviewed:nowReviewed}),/管理者/);
+ employee=false;
+ assert.equal(persisted,0);
+ await ctx.demo('attendance_resolve',{...request,reviewed:nowReviewed});
+ assert.equal(persisted,1);assert.equal(stored.attendanceCases[0].status,'resolved');
+ assert.equal(stored.attendanceCases[0].employee_note,'更新後的說明');
+ assert.deepEqual(stored.punches,raw.punches);
+ await assert.rejects(ctx.demo('attendance_resolve',{...request,reviewed:nowReviewed}),/異常案件已變更或結案/);
+ assert.equal(persisted,1);
+});

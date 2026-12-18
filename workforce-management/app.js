@@ -445,7 +445,13 @@ async function demo(action='snapshot',data={}){
   add('punches',{member_id:data.member_id,kind:data.kind,punched_at:now,source:'admin_demo'});break;
  }
  case 'attendance_explain':{const x=find('attendanceCases',data.id),me=wfTrialActor(d);if(!wfIsEmployeeTrial()||x.member_id!==me?.id||x.status!=='open')throw Error('只能說明本人的待處理案件');const note=String(data.note||'').trim();if(note.length<3||note.length>500)throw Error('請填寫 3～500 字說明');x.employee_note=note;x.employee_noted_at=now;break;}
- case 'attendance_resolve':{if(wfIsEmployeeTrial())throw Error('只有管理者可以結案');const x=find('attendanceCases',data.id),note=String(data.note||'').trim();if(x.status!=='open'||note.length<3||note.length>500)throw Error('案件已結案或理由不完整');x.status='resolved';x.resolution_note=note;x.resolved_at=now;break;}
+ case 'attendance_resolve':{
+  if(wfIsEmployeeTrial()||!manager())throw Error('只有管理者可以結案');
+  const x=find('attendanceCases',data.id),note=String(data.note||'').trim();
+  if(wfTrialAttendanceResolutionVersion(d.tenant?.id,x,data.reviewed)==='changed')return {reviewChanged:x};
+  if(note.length<3||note.length>500)throw Error('請填寫 3～500 字結案理由');
+  x.status='resolved';x.resolution_note=note;x.resolved_at=now;break;
+ }
  case 'request':{const applicant=find('members',data.member_id);if(wfIsEmployeeTrial()&&applicant.id!==wfTrialActor(d)?.id)throw Error('只能送出本人申請');const reviewer=d.members.find(m=>m.id===applicant.reports_to&&m.status==='active'&&['manager','owner','hr'].includes(m.role));if(wfIsEmployeeTrial()&&!reviewer)throw Error('尚未設定上級主管');add('requests',{...data,reviewer_member_id:reviewer?.id||null,status:'pending',created_at:now});if(reviewer)add('notifications',{recipient_member_id:reviewer.id,title:'新的待審申請',body:applicant.display_name+' 提出'+kind(data.kind)+'申請。',created_at:now,read_at:null});break;}
  case 'swap_create':{
    const source=find('shifts',data.source_shift_id),target=find('shifts',data.target_shift_id),applicant=find('members',source.member_id),recipient=find('members',target.member_id);
@@ -2466,6 +2472,7 @@ action=async function(name,data,submitForm=null){
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
  if(name==='requirement'&&app.mode==='real')return wfSubmitStaffingRequirement(data,submitForm);
  if(name==='attendance_explain'&&app.mode==='real')return wfSubmitAnomalyExplanation(data,submitForm);
+ if(name==='attendance_resolve'&&app.mode==='demo')return wfSubmitTrialAttendanceResolution(data,submitForm);
  if(name==='availability'){
   if(app.mode==='real'&&(!data.member_id||data.member_id!==wfAvailabilitySelf()?.id))
    throw Error('登入或在職身分已變更，請重新開啟可排班時段表單');
@@ -4374,15 +4381,58 @@ render=function(){
   }
  }
 };
+function wfTrialAttendanceSnapshot(row){
+ return {id:row.id,tenant:row.tenant_id,member:row.member_id,shift:row.shift_id,
+  kind:row.kind,expected:row.expected_at,observed:row.observed_at??null,
+  note:row.employee_note??'',notedAt:row.employee_noted_at??null};
+}
+function wfTrialAttendanceResolutionVersion(tenant,row,reviewed){
+ const current=wfTrialAttendanceSnapshot(row);
+ if(!tenant||current.tenant!==tenant||!current.id||!current.member||!current.shift||row.status!=='open'||
+    !reviewed||['id','tenant','member','shift','kind','expected','observed'].some(key=>reviewed[key]!==current[key]))
+  throw Error('異常案件已變更或結案，請回到清單重新確認。');
+ return reviewed.note===current.note&&reviewed.notedAt===current.notedAt?'same':'changed';
+}
+async function wfSubmitTrialAttendanceResolution(data,form){
+ const review=wfAttendanceCaseForm;
+ const current=()=>app.mode==='demo'&&app.tab==='anomalies'&&manager()&&!wfIsEmployeeTrial()&&
+  form?.isConnected&&form===$('overlay').querySelector('form')&&review===wfAttendanceCaseForm&&
+  review?.form===form&&review.trialScope===wfAttendanceCaseKey()&&review.id===data.id;
+ if(!current())throw Error('案件或查詢範圍已變更，請重新開啟結案表單');
+ app.busy=true;
+ let result;
+ try{result=await demo('attendance_resolve',{id:data.id,note:data.note,reviewed:review.snapshot});}
+ finally{app.busy=false;}
+ if(current()){
+  if(result?.reviewChanged)wfRenderAnomalyResolution(result.reviewChanged,true);
+  else{closeModal();wfAttendanceCaseForm=null;banner('試用案件已結案');}
+ }
+ app.reloadQueued=false;
+ await reload(true);
+}
+function wfRenderAnomalyResolution(item,refreshNote=false){
+ const trial=app.mode==='demo';
+ const {id}=item,title=anomalyTitles[item.kind]||'其他出勤異常';
+ const fields=[{name:'id',label:'出勤異常',html:'<input id="id" name="id" type="hidden" value="'+esc(id)+'"><span>'+personLabel(item.member_id)+' · '+esc(title)+(trial?' · '+esc(taiStamp(item.expected_at)):'')+'</span>'}];
+ if(trial)fields.push({name:'wfTrialAttendanceExplanation',label:'員工最新說明',wide:true,
+  html:'<output class="wf-anomaly-note" id="wfTrialAttendanceExplanation" style="display:block;white-space:pre-wrap">'+esc(item.employee_note||'尚未收到員工說明')+'</output>'});
+ fields.push({name:'note',label:'結案理由／補卡處理結果',wide:true,
+  html:'<textarea id="note" name="note" minlength="3" maxlength="500" required></textarea>'});
+ showExtraForm('結案：'+title,'attendance_resolve',fields,'確認結案');
+ const form=$('overlay').querySelector('form[data-form="attendance_resolve"]');
+ wfAttendanceCaseForm={result:wfAttendanceResult(),id};
+ if(trial){
+  Object.assign(wfAttendanceCaseForm,{form,trialScope:wfAttendanceCaseKey(),snapshot:wfTrialAttendanceSnapshot(item)});
+  if(refreshNote){
+   form.insertAdjacentHTML('afterbegin','<p class="notice" tabindex="-1" role="alert">員工說明已更新，請閱讀最新版本，再重新填寫結案理由。</p>');
+   form.querySelector('[role="alert"]').focus();
+  }
+ }
+}
 function showAnomalyResolve(id){
  const item=wfAttendanceCaseItems().find(x=>x.id===id&&x.status==='open');
  if(app.tab!=='anomalies'||!manager()||wfIsEmployeeTrial()||!item)throw Error('找不到仍可結案的異常案件');
- wfAttendanceCaseForm={result:wfAttendanceResult(),id};
- showExtraForm('結案：'+(anomalyTitles[item.kind]||'其他出勤異常'),'attendance_resolve',[
-  {name:'id',label:'出勤異常',html:'<input id="id" name="id" type="hidden" value="'+esc(id)+'"><span>'+personLabel(item.member_id)+' · '+esc(anomalyTitles[item.kind]||'其他出勤異常')+'</span>'},
-  {name:'note',label:'結案理由／補卡處理結果',wide:true,
-   html:'<textarea id="note" name="note" minlength="3" maxlength="500" required></textarea>'}
- ],'確認結案');
+ wfRenderAnomalyResolution(item);
 }
 function showAnomalyRule(){
  if(app.mode!=='demo'&&(app.mode!=='real'||!['owner','hr'].includes(role())))throw Error('僅企業負責人或人資可以設定');
