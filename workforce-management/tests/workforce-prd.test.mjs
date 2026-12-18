@@ -879,7 +879,7 @@ test('availability defaults follow the displayed schedule date, not a stale or i
  const app={tab:'schedule',date:'2026-12-23',mode:'demo'};
  const dates={today:'2026-12-16',focus:''};let values;
  function dayAdd(s,n){const d=new Date(s+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
- const ctx=vm.createContext({app,dayAdd,today:()=>dates.today,wfScheduleMonthFocus:()=>dates.focus,
+ const ctx=vm.createContext({app,dayAdd,wfIsEmployeeTrial:()=>false,today:()=>dates.today,wfScheduleMonthFocus:()=>dates.focus,
   memberFilter:()=>'',getSelected:()=>null,selectField:()=>'',input:(_,__,val)=>val,
   showExtraForm:(_,name,fields)=>{assert.equal(name,'availability');values=fields.filter(f=>f.name.endsWith('_at')).map(f=>f.html);}});
  new vm.Script(src.slice(dateAt,dateEnd)+'\n'+src.slice(at,end)).runInContext(ctx);
@@ -1086,4 +1086,18 @@ test('location restore keeps the saved address and coordinates together without 
  assert.deepEqual([inputs.radius_m.value,inputs.gps_required.value,inputs.name.value],['145','true','保留新名稱']);
  assert.match(status.textContent,/已恢復原始地址與座標/);
  assert.equal((src.match(/wfLocationBaseline=wfLocationDraftPosition\(form\)/g)||[]).length,1);
+});
+
+test('employee trial submission observes configured cutoff, including exact boundary and invalid policies',()=>{
+ const a=src.indexOf('function wfTrialAvailabilityCutoff('),b=src.indexOf('function showAvailability(',a);
+ const fn=new vm.Script(src.slice(a,b)+';wfTrialAvailabilityCutoff').runInNewContext();
+ const now=Date.parse('2026-12-18T08:00:00+08:00'),plus=n=>new Date(now+n*3600000).toISOString();
+ assert.match(fn({cutoff_hours:48},plus(47.99),now).error,/48 小時/);
+ assert.match(fn({cutoff_hours:48},plus(48),now).error,/48 小時/);
+ assert.equal(fn({cutoff_hours:48},plus(48.01),now).error,null);
+ assert.match(fn({cutoff_hours:0},plus(0),now).error,/0 小時/);
+ assert.equal(fn({cutoff_hours:0},plus(0.01),now).error,null);
+ assert.match(fn({cutoff_hours:337},plus(1000),now).error,/無法確認/);
+ assert.match(fn({cutoff_hours:24},'malformed',now).error,/有效的開始時間/);
+ assert.match(src,/if\(wfIsEmployeeTrial\(\)\)\{\s*if\(data.member_id!==wfTrialActor\(d\)\?\.id\)[\s\S]*?wfTrialAvailabilityCutoff\(d.availabilityPolicy,data.starts_at\)/);
 });

@@ -368,7 +368,14 @@ async function demo(action='snapshot',data={}){
  }
  case 'auto_draft':for(const x of data.assignments)add('shifts',{...x,status:'draft',updated_at:now});result={draft_count:data.assignments.length,published:false};break;
  case 'copy_week':{let created=0;const start=Date.parse(data.week_start);for(const x of [...d.shifts].filter(x=>Date.parse(x.starts_at)>=start&&Date.parse(x.starts_at)<start+7*86400000&&x.status!=='cancelled'&&d.members.some(m=>m.id===x.member_id&&m.status==='active'))){const starts_at=new Date(Date.parse(x.starts_at)+7*86400000).toISOString(),ends_at=new Date(Date.parse(x.ends_at)+7*86400000).toISOString();if(!d.shifts.some(y=>y.member_id===x.member_id&&y.status!=='cancelled'&&Date.parse(y.starts_at)<Date.parse(ends_at)&&Date.parse(y.ends_at)>Date.parse(starts_at))){add('shifts',{member_id:x.member_id,branch_id:x.branch_id,starts_at,ends_at,status:'draft',notes:x.notes||'',updated_at:now});created++;}}result={created,as_draft:true};break;}
- case 'availability':add('availability',{...data,available:data.available===true||data.available==='true',status:'approved'});break;
+ case 'availability':{
+  if(wfIsEmployeeTrial()){
+   if(data.member_id!==wfTrialActor(d)?.id)throw Error('只能提交本人的可排班時段');
+   const {error}=wfTrialAvailabilityCutoff(d.availabilityPolicy,data.starts_at);
+   if(error)throw Error(error);
+  }
+  add('availability',{...data,available:data.available===true||data.available==='true',status:'approved'});break;
+ }
  case 'org_save_unit':{
   if(wfIsEmployeeTrial())throw Error('沒有組織設定權限');
   const unit=data.unit?find('departments',data.unit):null;
@@ -2664,19 +2671,39 @@ function wfAvailabilitySelf(){
  const matches=(app.data?.members||[]).filter(m=>m.user_id===user&&m.tenant_id===tenant&&m.status==='active');
  return matches.length===1&&matches[0].id?matches[0]:null;
 }
+function wfTrialAvailabilityCutoff(policy,startsAt,now=Date.now()){
+ const hours=policy?.cutoff_hours??0;
+ if(!Number.isInteger(hours)||hours<0||hours>336)return {error:'無法確認試用截止時間，請重新載入。'};
+ const start=Date.parse(startsAt),instruction='試用規則：開始前須超過 '+hours+' 小時送出。';
+ if(!Number.isFinite(start))return {error:'請填寫有效的開始時間。',instruction};
+ if(start<=now+hours*3600000)return {error:'已超過試用企業的 '+hours+' 小時提交截止時間，請改選較晚的時段。',instruction};
+ return {error:null,instruction};
+}
 function showAvailability(){
  const selected=app.tab==='schedule'?(wfScheduleMonthFocus()||app.date):'';
  const day=wfValidWeeklyDate(selected)?selected:today();
  const self=app.mode==='real'?wfAvailabilitySelf():null;
+ const trial=app.mode==='demo'&&wfIsEmployeeTrial();
  if(app.mode==='real'&&!self)throw Error('目前企業沒有可確認的在職本人帳號，無法提供可排班時段');
  showExtraForm('提供可排班時段','availability',[
   {name:'member_id',label:'員工',html:self?'<select id="member_id" name="member_id" required><option value="'+esc(self.id)+'">'+
    esc(self.display_name||'本人')+'</option></select>':memberFilter(getSelected())},
   {name:'available',label:'狀態',html:selectField('available','<option value="true">可上班</option><option value="false">不可上班／排休</option>')},
-  {name:'starts_at',label:'開始',html:input('starts_at','datetime-local',day+'T09:00')},
+  {name:'starts_at',label:'開始',html:input('starts_at','datetime-local',day+'T09:00',trial?'aria-describedby="wfTrialAvailabilityCutoff"':'')+(trial?'<p id="wfTrialAvailabilityCutoff" data-wf-trial-cutoff class="muted" role="status"></p>':'')},
   {name:'ends_at',label:'結束',html:input('ends_at','datetime-local',day+'T18:00')},
   {name:'note',label:'備註',wide:true,html:'<input id="note" name="note" maxlength="200">'}
  ],'送出時段');
+ if(!trial)return;
+ const form=$('overlay').querySelector('form[data-form="availability"]');
+ const start=form.elements.starts_at,submit=form.querySelector('button[type="submit"]'),hint=form.querySelector('[data-wf-trial-cutoff]');
+ const update=()=>{
+  let instant;try{instant=tzIso(start.value);}catch{}
+  const result=wfTrialAvailabilityCutoff(app.data?.availabilityPolicy,instant);
+  hint.textContent=result.error||result.instruction;
+  submit.disabled=!!result.error;
+ };
+ for(const event of ['input','change'])start.addEventListener(event,update);
+ update();
 }
 function wfShiftTemplateReceipt(result,tenant,values){
  const row=Array.isArray(result)&&result.length===1?result[0]:null;
@@ -8006,8 +8033,8 @@ schedule=function(){
  const cutoff=Number(app.data?.availabilityPolicy?.cutoff_hours??0);
  const isAdmin=['owner','hr'].includes(role());
  const policy=panel('可排班時段提交截止時間',
-  '<p>員工需在可排班時段開始前至少 <strong>'+cutoff+' 小時</strong>送出（0 代表可在開始前提交）。</p>'+
-  '<p class="muted">主管必須核准後才視為正式偏好；尚未審核的不可上班區間也會暫時阻止自動排班。</p>',
+  '<p>員工需在可排班時段開始前'+(app.mode==='demo'?'超過':'至少')+' <strong>'+cutoff+' 小時</strong>送出（0 代表可在開始前提交）。</p>'+
+  '<p class="muted">'+(app.mode==='demo'?'試用時段在提交後直接顯示；正式企業仍須主管核准。':'主管必須核准後才視為正式偏好；尚未審核的不可上班區間也會暫時阻止自動排班。')+'</p>',
   isAdmin?'<button type="button" class="btn small" data-wf-availability="cutoff">設定截止時間</button>':'');
  if(app.mode==='demo'){$('appContent').insertAdjacentHTML('beforeend',policy);return;}
  const range=wfPendingRange(),queue=wfPendingQueue(),pending=queue?.rows||[];
