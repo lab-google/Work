@@ -379,11 +379,11 @@ test('trial request history and review share type and full Taipei period without
 
 test('both trial roles keep labeled fields, one set of actions and table accessibility on narrow screens',()=>{
  const a=source.indexOf('const wfTrialApplicantFields='),b=source.indexOf('function wfTrialReviewQueue(',a);
- const {wfTrialRequestTable,wfTrialApplicantFields,wfTrialReviewFields}=new Function('esc',source.slice(a,b)+
-  ';return {wfTrialRequestTable,wfTrialApplicantFields,wfTrialReviewFields}')(String);
+ const {wfResponsiveRecordTable,wfTrialApplicantFields,wfTrialReviewFields}=new Function('esc',source.slice(a,b)+
+  ';return {wfResponsiveRecordTable,wfTrialApplicantFields,wfTrialReviewFields}')(String);
  const css=readFileSync(new URL('../style.css',import.meta.url),'utf8');
- const own=wfTrialRequestTable('自身申請',wfTrialApplicantFields,[['事假','兩個日期','原因','主管','待審','<button data-action="withdrawReq">撤回</button>']]);
- const manager=wfTrialRequestTable('審核清單',wfTrialReviewFields,[['員工','事假','兩個日期','原因','待審','<button data-action="approve">核准</button><button data-action="reject">駁回</button>']]);
+ const own=wfResponsiveRecordTable('自身申請',wfTrialApplicantFields,[['事假','兩個日期','原因','主管','待審','<button data-action="withdrawReq">撤回</button>']]);
+ const manager=wfResponsiveRecordTable('審核清單',wfTrialReviewFields,[['員工','事假','兩個日期','原因','待審','<button data-action="approve">核准</button><button data-action="reject">駁回</button>']]);
  for(const html of [own,manager]){
   assert.match(html,/<table[^>]+role="table"/);
   assert.equal((html.match(/scope="col"/g)||[]).length,6);
@@ -394,13 +394,13 @@ test('both trial roles keep labeled fields, one set of actions and table accessi
  assert.equal((own.match(/data-action="withdrawReq"/g)||[]).length,1);
  assert.equal((manager.match(/data-action="approve"/g)||[]).length,1);
  assert.equal((manager.match(/data-action="reject"/g)||[]).length,1);
- assert.match(wfTrialRequestTable('無資料',wfTrialApplicantFields,[]),/colspan="6" class="empty">目前沒有資料/);
+ assert.match(wfResponsiveRecordTable('無資料',wfTrialApplicantFields,[]),/colspan="6" class="empty">目前沒有資料/);
  assert.match(css,/@media screen and \(max-width:700px\)\s*\{[\s\S]*?wf-trial-request-row\{display:grid/);
  assert.match(css,/data-field="status"\]\{grid-row:1;grid-column:2/);
 });
 
 test('trial applicant sees only final recorded decision feedback next to their original request',()=>{
- const a=source.indexOf('function wfTrialApplicantReason('),b=source.indexOf('function wfTrialRequestTable(',a);
+ const a=source.indexOf('function wfTrialApplicantReason('),b=source.indexOf('function wfResponsiveRecordTable(',a);
  const render=new Function('esc',source.slice(a,b)+';return wfTrialApplicantReason')(v=>String(v).replace(/</g,'&lt;'));
  const row={reason:'本人的原始說明',decision_note:'  本人原申請須附交接人員 <保留>  '};
  const rejected=render({...row,status:'rejected'});
@@ -449,4 +449,20 @@ test('trial rapid punch guard matches only the same worker and action within the
  const action=source.slice(source.indexOf(" case 'clock':{"),source.indexOf(" case 'attendance_explain':"));
  assert.match(action,/if\(trial&&wfTrialRecentPunch\(d,data.member_id,data.kind,Date.parse\(now\)\)\)/);
  assert.ok(action.indexOf('wfTrialRecentPunch(')<action.indexOf("add('punches'"));
+});
+
+
+test('inbox uses one responsive record per scoped notice and does not add a second read action',()=>{
+ const start=source.indexOf('function wfResponsiveRecordTable(');
+ const table=new Function('esc',source.slice(start,source.indexOf('function wfTrialReviewQueue(',start))+';return wfResponsiveRecordTable')(String);
+ const body=source.slice(source.indexOf('function showInbox(){'),source.indexOf('app.monthSelected=dayAdd'));
+ const fields={appContent:{}};const notices=[{id:'r',title:'已讀通知',body:'已讀內容',created_at:'t1',read_at:'y'},{id:'u',title:'未讀通知',body:'未讀內容',created_at:'t2',read_at:null}];
+ const render=new Function('heading','getSelected','wfUnreadPage','wfInboxRows','app','wfIsEmployeeTrial','esc','taiStamp','wfInboxMark','wfInboxScope','wfResponsiveRecordTable','$','panel',body+';return showInbox')(
+  ()=>{},()=>1,()=>null,()=>notices,{mode:'real'},()=>false,String,String,null,()=>1,table,key=>fields[key],(name,html)=>html
+ );
+ render();const html=fields.appContent.innerHTML;assert.match(html,/role="table" aria-label="站內通知"/);
+ for(const name of ['通知','內容','產生時間','狀態','操作'])assert.ok(html.includes('scope="col">'+name+'<'));
+ assert.equal((html.match(/data-action="readNotice"/g)||[]).length,1);assert.match(html,/data-id="u"/);assert.doesNotMatch(html,/data-id="r"/);
+ assert.match(html,/data-field="status"/);assert.match(html,/data-field="actions"/);
+ for(const text of ['已讀通知','未讀通知','已讀內容','未讀內容','t1','t2'])assert.ok(html.includes(text));
 });

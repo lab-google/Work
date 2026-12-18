@@ -2274,15 +2274,15 @@ function showInbox(){
   '<button type="button" class="btn small" data-extra="inboxRecent" aria-pressed="'+!page+'">最近通知</button>'+
   '<button type="button" class="btn small" data-extra="inboxUnread" aria-pressed="'+Boolean(page)+'">查詢未讀</button></div>'+
   '<p class="muted">'+(page?'按時間由新到舊查詢本人的所有未讀通知。':'顯示最近 200 筆；較早的未讀通知可用「查詢未讀」查看。')+'</p>':'';
- const rows=visible.map(n=>tr([
+ const rows=visible.map(n=>[
   esc(n.title),esc(n.body||''),taiStamp(n.created_at),
   n.read_at?'<span class="chip active">已讀</span>':'<span class="chip pending">未讀</span>',
   n.read_at?'':'<button type="button" class="btn small" data-action="readNotice" data-id="'+esc(n.id)+'" '+
    (wfInboxMark?.key===wfInboxScope()?'disabled':'')+'>標記已讀</button>'
- ]));
+ ]);
  const content=page&&!page.rows?'<p role="status" class="notice">'+esc(page.error?wfUserError(page.error):'正在查詢未讀通知…')+'</p>'+
   (page.error?'<button type="button" class="btn small" data-extra="inboxRetry">重試這一頁</button>':''):
-  table(['通知','內容','產生時間','狀態','操作'],rows);
+  wfResponsiveRecordTable('站內通知',[['title','通知'],['body','內容'],['created','產生時間'],['status','狀態'],['actions','操作']],rows);
  const nav=page?.rows?'<div class="toolbar" aria-label="未讀通知分頁">'+
   (page.cursors.length?'<button type="button" class="btn small" data-extra="inboxPrior">上一頁</button>':'')+
   (page.more?'<button type="button" class="btn small" data-extra="inboxNext">下一頁</button>':'')+'</div>':'';
@@ -9257,7 +9257,7 @@ function wfTrialApplicantReason(row){
   '<div class="wf-trial-request-feedback"><strong>'+(row.status==='rejected'?'駁回原因':'審核說明')+
   '</strong><div>'+esc(note||'未留下說明')+'</div></div>':'');
 }
-function wfTrialRequestTable(label,fields,rows){
+function wfResponsiveRecordTable(label,fields,rows){
  const header=fields.map(([,name])=>'<th role="columnheader" scope="col">'+esc(name)+'</th>').join('');
  const body=rows.map(values=>'<tr role="row" class="wf-trial-request-row">'+fields.map(([key,name],i)=>
   '<td role="cell" data-field="'+key+'"><span class="wf-trial-field-label" aria-hidden="true">'+esc(name)+'</span>'+
@@ -9274,7 +9274,7 @@ function wfTrialReviewQueue(){
   const approve=blocked?'<span class="muted">'+blocked+'</span>':'<button class="btn small primary" data-action="approve" data-id="'+esc(r.id)+'">核准</button>';
   return [personLabel(r.member_id),esc(wfRequestTypeLabel(r)),wfRequestPeriodCell(r),esc(r.reason||'—'),status(r.status),r.status==='pending'?'<div class="flex">'+approve+'<button class="btn small danger" data-action="reject" data-id="'+esc(r.id)+'">駁回</button></div>':esc(r.decision_note||'已處理')];
  });
- $('appContent').innerHTML='<div class="cards">'+stat('待審件數',requests.filter(r=>r.status==='pending').length)+stat('已核准',requests.filter(r=>r.status==='approved').length)+stat('已駁回',requests.filter(r=>r.status==='rejected').length)+'</div>'+panel('我的簽核工作清單',wfTrialRequestTable('我的簽核工作清單',wfTrialReviewFields,rows)+'<p class="muted">僅顯示指派給你的下屬申請，不含本人或其他獨立體系的申請。</p>');
+ $('appContent').innerHTML='<div class="cards">'+stat('待審件數',requests.filter(r=>r.status==='pending').length)+stat('已核准',requests.filter(r=>r.status==='approved').length)+stat('已駁回',requests.filter(r=>r.status==='rejected').length)+'</div>'+panel('我的簽核工作清單',wfResponsiveRecordTable('我的簽核工作清單',wfTrialReviewFields,rows)+'<p class="muted">僅顯示指派給你的下屬申請，不含本人或其他獨立體系的申請。</p>');
 }
 function wfTrialSwapConsentPanel(id){
  const slot=s=>esc(branch(s.branch_id)?.name||'—')+'｜'+esc(taiStamp(s.starts_at))+' ～ '+esc(taiStamp(s.ends_at));
@@ -9342,7 +9342,7 @@ function wfEmployeeTrialRender(){
  }else if(app.tab==='requests'){
   $('pageActions').innerHTML=requestShortcutButtons();
   const balances=app.data.leaveBalances?.[id]||[];
-  main.innerHTML=panel('我的申請紀錄',wfTrialRequestTable('我的申請紀錄',wfTrialApplicantFields,requestRows(ownRequests)))+panel('我的假期額度',table(['假別','核定時數','待審占用','剩餘時數'],balances.map(b=>tr([esc(b.label),esc(b.granted_hours)+' 小時',esc(b.pending_hours)+' 小時',esc(b.remaining_hours)+' 小時']))));
+  main.innerHTML=panel('我的申請紀錄',wfResponsiveRecordTable('我的申請紀錄',wfTrialApplicantFields,requestRows(ownRequests)))+panel('我的假期額度',table(['假別','核定時數','待審占用','剩餘時數'],balances.map(b=>tr([esc(b.label),esc(b.granted_hours)+' 小時',esc(b.pending_hours)+' 小時',esc(b.remaining_hours)+' 小時']))));
  main.insertAdjacentHTML('beforeend',wfTrialSwapConsentPanel(id));
  }else if(app.tab==='approvals'){wfTrialReviewQueue();
  }else if(app.tab==='inbox'){
