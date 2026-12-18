@@ -3,7 +3,7 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {safeMiniLocation,waitForMiniStartup,runRequiredChecks} from './workforce-mini-live-diagnostics.mjs';
 import {runAdminFeatureAcceptance} from './workforce-admin-pages-acceptance.mjs';
-import {openFreshAdminTrial} from './workforce-trial-startup-diagnostics.mjs';
+import {openFreshAdminTrial,waitForReadyPublicAdminTab} from './workforce-trial-startup-diagnostics.mjs';
 import {ORG_QA_USERS,ORG_QA_COMPANY,ORG_QA_COMPANY_B} from './org-qa-accounts.mjs';
 const base='https://lab-google.github.io/Work/';
 const out=new URL('../migration-artifacts/',import.meta.url);
@@ -116,7 +116,7 @@ try{
   try{
    await p.goto(base+'admin/?view=trial');
    await p.waitForFunction(()=>document.querySelector('#connectionLabel')?.textContent==='資料已同步',null,{timeout:45000});
-   const tab=async id=>{await clickNav(p,id);await p.locator('#appContent .panel, #appContent .org-surface, #appContent .cards').first().waitFor({state:'visible'});assert.equal(await p.getByText('請登入具備設定權限的企業帳號後使用此功能。',{exact:true}).count(),0);};
+   const tab=async id=>{await clickNav(p,id);await waitForReadyPublicAdminTab(p,id);};
    for(const id of ['overview','schedule','requests','employees','org','settings','anomalies','line','periods','reports'])await tab(id);
    const download=async(selector,ext)=>{const button=p.locator(selector);await button.waitFor({state:'visible'});const [file]=await Promise.all([p.waitForEvent('download'),button.click()]);assert.ok(file.suggestedFilename().endsWith(ext));assert.equal(await file.failure(),null);};
    await download('[data-action="exportCsv"]','.csv');
