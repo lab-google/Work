@@ -254,13 +254,68 @@ function wfTrialRead(){
  if(wfTrialMemory){if(wfTrialUpgradeAddresses(wfTrialMemory))wfTrialPersist(wfTrialMemory);wfOrgTrialApplyDue(wfTrialMemory);return structuredClone(wfTrialMemory);}
  const seed=wfTrialSeed();wfTrialUpgradeAddresses(seed);wfTrialPersist(wfTrialSeedAnomalies(seed));return structuredClone(wfTrialMemory);
 }
+function wfTrialLeavePolicies(data,on){
+ const latest=new Map();
+ for(const p of data.leavePolicies||[]){
+  if(p.tenant_id!==data.tenant?.id||p.effective_from>on)continue;
+  if(!latest.has(p.leave_kind)||latest.get(p.leave_kind).effective_from<p.effective_from)latest.set(p.leave_kind,p);
+ }
+ return [...latest.values()].filter(p=>p.is_active);
+}
+function wfTrialLeavePeriod(member,policy,on){
+ let year=Number(on.slice(0,4));
+ const hire=policy.yearly_basis==='anniversary'&&/^\d{4}-\d{2}-\d{2}$/.test(member.hired_on||'')?member.hired_on:'';
+ const date=y=>{
+  if(!hire)return y+'-01-01';
+  const month=hire.slice(5,7),day=Math.min(Number(hire.slice(8,10)),new Date(Date.UTC(y,Number(month),0)).getUTCDate());
+  return y+'-'+month+'-'+String(day).padStart(2,'0');
+ };
+ if(hire&&on<hire)return null;
+ if(date(year)>on)year--;
+ return {year,starts_on:date(year),ends_before:date(year+1)};
+}
+function wfTrialLeaveBalance(data,member,policy,on){
+ const period=wfTrialLeavePeriod(member,policy,on);
+ if(!period)return null;
+ const from=Date.parse(period.starts_on+'T00:00:00+08:00'),until=Date.parse(period.ends_before+'T00:00:00+08:00');
+ let approved_hours=0,pending_hours=0;
+ for(const r of data.requests||[]){
+  if(r.tenant_id!==data.tenant.id||r.member_id!==member.id||r.kind!=='leave'||r.leave_kind!==policy.leave_kind||
+   !['approved','pending'].includes(r.status))continue;
+  const hours=(Math.min(until,Date.parse(r.ends_at))-Math.max(from,Date.parse(r.starts_at)))/3600000;
+  if(!Number.isFinite(hours)||hours<=0)continue;
+  if(r.status==='approved')approved_hours+=hours;else pending_hours+=hours;
+ }
+ const granted_hours=Number((data.entitlements||[]).find(e=>e.tenant_id===data.tenant.id&&e.member_id===member.id&&
+  e.leave_kind===policy.leave_kind&&e.year===period.year)?.hours||0),carryover_hours=Number(policy.carryover_hours||0);
+ const available=granted_hours+carryover_hours-approved_hours-pending_hours;
+ return {...period,label:policy.label,yearly_basis:policy.yearly_basis,granted_hours,carryover_hours,approved_hours,pending_hours,
+  available,remaining_hours:Math.max(0,available)};
+}
 function wfTrialBalances(data){
- const year=Number(today().slice(0,4));data.leaveBalances={};
- for(const m of data.members||[])data.leaveBalances[m.id]=(data.leavePolicies||[]).filter(p=>p.is_active&&p.effective_from<=today()).sort((a,b)=>b.effective_from.localeCompare(a.effective_from)).filter((p,i,list)=>list.findIndex(x=>x.leave_kind===p.leave_kind)===i).map(p=>{
-  const granted_hours=Number((data.entitlements||[]).find(e=>e.member_id===m.id&&e.leave_kind===p.leave_kind&&e.year===year)?.hours||0),carryover_hours=Number(p.carryover_hours||0);
-  const total=status=>(data.requests||[]).filter(r=>r.member_id===m.id&&r.kind==='leave'&&r.leave_kind===p.leave_kind&&r.status===status&&taiDay(r.starts_at).startsWith(String(year))).reduce((n,r)=>n+Math.max(0,(Date.parse(r.ends_at)-Date.parse(r.starts_at))/3600000),0);
-  const approved_hours=total('approved'),pending_hours=total('pending');return {label:p.label,year,yearly_basis:p.yearly_basis,granted_hours,carryover_hours,approved_hours,pending_hours,remaining_hours:Math.max(0,granted_hours+carryover_hours-approved_hours-pending_hours)};
- });
+ const on=today(),policies=wfTrialLeavePolicies(data,on);data.leaveBalances={};
+ for(const m of data.members||[])data.leaveBalances[m.id]=policies.map(p=>wfTrialLeaveBalance(data,m,p,on)).filter(Boolean);
+}
+function wfTrialCheckLeaveQuota(data,member,request,approving=false){
+ const error=message=>Object.assign(Error(message),{code:'trial_leave_quota'});
+ const start=Date.parse(request.starts_at),end=Date.parse(request.ends_at);
+ if(!(end>start)||end-start>31*86400000)throw error('請確認有效的請假時段。');
+ let on=taiDay(request.starts_at),at=start;
+ const policyFor=day=>wfTrialLeavePolicies(data,day).find(p=>p.leave_kind===request.leave_kind);
+ const initial=policyFor(on);
+ if(!initial)throw error('這個日期找不到有效的假別，未變更申請。');
+ if(!initial.balance_required)return;
+ const hours=value=>new Intl.NumberFormat('zh-TW',{maximumFractionDigits:2}).format(value)+' 小時';
+ while(at<end){
+  const policy=policyFor(on),balance=policy&&wfTrialLeaveBalance(data,member,policy,on);
+  const until=balance?Date.parse(balance.ends_before+'T00:00:00+08:00'):0;
+  if(!balance||!Number.isFinite(balance.available)||until<=at)throw error('這個期間沒有可確認的假期額度，未變更申請。');
+  const needed=(Math.min(end,until)-at)/3600000;
+  if(approving?balance.available< -0.0001:balance.available+0.0001<needed)
+   throw error(approving?'核准前重新核對：目前核定額度不足，申請仍為待審。':
+    balance.year+' 年度本段請假需要 '+hours(needed)+'，可用 '+hours(balance.remaining_hours)+'（已扣除待審占用），請調整時段。');
+  at=until;on=balance.ends_before;
+ }
 }
 function wfTrialMonth(data,year,month){
  const from=year+'-'+String(month).padStart(2,'0')+'-01',to=dayAdd(new Date(Date.UTC(year,month,1)).toISOString().slice(0,10),-1);
@@ -483,6 +538,7 @@ async function demo(action='snapshot',data={}){
   if(trialEmployee&&!reviewer)throw Object.assign(
    Error('這筆'+kind(data.kind)+'尚未送出。直屬主管目前沒有此類申請的審核權限，請人資確認後再送。'),
    {code:'trial_request_reviewer_unavailable'});
+  if(trialEmployee&&data.kind==='leave')wfTrialCheckLeaveQuota(d,applicant,data);
   add('requests',{...data,reviewer_member_id:reviewer?.id||null,status:'pending',created_at:now});
   if(reviewer)add('notifications',{recipient_member_id:reviewer.id,title:'新的待審申請',body:applicant.display_name+' 提出'+kind(data.kind)+'申請。',created_at:now,read_at:null});
   break;
@@ -515,7 +571,7 @@ async function demo(action='snapshot',data={}){
    r.status=data.approved===true?'approved':'rejected';r.decided_at=now;r.decided_by=wfIsEmployeeTrial()?actor.id:null;r.decision_note=data.approved===true?'雙方同意，班表已交換':'主管未核准換班';
    for(const id of [r.member_id,r.target_member_id])add('notifications',{recipient_member_id:id,title:'換班審核結果',body:r.decision_note,created_at:now,read_at:null});break;
   }
-  case 'decide':{const request=find('requests',data.id),actor=wfTrialActor(d);if(request.kind==='swap'||request.status!=='pending'||!['approved','rejected'].includes(data.status)||wfIsEmployeeTrial()&&!wfTrialCanReview(d,request,actor))throw Error('沒有審核權限或申請已處理');Object.assign(request,{status:data.status,decision_note:data.note,decided_at:now,decided_by:wfIsEmployeeTrial()?actor.id:null});add('notifications',{recipient_member_id:request.member_id,title:'申請審核結果',body:kind(request.kind)+'申請'+(data.status==='approved'?'已核准':'已駁回')+(data.note?'：'+data.note:''),created_at:now,read_at:null});break;}
+  case 'decide':{const request=find('requests',data.id),actor=wfTrialActor(d);if(request.kind==='swap'||request.status!=='pending'||!['approved','rejected'].includes(data.status)||wfIsEmployeeTrial()&&!wfTrialCanReview(d,request,actor))throw Error('沒有審核權限或申請已處理');if(wfIsEmployeeTrial()&&data.status==='approved'&&request.kind==='leave')wfTrialCheckLeaveQuota(d,find('members',request.member_id),request,true);Object.assign(request,{status:data.status,decision_note:data.note,decided_at:now,decided_by:wfIsEmployeeTrial()?actor.id:null});add('notifications',{recipient_member_id:request.member_id,title:'申請審核結果',body:kind(request.kind)+'申請'+(data.status==='approved'?'已核准':'已駁回')+(data.note?'：'+data.note:''),created_at:now,read_at:null});break;}
  case 'withdraw':{const request=find('requests',data.id);if(request.status!=='pending'||wfIsEmployeeTrial()&&request.member_id!==wfTrialActor(d)?.id)throw Error('只能撤回本人待審申請');request.status='withdrawn';break;}
  case 'notify_read':{const note=find('notifications',data.id);if(wfIsEmployeeTrial()&&note.recipient_member_id!==wfTrialActor(d)?.id)throw Error('只能讀取本人通知');note.read_at=now;break;}
  default:throw Error('此操作僅在正式員工入口提供，試用企業設定不會送出真實請求。');
@@ -728,7 +784,7 @@ async function action(name,data,form){
   }
   closeModal();app.busy=false;await reload(true);banner(name==='request'?'申請已送出，等待審核':name==='clock'?'打卡已完成':'操作已完成');
   return result;
- }catch(e){app.busy=false;if(e.code!=='trial_request_reviewer_unavailable')banner(e.message,true);throw e;}
+ }catch(e){app.busy=false;if(!wfTrialInlineRequestNotice(form,e))banner(e.message,true);throw e;}
 }
 function setTab(tab){if(!TABS[tab])return;if(tab==='punch'&&app.tab!==tab)wfLatestPunchState=null;if(tab!==app.tab&&(tab==='anomalies'||app.tab==='anomalies')){wfMissingCorrectionPending=null;wfAttendanceCaseSearch=null;wfAttendanceCaseForm=null;}if(tab!==app.tab&&(tab==='requests'||app.tab==='requests')){wfResetRequestHistory(wfHistoryEdited);wfLeaveBalanceView=null;}if(app.tab==='schedule'&&tab!==app.tab){app.scheduleMonthDay=null;wfPeriodCalendarState=null;wfCancelledHistory=null;wfPendingAvailability=null;wfPendingForm=null;wfAutoWork=null;app.autoSuggestions=null;}if(app.tab==='inbox'&&tab!==app.tab){wfUnreadInbox=null;wfInboxMark=null;}if(app.tab==='reports'&&tab!==app.tab){wfWeeklyRequest=null;wfWeeklyReport=null;wfTrialWeeklyAttempt=null;if(wfAdminMode){wfPrepareAttendanceDetailReload();app.attendanceDetail=null;}else{app.attendanceDetailDraft=null;wfInvalidateAttendanceDetail();}}if(tab!==app.tab&&(tab==='periods'||app.tab==='periods')){wfPeriodRequest=null;wfResetMonthPreview();}app.tab=tab;document.querySelectorAll('[data-tab]').forEach(el=>el.classList.toggle('active',el.dataset.tab===tab));document.querySelector('.sidebar').classList.remove('open');render();}
 function heading(actions=''){const d=TABS[app.tab];$('pageTitle').textContent=d[0];$('pageName').textContent=d[0];$('pageDescription').textContent=d[1];$('pageActions').innerHTML=actions;}
@@ -1472,6 +1528,10 @@ const REQUEST_KINDS={
 };
 const wfBuiltinLeaveChoices=[['annual','特休'],['sick','病假'],['personal','事假'],['other','其他假']];
 const wfRequestFormScopes=new WeakMap();
+function wfTrialInlineRequestNotice(form,error){
+ if(!['trial_request_reviewer_unavailable','trial_leave_quota'].includes(error?.code))return null;
+ return form?.querySelector('#wfTrialRequestRouteNotice')||null;
+}
 function wfLeaveStartDay(local){
  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local||''))return '';
  try{
@@ -2070,8 +2130,8 @@ $('overlay').addEventListener('submit',async e=>{
    await action(form.dataset.form,f,form);
   }
  }catch(err){
-  const routeNotice=form.querySelector('#wfTrialRequestRouteNotice');
-  if(err.code==='trial_request_reviewer_unavailable'&&routeNotice){
+  const routeNotice=wfTrialInlineRequestNotice(form,err);
+  if(routeNotice){
    routeNotice.textContent=err.message;routeNotice.hidden=false;routeNotice.focus();submit.disabled=false;return;
   }
   banner(err.message,true);if(err.code==='availability_unconfirmed')form.dataset.wfAvailabilityUnconfirmed='true';else if(err.code==='staffing_requirement_unconfirmed'){

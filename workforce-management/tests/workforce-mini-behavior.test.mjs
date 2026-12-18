@@ -452,6 +452,36 @@ test('trial rapid punch guard matches only the same worker and action within the
 });
 
 
+test('trial leave uses the same scoped period ledger to display, hold and approve hours',()=>{
+ const a=source.indexOf('function wfTrialLeavePolicies('),b=source.indexOf('function wfTrialMonth(',a);
+ const {guard,balances,period}=new Function('today','taiDay',source.slice(a,b)+
+  ';return {guard:wfTrialCheckLeaveQuota,balances:wfTrialBalances,period:wfTrialLeavePeriod}')(
+  ()=> '2026-12-31', s=>new Date(Date.parse(s)+8*3600000).toISOString().slice(0,10));
+ const member={id:'A',tenant_id:'T',hired_on:'2020-07-15'};
+ const policy={tenant_id:'T',leave_kind:'annual',label:'特別休假',is_active:true,effective_from:'2026-01-01',yearly_basis:'calendar',balance_required:true};
+ const row=(year,hours,extra={})=>({tenant_id:'T',member_id:'A',leave_kind:'annual',year,hours,...extra});
+ const request=(from,to,extra={})=>({tenant_id:'T',member_id:'A',kind:'leave',leave_kind:'annual',status:'pending',starts_at:from+'+08:00',ends_at:to+'+08:00',...extra});
+ const data={tenant:{id:'T'},members:[member],leavePolicies:[policy],entitlements:[row(2026,4),row(2027,2),row(2026,99,{tenant_id:'U'})],requests:[]};
+ const six=request('2026-12-31T10:00','2026-12-31T16:00');
+ assert.throws(()=>guard(data,member,six),/需要 6 小時，可用 4 小時/);
+ const cross=request('2026-12-31T22:00','2027-01-01T03:00');
+ assert.throws(()=>guard(data,member,cross),/2027 年度本段請假需要 3 小時，可用 2 小時/);
+ const valid={...cross,ends_at:'2027-01-01T02:00+08:00'};
+ assert.doesNotThrow(()=>guard(data,member,valid));data.requests.push(valid);
+ data.requests.push({...valid,tenant_id:'U'},{...valid,member_id:'B'},{...valid,status:'rejected'});
+ balances(data);assert.equal(data.leaveBalances.A[0].pending_hours,2);assert.equal(data.leaveBalances.A[0].remaining_hours,2);
+ assert.throws(()=>guard(data,member,request('2026-12-31T10:00','2026-12-31T13:00')),/可用 2 小時/);
+ assert.doesNotThrow(()=>guard(data,member,valid,true));
+ data.entitlements[1].hours=1;
+ assert.throws(()=>guard(data,member,valid,true),/仍為待審/);assert.equal(valid.status,'pending');
+ const noBalance={...policy,leave_kind:'other',balance_required:false};data.leavePolicies.push(noBalance);
+ assert.doesNotThrow(()=>guard(data,member,{...six,leave_kind:'other'}));
+ assert.deepEqual(period(member,{yearly_basis:'anniversary'},'2026-05-26'),{year:2025,starts_on:'2025-07-15',ends_before:'2026-07-15'});
+ assert.deepEqual(period({...member,hired_on:'2020-02-29'},{yearly_basis:'anniversary'},'2027-03-01'),{year:2027,starts_on:'2027-02-28',ends_before:'2028-02-29'});
+ const write=source.slice(source.indexOf(" case 'request':{"),source.indexOf(" case 'swap_create':{"));
+ assert.ok(write.indexOf('wfTrialCheckLeaveQuota')>0&&write.indexOf('wfTrialCheckLeaveQuota')<write.indexOf("add('requests'"));
+});
+
 test('employee trial permits only paired breaks from the latest event for its own member',()=>{
  const a=source.indexOf('function wfTrialLatestPunch('),b=source.indexOf('async function demo(',a);
  const {latest,issue}=new Function(source.slice(a,b)+';return {latest:wfTrialLatestPunch,issue:wfTrialBreakError}')();
