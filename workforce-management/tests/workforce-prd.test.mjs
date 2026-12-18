@@ -1130,3 +1130,28 @@ test('trial HR preview uses actual legacy roster scope without enabling unsaved 
  assert.match(src,/\{scope,label,ids\}=wfTrialScheduleVisibility\(data,wfTrialEmployee\(\),view\)/);
  assert.match(src,/!state.config.enabled&&app.mode!=='demo'/);
 });
+
+test('trial schedule shows only personal cross-store grants and labels Taiwan inclusive dates',()=>{
+ const a=src.indexOf('function wfTrialOwnBranchSupport('),b=src.indexOf('function wfTrialOwnBranchSupportPanel(',a);
+ const valid=date=>typeof date==='string'&&/^2026-12-(?:0[1-9]|[12][0-9]|3[01])$/.test(date);
+ const ctx=vm.createContext({wfValidWeeklyDate:valid});
+ const own=new vm.Script(src.slice(a,b)+';wfTrialOwnBranchSupport').runInContext(ctx);
+ const member={id:'own',tenant_id:'company',branch_id:'home',status:'active'};
+ const row=(from,until,extra={})=>({member_id:'own',tenant_id:'company',branch_id:'east',active_from:from,active_until:until,...extra});
+ const data={tenant:{id:'company'},branches:[{id:'home',tenant_id:'company',name:'總店'},{id:'east',tenant_id:'company',name:'東店'},
+  {id:'foreign',tenant_id:'elsewhere',name:'其他企業'}],memberBranches:[
+  row('2026-12-20',null),row('2026-12-10','2026-12-12'),row('2026-12-08','2026-12-11'),
+  row('2026-12-10',null,{member_id:'other'}),row('2026-12-10',null,{tenant_id:'elsewhere'}),
+  row('2026-12-10',null,{branch_id:'foreign'}),row('2026-12-10',null,{branch_id:'home'}),
+  row('2026-12-21','2026-12-20'),row('broken',null),row('2026-12-18',0)
+ ]};
+ assert.deepEqual(Array.from(own(data,member,'2026-12-12'),x=>[x.name,x.from,x.until,x.state]),[
+  ['東店','2026-12-10','2026-12-12','active'],
+  ['東店','2026-12-20',null,'upcoming'],
+  ['東店','2026-12-08','2026-12-11','ended']
+ ]);
+ assert.deepEqual(Array.from(own(data,{...member,status:'inactive'},'2026-12-12')),[]);
+ assert.deepEqual(Array.from(own(data,{...member,tenant_id:'other'},'2026-12-12')),[]);
+ assert.match(src,/不是已排定的班次；實際工作時間請等主管發布班次/);
+ assert.match(src,/wfTrialOwnBranchSupportPanel\(app.data,me,today\(\)\)/);
+});

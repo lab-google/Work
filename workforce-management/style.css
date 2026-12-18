@@ -670,3 +670,8 @@ main:has(.wf-manage-panel) .page-head{display:none}
  .wf-trial-request-table td[data-field="actions"] .flex{display:flex;flex-wrap:wrap;gap:8px}
  .wf-trial-request-table td[data-field="actions"] .btn{min-height:44px}
 }
+
+.wf-trial-branch-support-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.wf-trial-branch-support-list li{border:1px solid #e3dbe9;border-radius:8px;padding:10px 12px;overflow-wrap:anywhere}
+.wf-trial-branch-support-list li>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.wf-trial-branch-support-list li>p{margin:6px 0 0}

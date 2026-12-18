@@ -9132,6 +9132,30 @@ function wfTrialSwapConsentPanel(id){
  });
  return cards.length?panel('等待我確認的換班',cards.join('')):'';
 }
+function wfTrialOwnBranchSupport(data,member,day){
+ const tenant=data.tenant?.id;
+ if(!tenant||!member?.id||member.tenant_id!==tenant||member.status!=='active'||!wfValidWeeklyDate(day))return [];
+ const branches=new Map((data.branches||[]).filter(b=>b.tenant_id===tenant&&b.id!==member.branch_id&&typeof b.name==='string'&&b.name.trim()).map(b=>[b.id,b.name]));
+ const rows=[];
+ for(const x of data.memberBranches||[]){
+  if(x.tenant_id!==tenant||x.member_id!==member.id||!branches.has(x.branch_id)||!wfValidWeeklyDate(x.active_from))continue;
+  const until=x.active_until==null||x.active_until===''?null:x.active_until;
+  if(until!==null&&(typeof until!=='string'||!wfValidWeeklyDate(until)||until<x.active_from))continue;
+  const state=day<x.active_from?'upcoming':until&&day>until?'ended':'active';
+  rows.push({name:branches.get(x.branch_id),from:x.active_from,until,state});
+ }
+ const order={active:0,upcoming:1,ended:2};
+ return rows.sort((a,b)=>order[a.state]-order[b.state]||a.from.localeCompare(b.from)||a.name.localeCompare(b.name,'zh-TW'));
+}
+function wfTrialOwnBranchSupportPanel(data,member,day){
+ const rows=wfTrialOwnBranchSupport(data,member,day);
+ const names={active:['approved','支援有效'],upcoming:['pending','尚未生效'],ended:['inactive','已結束']};
+ return panel('我的跨店支援','<p class="muted">以下是主管核發的支援期間，不是已排定的班次；實際工作時間請等主管發布班次。</p>'+
+  (rows.length?'<ul class="wf-trial-branch-support-list">'+rows.map(x=>'<li data-wf-trial-branch-grant>'+
+  '<div><strong>'+esc(x.name)+'</strong><span class="chip '+names[x.state][0]+'">'+names[x.state][1]+'</span></div>'+
+  '<p class="muted">支援期間（台灣）：'+esc(x.from)+' ～ '+esc(x.until||'未設定結束日')+'</p></li>').join('')+'</ul>':
+  '<p role="status">目前沒有本人的跨店支援授權。</p>'));
+}
 function wfEmployeeTrialRender(){
  const me=wfTrialEmployee(),main=$('appContent');heading();
  if(!me){main.innerHTML=panel('沒有示範主管','<p>請切換企業試用版確認示範主管仍在職。</p>');return;}
@@ -9152,7 +9176,7 @@ function wfEmployeeTrialRender(){
  else if(app.tab==='schedule'){
   if(wfEmployeeScheduleView()==='org'){wfRenderSharedSchedule();return;}
   const date=app.date,mon=dayAdd(date,-((new Date(date+'T12:00:00Z').getUTCDay()+6)%7)),end=dayAdd(mon,6);
-  main.innerHTML=wfEmployeeScheduleTabs()+panel('我的班表','<div class="toolbar"><div class="field"><label>查看日期</label><input id="weekPicker" type="date" value="'+esc(date)+'"></div><button class="btn" data-action="prevWeek">上一週</button><button class="btn" data-action="todayWeek">本週</button><button class="btn" data-action="nextWeek">下一週</button></div><p class="muted">'+esc(mon+' ～ '+end)+'</p>'+table(['日期','門市','班次','狀態'],shiftRows(ownShifts.filter(x=>taiDay(x.starts_at)>=mon&&taiDay(x.starts_at)<=end))))+panel('可排班時段',table(['開始','結束','狀態'],(app.data.availability||[]).filter(x=>x.member_id===id).map(x=>tr([esc(taiStamp(x.starts_at)),esc(taiStamp(x.ends_at)),x.available?'可上班':'不可上班']))),'<button class="btn" data-action="newAvailability">提供可上班時段</button>')+panel('換班／代班申請',table(['類型','申請期間','原因','審核主管','狀態','操作'],requestRows(ownRequests.filter(x=>x.kind==='swap'))),'<button class="btn" data-extra="newSwap">提出換班申請</button>');
+  main.innerHTML=wfEmployeeScheduleTabs()+panel('我的班表','<div class="toolbar"><div class="field"><label>查看日期</label><input id="weekPicker" type="date" value="'+esc(date)+'"></div><button class="btn" data-action="prevWeek">上一週</button><button class="btn" data-action="todayWeek">本週</button><button class="btn" data-action="nextWeek">下一週</button></div><p class="muted">'+esc(mon+' ～ '+end)+'</p>'+table(['日期','門市','班次','狀態'],shiftRows(ownShifts.filter(x=>taiDay(x.starts_at)>=mon&&taiDay(x.starts_at)<=end))))+wfTrialOwnBranchSupportPanel(app.data,me,today())+panel('可排班時段',table(['開始','結束','狀態'],(app.data.availability||[]).filter(x=>x.member_id===id).map(x=>tr([esc(taiStamp(x.starts_at)),esc(taiStamp(x.ends_at)),x.available?'可上班':'不可上班']))),'<button class="btn" data-action="newAvailability">提供可上班時段</button>')+panel('換班／代班申請',table(['類型','申請期間','原因','審核主管','狀態','操作'],requestRows(ownRequests.filter(x=>x.kind==='swap'))),'<button class="btn" data-extra="newSwap">提出換班申請</button>');
  }else if(app.tab==='requests'){
   $('pageActions').innerHTML=requestShortcutButtons();
   const balances=app.data.leaveBalances?.[id]||[];
