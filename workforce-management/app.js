@@ -2093,10 +2093,15 @@ async function wfLoadUnreadInbox(direction='first'){
   q.set('order','created_at.desc,id.desc');q.set('limit',String(wfInboxPageSize+1));
   if(cursor)q.set('or','(created_at.lt.'+cursor.created_at+',and(created_at.eq.'+cursor.created_at+',id.lt.'+cursor.id+'))');
   const rows=await query('wm_notifications',q.toString());check();
+  const ids=new Set(cursor?[cursor.id.toLowerCase()]:[]);
   if(!Array.isArray(rows)||rows.length>wfInboxPageSize+1||rows.some((r,i)=>{
-   const previous=i?rows[i-1]:cursor;
+   if(!r||typeof r.id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(r.id)||
+      typeof r.title!=='string'||(r.body!==null&&typeof r.body!=='string'))return true;
+   const id=r.id.toLowerCase(),previous=i?rows[i-1]:cursor;
+   if(ids.has(id))return true;
+   ids.add(id);
    return r.tenant_id!==tenant||r.recipient_member_id!==own.id||r.read_at!==null||
-    !/^[a-f0-9-]{36}$/i.test(r.id||'')||!/^[-+0-9TtZz:.]+$/.test(r.created_at||'')||
+    !/^[-+0-9TtZz:.]+$/.test(r.created_at||'')||
     !Number.isFinite(Date.parse(r.created_at))||(previous&&wfRequestHistoryOrder(previous,r)>=0);
   }))throw Error('通知資料或範圍有變動，請重新查詢');
   if((await verify()).id!==own.id)throw Error('收件人已變更，請重新查詢');
