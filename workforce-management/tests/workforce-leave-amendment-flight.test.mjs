@@ -74,3 +74,12 @@ test('a new amendment must name the original leave request',async()=>{
  f.resolve({id:ID,request_id:ID,required_steps:2,status:'pending'});await p;
  assert.equal(f.status.closed,0);assert.match(f.status.messages[0][0],/無法確認/);
 });
+test('final approval requires the exact number of configured steps',async()=>{
+ for(const [required,completed,accepted] of [[1,1,true],[2,2,true],[3,3,true],[1,3,false],[2,3,false]]){
+  const f=fixture(),p=f.submit();
+  f.resolve({...approved,required_steps:required,completed_steps:completed});await p;
+  assert.equal(f.status.closed,accepted?1:0);
+  assert.match(f.status.messages[0][0],accepted?/已完成核准/:/無法確認/);
+  if(!accepted){await f.submit();assert.equal(f.status.calls,1);}
+ }
+});

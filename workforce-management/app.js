@@ -8119,7 +8119,7 @@ function wfLeaveAmendReceipt(result,values,isRequest){
  if(values.p_approved!=='true')return null;
  if(result.status==='pending'&&Number.isInteger(completed)&&completed>=1&&completed<required)
   return '已核准本關，日期仍待後續簽核';
- if(result.status==='approved'&&Number.isInteger(completed)&&completed>=required&&completed<=3)
+ if(result.status==='approved'&&completed===required)
   return '日期變更已完成核准';
  return null;
 }
