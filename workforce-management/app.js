@@ -4592,7 +4592,7 @@ function wfPeriodCalendarNotice(current){
 // Use current active reporting links, not the cached employee list or a tenant-wide
 // manager shift query. Only request children of an already-authorized manager/member.
 async function wfCalendarTeam(tenant,self,check){
- const ids=new Set([self]),limit=5000;
+ const ids=new Set([self]),limit=5000,maxReportDepth=63;
  const ownRows=await query('wm_members','select=id,org_managed_unit_ids&tenant_id=eq.'+encodeURIComponent(tenant)+'&id=eq.'+encodeURIComponent(self));check();
  if(Array.isArray(ownRows?.[0]?.org_managed_unit_ids)){
   const rows=await wfReadTenantKeyset('wm_members',new URLSearchParams({select:'id,tenant_id,status',status:'eq.active'}),tenant,check,'管理班表',limit);
@@ -4600,12 +4600,14 @@ async function wfCalendarTeam(tenant,self,check){
   return Array.from(ids).sort();
  }
  let parents=[self];
- for(let depth=0;parents.length&&depth<63;depth++){
+ for(let depth=0;parents.length;depth++){
   const next=[];
   for(let i=0;i<parents.length;i+=50){
    const chunk=parents.slice(i,i+50);
    const rows=await wfReadTenantKeyset('wm_members',new URLSearchParams({select:'id,tenant_id,reports_to,status',
     status:'eq.active',reports_to:'in.('+chunk.join(',')+')'}),tenant,check,'管理班表',limit);
+   // Probe the last known level; never present a truncated roster as complete.
+   if(depth===maxReportDepth&&rows.length)throw Error('管理名冊超過班表可核對的層級，未顯示班表');
    for(const r of rows){
     if(r.tenant_id!==tenant||r.status!=='active'||!chunk.includes(r.reports_to)||ids.has(r.id)||ids.size===limit)
      throw Error('管理名冊不完整或有循環，未顯示班表');
