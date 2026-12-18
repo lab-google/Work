@@ -7076,18 +7076,51 @@ function wfOrgManagerFields(member=null){
 }
 function wfOrgBindManagerFields(){const form=$('overlay').querySelector('form');if(!form)return;const roleSelect=form.elements.namedItem('p_role'),mode=form.elements.namedItem('wf_org_mode');if(!roleSelect||!mode)return;const update=()=>{for(const id of ['wf_org_mode','wf_org_units','wf_org_review','wf_org_kinds','wf_org_schedule_write']){const label=form.querySelector('label[for="'+id+'"]');if(label)label.closest('.field').hidden=roleSelect.value!=='manager';}const list=$('wfOrgUnitGrantList');if(list)list.hidden=mode.value!=='units';};roleSelect.addEventListener('change',update);mode.addEventListener('change',update);update();}
 function wfOrgGrantPayload(form,f){return {p_units:f.p_role==='manager'&&f.wf_org_mode==='units'?[...new FormData(form).getAll('wf_org_units')]:null,p_review:f.p_role!=='manager'||form.elements.namedItem('wf_org_review')?.checked===true,p_secondary:[...new FormData(form).getAll('wf_org_secondary')].filter(id=>id!==f.p_department),p_kinds:f.p_role==='manager'?[...new FormData(form).getAll('wf_org_kinds')]:wfOrgReviewKinds().map(([k])=>k),p_schedule_write:f.p_role!=='manager'||form.elements.namedItem('wf_org_schedule_write')?.checked===true};}
+function wfTrialInviteDepartments(workspace,branchId){
+ const tenant=workspace?.tenant?.id;if(!tenant||!branchId)return [];
+ return (workspace.departments||[]).filter(d=>d.tenant_id===tenant&&(d.cross_location===true||d.branch_id===branchId));
+}
+function wfTrialInviteReviewers(workspace,branchId,departmentId,secondary=[]){
+ const tenant=workspace?.tenant?.id;if(!tenant||!branchId)return [];
+ const allowed=new Set(wfTrialInviteDepartments(workspace,branchId).map(x=>x.id));
+ if([departmentId,...secondary].filter(Boolean).some(id=>!allowed.has(id)))return [];
+ return (workspace.members||[]).filter(actor=>
+  actor.tenant_id===tenant&&actor.status==='active'&&
+  wfTrialReviewScope(workspace,{status:'active',department_id:departmentId,org_secondary_unit_ids:secondary,reports_to:actor.id},'leave',actor));
+}
+function wfBindTrialInviteRouting(form){
+ const branchInput=form.elements.p_branch,unitInput=form.elements.p_department,managerInput=form.elements.p_reports_to;
+ const update=()=>{
+  const departments=wfTrialInviteDepartments(app.data,branchInput.value),priorUnit=unitInput.value,priorManager=managerInput.value;
+  unitInput.innerHTML='<option value="">不指定部門</option>'+options(departments,d=>d.name,priorUnit);
+  const secondary=new FormData(form).getAll('wf_org_secondary').filter(id=>id!==unitInput.value);
+  const managers=wfTrialInviteReviewers(app.data,branchInput.value,unitInput.value,secondary);
+  managerInput.innerHTML='<option value="">不指定上級主管</option>'+
+   options(managers,m=>m.display_name+' · '+(m.job_title||WF_ROLES[m.role]),priorManager);
+  $('wfTrialInviteRoutingHint').textContent=managerInput.value?'員工的試用請假會送交這位主管。':
+   managers.length?'如需試用請假及主管核准，請選擇可審核的直屬主管。':'目前選擇的組織沒有可審核請假的主管，請先選擇適合的地點與組織。';
+ };
+ form.addEventListener('change',e=>{
+  if(['p_branch','p_department','p_reports_to','wf_org_secondary'].includes(e.target.name))update();
+ });
+ update();
+}
 function wfInviteModal(unitId=''){
  if(!wfOrgCanEdit())throw Error('只有企業管理者可以邀請員工');
- openModal(app.mode==='demo'?'模擬邀請員工（不寄信）':'邀請員工加入企業',modalForm('wf_org_invite',[
+ const trial=app.mode==='demo';
+ const supervisor={name:'p_reports_to',label:'直屬主管',html:'<select name="p_reports_to" id="p_reports_to"'+(trial?' aria-describedby="wfTrialInviteRoutingHint"':'')+'>'+wfManagerOptions()+'</select>'+
+  (trial?'<p id="wfTrialInviteRoutingHint" class="muted" role="status"></p>':'')};
+ openModal(trial?'模擬邀請員工（不寄信）':'邀請員工加入企業',modalForm('wf_org_invite',[
  {name:'p_email',label:'員工登入 Email',wide:true,html:'<input name="p_email" id="p_email" type="email" required placeholder="staff@company.com" autocomplete="off">'},
  {name:'p_name',label:'姓名',html:input('p_name','text','','maxlength="60"')},
  {name:'p_role',label:'帳號角色',html:selectField('p_role',wfRoleOptions())},
  {name:'p_job_title',label:'職位',html:'<input name="p_job_title" id="p_job_title" maxlength="80" placeholder="例如：門市專員">'},
- {name:'p_reports_to',label:'直屬主管',html:'<select name="p_reports_to" id="p_reports_to">'+wfManagerOptions()+'</select>'},
+ ...(!trial?[supervisor]:[]),
  {name:'p_branch',label:'地點名稱',html:selectField('p_branch',options(app.data.branches||[],wfLocationLabel,(app.data.departments||[]).find(d=>d.id===unitId)?.branch_id))},
- {name:'p_department',label:'所屬組織單位',html:'<select name="p_department" id="p_department">'+wfDeptOptions(unitId)+'</select>'},wfOrgSecondaryFields(),...wfOrgManagerFields()
+ {name:'p_department',label:'所屬組織單位',html:'<select name="p_department" id="p_department">'+wfDeptOptions(unitId)+'</select>'},
+ ...(trial?[supervisor]:[]),wfOrgSecondaryFields(),...wfOrgManagerFields()
  ],app.mode==='demo'?'模擬建立邀請':'產生專屬邀請連結')+'<p class="org-form-tip">'+(app.mode==='demo'?'請使用虛構資料。本次僅模擬邀請結果，不會寄信或建立登入憑證。':'邀請連結僅能由指定 Email 完成驗證與綁定，7 天後失效，且只能使用一次。平台不會自動替員工設定密碼。')+'</p>');
- wfOrgBindManagerFields();const form=$('overlay').querySelector('form');if(unitId){const cb=[...form.querySelectorAll('[name="wf_org_units"]')].find(x=>x.value===unitId);if(cb)cb.checked=true;}
+ wfOrgBindManagerFields();const form=$('overlay').querySelector('form');if(trial)wfBindTrialInviteRouting(form);if(unitId){const cb=[...form.querySelectorAll('[name="wf_org_units"]')].find(x=>x.value===unitId);if(cb)cb.checked=true;}
 }
 function wfEditModal(id){
  if(!wfOrgCanEdit())throw Error('只有企業管理者可以編輯組織');
@@ -7378,7 +7411,9 @@ $('overlay').addEventListener('submit',async event=>{
   }
   if(app.mode==='demo'){
    if(form.dataset.form==='wf_org_invite'){
-    const allowed=(app.data.departments||[]).filter(d=>d.cross_location||d.branch_id===f.p_branch).map(d=>d.id);if([f.p_department,...grants.p_secondary].filter(Boolean).some(id=>!allowed.includes(id)))throw Error('請確認所屬及兼任組織的工作據點');
+    const allowed=wfTrialInviteDepartments(app.data,f.p_branch).map(d=>d.id);if([f.p_department,...grants.p_secondary].filter(Boolean).some(id=>!allowed.includes(id)))throw Error('請確認所屬及兼任組織的工作據點');
+    if(f.p_reports_to&&!wfTrialInviteReviewers(app.data,f.p_branch,f.p_department,grants.p_secondary).some(m=>m.id===f.p_reports_to))
+     throw Error('請重新選擇可以審核此組織請假的在職主管');
     const id=crypto.randomUUID();app.data.trialInvites=[...(app.data.trialInvites||[]),{name:f.p_name,email:f.p_email}];app.data.members.push({id,tenant_id:DEMO_ID,display_name:f.p_name,employee_code:'INV-'+id.slice(0,8),role:f.p_role,branch_id:f.p_branch,department_id:f.p_department||null,reports_to:f.p_reports_to||null,job_title:f.p_job_title||'',status:'active',employment_type:'full_time',user_id:null,org_managed_unit_ids:grants.p_units,org_review_enabled:grants.p_review,org_secondary_unit_ids:grants.p_secondary,org_review_kinds:grants.p_kinds,org_schedule_write_enabled:grants.p_schedule_write});wfTrialPersist(app.data);render();
     openModal('示範邀請已建立','<p>已模擬建立員工邀請。正式企業才會產生有效的專屬網址；本次不寄信、不建立帳號。</p><div class="modal-actions"><button type="button" class="btn primary" data-action="closeModal">完成</button></div>');return;
    }

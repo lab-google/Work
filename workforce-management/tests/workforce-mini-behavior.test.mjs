@@ -415,3 +415,21 @@ test('trial applicant sees only final recorded decision feedback next to their o
  assert.match(source,/ownRequests=\(app.data.requests\|\|\[\]\).filter\(x=>x.tenant_id===app.tenantId&&x.member_id===id\)/);
  assert.match(source,/wfRequestPeriodCell\(x\),wfTrialApplicantReason\(x\)/);
 });
+
+test('trial invitation only offers eligible department and active leave reviewer',()=>{
+ const a=source.indexOf('function wfTrialInviteDepartments('),b=source.indexOf('function wfBindTrialInviteRouting(',a);
+ const c=source.indexOf('function wfTrialReviewScope('),d=source.indexOf('const wfTrialApplicantFields=',c);
+ const dept=(id,branch_id,extra={})=>({id,branch_id,tenant_id:'T',...extra});
+ const manager=(id,org_managed_unit_ids,extra={})=>({id,org_managed_unit_ids,tenant_id:'T',status:'active',role:'manager',...extra});
+ const workspace={tenant:{id:'T'},departments:[dept('north','n'),dept('team','n',{parent_department_id:'north'}),dept('south','s'),dept('foreign','n',{tenant_id:'U'})],
+  members:[manager('right',['north']),manager('wrong',['south']),manager('inactive',['team'],{status:'inactive'}),manager('other',['team'],{tenant_id:'U'}),manager('notLeave',['team'],{org_review_kinds:['swap']})]};
+ const chain=(id,units)=>{const out=[];for(let row=units.find(x=>x.id===id);row;row=units.find(x=>x.id===row.parent_department_id))out.push(row);return out;};
+ const {wfTrialInviteDepartments,wfTrialInviteReviewers}=new Function('wfOrgChain',source.slice(a,b)+source.slice(c,d)+
+  ';return {wfTrialInviteDepartments,wfTrialInviteReviewers}')(chain);
+ assert.deepEqual(wfTrialInviteDepartments(workspace,'n').map(x=>x.id),['north','team']);
+ assert.deepEqual(wfTrialInviteReviewers(workspace,'n','team').map(x=>x.id),['right']);
+ assert.deepEqual(wfTrialInviteReviewers(workspace,'n','').map(x=>x.id),[]);
+ assert.deepEqual(wfTrialInviteReviewers(workspace,'n','', ['team']).map(x=>x.id),['right']);
+ for(const args of [['n','south'],['n','foreign'],['s','team'],['n','team',['south']]])assert.deepEqual(wfTrialInviteReviewers(workspace,...args),[]);
+ assert.match(source,/if\(f.p_reports_to&&!wfTrialInviteReviewers\(app.data,f.p_branch,f.p_department,grants.p_secondary\).some/);
+});
