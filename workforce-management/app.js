@@ -8433,12 +8433,13 @@ function wfAssertArchiveAccess(tenant,generation,userId){
   throw Error('企業或登入身分已變更，取消資料匯出');
 }
 function wfArchiveRowKey(table,row){
- if(table==='wm_qr_uses')return row.challenge_id&&row.member_id
-  ?row.challenge_id+':'+row.member_id:null;
- if(table==='wm_branch_qr_settings')return row.branch_id;
+ const valid=value=>typeof value==='string'&&value.length>0&&value.trim()===value&&!value.includes(':');
+ if(!row||typeof row!=='object'||Array.isArray(row))return null;
+ if(table==='wm_qr_uses')return valid(row.challenge_id)&&valid(row.member_id)?row.challenge_id+':'+row.member_id:null;
+ if(table==='wm_branch_qr_settings')return valid(row.branch_id)?row.branch_id:null;
  if(['wm_attendance_rules','wm_availability_policies','wm_schedule_rules'].includes(table))
-  return row.tenant_id;
- return row.id;
+  return valid(row.tenant_id)?row.tenant_id:null;
+ return valid(row.id)?row.id:null;
 }
 async function wfArchivePages(table,tenant,generation,userId,progress){
  const records=[],seen=new Set();
