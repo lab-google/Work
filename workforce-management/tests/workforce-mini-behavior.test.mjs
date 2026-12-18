@@ -452,6 +452,32 @@ test('trial rapid punch guard matches only the same worker and action within the
 });
 
 
+test('employee trial permits only paired breaks from the latest event for its own member',()=>{
+ const a=source.indexOf('function wfTrialLatestPunch('),b=source.indexOf('async function demo(',a);
+ const {latest,issue}=new Function(source.slice(a,b)+';return {latest:wfTrialLatestPunch,issue:wfTrialBreakError}')();
+ const event=(kind,punched_at,extra={})=>({kind,punched_at,tenant_id:'trial',member_id:'me',...extra});
+ const history={tenant:{id:'trial'},punches:[
+  event('OUT','2026-12-18T20:00:00+08:00'),
+  event('BREAK_START','2026-12-19T00:05:00+08:00'),
+  event('BREAK_END','2026-12-19T01:00:00+08:00',{tenant_id:'other'}),
+  event('BREAK_END','2026-12-19T01:10:00+08:00',{member_id:'coworker'}),
+  event('UNKNOWN','invalid')
+ ]};
+ assert.equal(latest(history,'me').kind,'BREAK_START');
+ assert.equal(latest(history,'absent'),null);
+ assert.ok(issue('BREAK_START',latest(history,'me')));
+ assert.equal(issue('BREAK_END',latest(history,'me')),'');
+ assert.ok(issue('BREAK_END',null));assert.ok(issue('BREAK_START',history.punches[0]));
+ assert.equal(issue('BREAK_START',{kind:'IN'}),'');
+ history.punches.push(event('BREAK_END','2026-12-19T00:05:00+08:00'));
+ assert.equal(latest(history,'me').kind,'BREAK_END');assert.ok(issue('BREAK_END',latest(history,'me')));
+ assert.equal(issue('BREAK_START',latest(history,'me')),'');
+ for(const kind of ['IN','OUT'])assert.equal(issue(kind,null),'');
+ const clock=source.slice(source.indexOf(" case 'clock':{"),source.indexOf(" case 'attendance_explain':"));
+ assert.match(clock,/wfTrialBreakError\(data.kind,wfTrialLatestPunch\(d,data.member_id\)\)/);
+ assert.ok(clock.indexOf('if(issue)throw Error(issue)')<clock.indexOf("add('punches'"));
+});
+
 test('inbox uses one responsive record per scoped notice and does not add a second read action',()=>{
  const start=source.indexOf('function wfResponsiveRecordTable(');
  const table=new Function('esc',source.slice(start,source.indexOf('function wfTrialReviewQueue(',start))+';return wfResponsiveRecordTable')(String);
