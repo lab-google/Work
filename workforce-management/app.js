@@ -2334,7 +2334,7 @@ function wfPeriodState(){
  const year=Number(month.slice(0,4)),mo=Number(month.slice(5,7));
  if(app.mode==='demo'){
   const closure=(app.data?.closures||[]).find(x=>x.year===year&&x.month===mo);
-  if(closure&&!wfMonthSummaryMatches(closure.snapshot,app.tenantId,year,mo,false))return {kind:'error'};
+  if(closure&&(!Number.isFinite(Date.parse(closure.closed_at))||!wfMonthSummaryMatches(closure.snapshot,app.tenantId,year,mo,false)))return {kind:'error'};
   return {kind:closure?'closed':'open',closure,adjustments:(app.data?.adjustments||[]).filter(x=>x.closure_id===closure?.id)};
  }
  if(!['owner','hr'].includes(role()))return {kind:'forbidden'};
@@ -2417,6 +2417,10 @@ function wfSelectedMonthSummary(){
   preview.result:null;
  return {month,closure,period,summary:closure?.snapshot||currentPreview};
 }
+function wfMonthExportSource(closure){
+ return closure?{label:'月結快照',suffix:'locked',lockedAt:taiStamp(closure.closed_at)}:
+  {label:'月度試算',suffix:'preview',lockedAt:''};
+}
 function wfMonthMinuteValue(value){
  return Number.isSafeInteger(value)&&value>=0?value:null;
 }
@@ -2445,7 +2449,7 @@ function showPeriods(){
  '<button class="btn" data-action="monthPreview" '+(app.busy||period.kind==='invalid'?'disabled':'')+'>'+
  (previewState?.kind==='loading'?'試算中…':previewState?.kind==='error'?'重試月度試算':'試算所選月份工時')+'</button>'+
  (period.kind==='open'&&r?'<button class="btn primary" data-action="monthClose">確認鎖定月結</button>':'')+
- '<button class="btn" data-action="monthExport" '+(!r||['loading','error','invalid'].includes(period.kind)?'disabled':'')+'>匯出 CSV</button></div>';
+ '<button class="btn" data-action="monthExport" '+(!r||['loading','error','invalid'].includes(period.kind)?'disabled':'')+'>匯出'+wfMonthExportSource(closure).label+' CSV</button></div>';
  const previewNotice=previewState?.kind==='loading'?'正在試算所選月份。':
   previewState?.kind==='error'?(closure?'試算失敗。下方仍為既有月結快照。':'試算失敗。前次試算已撤下，請重試。'):'';
  $('appContent').innerHTML=panel('月度工時與假勤彙整',tool+
@@ -3057,13 +3061,14 @@ function showPeriodAdjustment(id){
  ],'確認新增更正');
 }
 function monthCsvExport(){
- const {month,period,summary:source}=wfSelectedMonthSummary();
+ const {month,period,closure,summary:source}=wfSelectedMonthSummary();
  if(!source||['loading','error','invalid'].includes(period.kind))return banner('請先試算月份並確認月結狀態',true);
- const rows=[['員工','員工編號','排班分鐘','出勤分鐘','請假分鐘','未完成事件','成本預估'],
-  ...(source.rows||[]).map(r=>[r.name,r.employee_code,wfMonthMinuteValue(r.scheduled_minutes),wfMonthMinuteValue(r.observed_minutes),wfMonthMinuteValue(r.leave_minutes),r.incomplete_count,wfMonthEstimatedCost(r)])];
+ const proof=wfMonthExportSource(closure);
+ const rows=[['員工','員工編號','排班分鐘','出勤分鐘','請假分鐘','未完成事件','成本預估','月份','資料來源','鎖定時間（台灣）'],
+  ...source.rows.map(r=>[r.name,r.employee_code,wfMonthMinuteValue(r.scheduled_minutes),wfMonthMinuteValue(r.observed_minutes),wfMonthMinuteValue(r.leave_minutes),r.incomplete_count,wfMonthEstimatedCost(r),month,proof.label,proof.lockedAt])];
  const cell=v=>{let text=String(v??'');if(/^[\s]*[=+@\-]/.test(text))text="'"+text;return '"'+text.replaceAll('"','""')+'"';};
  const blob=new Blob(['\uFEFF'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
- const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='LINE-Workforce-'+month+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='LINE-Workforce-'+month+'-'+proof.suffix+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 const wfInviteCreateFlights=new Set();
 async function showInvite(memberId){
@@ -3166,8 +3171,13 @@ document.addEventListener('click',async e=>{
   else if(a==='monthClose'){
    const selected=wfSelectedMonthSummary();
    if(selected.period.kind!=='open'||!selected.summary)throw Error('須先確認未月結並完成試算');
-   if(confirm('確認鎖定此月份？鎖定後只能用更正單調整，不能覆寫快照。'))
-    await action('month_close',{year:Number(app.monthSelected.slice(0,4)),month:Number(app.monthSelected.slice(5,7))});
+   const month=selected.month;
+   if(confirm('確認鎖定 '+month+' 的月結？鎖定後只能用更正單調整，不能覆寫快照。')){
+    const current=wfSelectedMonthSummary();
+    if(current.month!==month||current.period.kind!=='open'||current.summary!==selected.summary)
+     throw Error('月份或試算結果已變更，請重新確認再鎖定。');
+    await action('month_close',{year:Number(month.slice(0,4)),month:Number(month.slice(5,7))});
+   }
   }
   else if(a==='monthExport')monthCsvExport();
   else if(a==='copyWeek'){

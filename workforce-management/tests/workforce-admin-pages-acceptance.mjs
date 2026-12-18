@@ -297,7 +297,7 @@ export async function runAdminFeatureAcceptance({browser,account,company,foreign
    assert.equal(await p.getByRole('row').filter({hasText:'SIM-ZERO'}).getByRole('cell').last().innerText(),'NT$ 0');
    const csv=await downloadFrom(p,p.locator('[data-action="monthExport"]'));
    try{
-    assert.equal(csv.suggestedFilename(),'LINE-Workforce-'+month+'.csv');
+    assert.equal(csv.suggestedFilename(),'LINE-Workforce-'+month+'-preview.csv');
     const content=await readFile(await csv.path(),'utf8');
     assert.match(content,/^\uFEFF/);
     assert.match(content,/"模擬試算","SIM-QA","60","60","0","0",""/);

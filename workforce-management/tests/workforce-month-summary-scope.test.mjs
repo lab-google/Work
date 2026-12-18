@@ -20,7 +20,7 @@ function fixture({blocked=false,demoMode=false,assignedRole='owner',deny=false,c
  if(demoMode)Object.assign(app,{mode:'demo',tenantId:demoId,user:null,token:null});
  let release,announce;
  const gate=new Promise(r=>{release=r;}),started=new Promise(r=>{announce=r;});
- const page={innerHTML:''},downloads=[],banners=[],reloads=[],reads=[];
+ const page={innerHTML:''},downloads=[],filenames=[],banners=[],reloads=[],reads=[];
  const env=vm.createContext({
   app,URLSearchParams,wfAuthGeneration:0,wfWorkspaceGeneration:0,action:()=>{},dayAdd:()=> '2026-11-30',today:()=> '2026-12-04',
   demo:async(name,{year,month})=>{
@@ -56,17 +56,32 @@ function fixture({blocked=false,demoMode=false,assignedRole='owner',deny=false,c
   render:()=>{env.showPeriods();},banner:(...args)=>banners.push(args),
   Blob:class {constructor(parts){downloads.push(parts.join(''));}},
   URL:{createObjectURL:()=> 'mock',revokeObjectURL:()=>{}},
-  document:{createElement:()=>({click(){},remove(){}}),body:{appendChild(){}}},setTimeout:()=>{}
+  document:{createElement:()=>({click(){filenames.push(this.download);},remove(){}}),body:{appendChild(){}}},setTimeout:()=>{}
  });
  const start=s.indexOf('function wfWorkspaceScope(){');
  assert.ok(start>=0);
  vm.runInContext(s.slice(start,s.indexOf('\n}',start)+2)+
   part('app.monthSelected=','function showExtraForm(')+part('function monthCsvExport(','async function showInvite('),env);
- return {env,app,page,downloads,banners,reloads,started,release,reads,
+ return {env,app,page,downloads,filenames,banners,reloads,started,release,reads,
   async settled(){env.showPeriods();await env.wfPeriodState().done;env.showPeriods();},
   async run(){await this.settled();return env.action('month_report',selection);},
   switchTo:id=>{app.tenantId=id;app.data={closures:[]};env.wfWorkspaceGeneration++;}};
 }
+
+test('monthly CSV and its button distinguish an unlocked preview from the saved snapshot',async()=>{
+ const f=fixture();await f.run();
+ f.env.monthCsvExport();
+ assert.match(f.page.innerHTML,/匯出月度試算 CSV/);
+ assert.match(f.downloads[0],/","月份","資料來源","鎖定時間（台灣）"/);
+ assert.match(f.downloads[0],/","2026-11","月度試算",""$/);
+ const locked='2026-12-04T01:43:00Z';
+ f.app.data={closures:[{...selection,closed_at:locked,snapshot:report('A')}]};
+ await f.settled();
+ f.env.monthCsvExport();
+ assert.match(f.page.innerHTML,/匯出月結快照 CSV/);
+ assert.match(f.downloads[1],/","2026-11","月結快照","2026-12-04T01:43:00Z"$/);
+ assert.deepEqual(f.filenames,['LINE-Workforce-2026-11-preview.csv','LINE-Workforce-2026-11-locked.csv']);
+});
 
 test('a completed A monthly preview cannot show or download in B',async()=>{
  const f=fixture();
@@ -172,7 +187,7 @@ test('redacted managerial wages render as unavailable without inserting cost int
  assert.match(f.page.innerHTML,/Cost hidden\|A\|0\.00\|0\.00\|0\.00\|0\|—/);
  assert.doesNotMatch(f.page.innerHTML,/NT\$|NaN|非數值/);
  f.env.monthCsvExport();
- assert.match(f.downloads[0],/Cost hidden","A","0","0","0","0",""$/);
+ assert.match(f.downloads[0],/Cost hidden","A","0","0","0","0","","2026-11","月結快照","2026-12-04"$/);
 });
 
 test('monthly report distinguishes an actual zero estimated cost from missing or invalid cost',async()=>{
@@ -204,7 +219,7 @@ test('a managerial preview never renders or downloads a cost from an older numer
  assert.match(f.page.innerHTML,/Person A\|A\|0\.00\|0\.00\|0\.00\|0\|—/);
  assert.doesNotMatch(f.page.innerHTML,/NT\$|1200/);
  f.env.monthCsvExport();
- assert.match(f.downloads[0],/Person A","A","0","0","0","0",""$/);
+ assert.match(f.downloads[0],/Person A","A","0","0","0","0","","2026-11","月度試算",""$/);
 });
 
 test('only Owner/HR may say open after exact year/month and membership recheck',async()=>{

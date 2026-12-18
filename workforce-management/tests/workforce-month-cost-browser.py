@@ -81,7 +81,7 @@ def check(browser, role, width, locked):
         with page.expect_download() as awaited:
             page.locator('[data-action="monthExport"]').click()
         download = awaited.value
-        assert download.suggested_filename == f"LINE-Workforce-{MONTH}.csv"
+        assert download.suggested_filename == f"LINE-Workforce-{MONTH}-{'locked' if locked else 'preview'}.csv"
         try:
             with download.path().open(encoding="utf-8-sig", newline="") as result:
                 costs_csv = {row["員工編號"]: row["成本預估"] for row in csv.DictReader(result)}
