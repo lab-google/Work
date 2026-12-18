@@ -664,12 +664,12 @@ function requestShortcutButtons(){
 }
 function overview(){
  const d=app.data,m=d.members||[],s=d.shifts||[],req=d.requests||[],p=d.punches||[];
- const todayShifts=s.filter(x=>taiDay(x.starts_at)===today()&&x.status==='published');
+ const day=today(),todayShifts=wfPublishedDayShifts(s,app.tenantId,day);
  const todayPunch=p.filter(x=>taiDay(x.punched_at)===today());
  const pending=req.filter(x=>x.status==='pending');
  heading(requestShortcutButtons());
  const cards='<div class="cards">'+stat('員工總數',m.filter(x=>x.status==='active').length,'目前在職人數')+stat('今日排班',todayShifts.length,'已發布的班次')+stat('今日打卡',todayPunch.length,'今日打卡次數')+stat('待審申請',pending.length,'請假、加班、補卡')+'</div>';
- const shiftRows=todayShifts.sort((a,b)=>a.starts_at.localeCompare(b.starts_at)).map(s=>tr([personLabel(s.member_id),esc(branch(s.branch_id)?.name||''),taiTime(s.starts_at)+'–'+taiTime(s.ends_at),status(s.status)]));
+ const shiftRows=todayShifts.map(s=>tr([personLabel(s.member_id),esc(branch(s.branch_id)?.name||''),wfMiniTodayShiftTime(s,day),status(s.status)]));
  const act=p.slice(0,6).map(x=>'<li><span><b>'+personLabel(x.member_id)+'</b>　'+esc(kind(x.kind))+'</span><small>'+taiStamp(x.punched_at)+'</small></li>').join('')||'<li class="muted">尚無打卡紀錄</li>';
  const reqRows=pending.slice(0,6).map(x=>tr([personLabel(x.member_id),esc(kind(x.kind)),taiDay(x.starts_at),status(x.status)]));
  $('appContent').innerHTML=cards+'<div class="panels">'+panel('今日排班',table(['員工','分店','時間','狀態'],shiftRows),'<button class="btn small" data-action="gotoSchedule">完整班表</button>')+panel('最近打卡','<ul class="activity">'+act+'</ul>')+'</div>'+panel('待審核申請',table(['員工','項目','開始日期','狀態'],reqRows),'<button class="btn small" data-action="gotoApprovals">進入審核</button>');
@@ -5260,10 +5260,14 @@ function wfScheduleCardTime(shift){
 }
 // The overview is a Taipei calendar-day view, not a shift-start-date view.
 function wfMiniTodayShifts(rows,own,tenant,day){
- if(!own?.id||own.tenant_id!==tenant||own.status!=='active'||!wfValidWeeklyDate(day))return [];
+ if(!own?.id||own.tenant_id!==tenant||own.status!=='active')return [];
+ return wfPublishedDayShifts(rows,tenant,day,own.id);
+}
+function wfPublishedDayShifts(rows,tenant,day,memberId=null){
+ if(!tenant||!wfValidWeeklyDate(day))return [];
  const from=Date.parse(day+'T00:00:00+08:00'),to=Date.parse(dayAdd(day,1)+'T00:00:00+08:00');
  return (Array.isArray(rows)?rows:[]).filter(x=>{
-  if(x?.tenant_id!==tenant||x.member_id!==own.id||x.status!=='published')return false;
+  if(x?.tenant_id!==tenant||x.status!=='published'||(memberId!==null&&x.member_id!==memberId))return false;
   const start=Date.parse(x.starts_at),end=Date.parse(x.ends_at);
   return start<end&&start<to&&end>from;
  }).sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at)||Date.parse(a.ends_at)-Date.parse(b.ends_at));
@@ -8961,7 +8965,7 @@ function wfEmployeeTrialRender(){
  const requestRows=xs=>xs.map(x=>tr([esc(kind(x.kind)+(x.kind==='leave'?' · '+wfLeaveRecordLabel(x):'')),esc(taiStamp(x.starts_at)),esc(x.reason||'—'),personLabel(x.reviewer_member_id||me.reports_to),status(x.status),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':'—']));
  const shortcut=(tab,label)=>'<button type="button" class="btn" data-employee-trial-tab="'+tab+'">'+label+'</button>';
  if(app.tab==='overview'){
-  const todays=ownShifts.filter(x=>taiDay(x.starts_at)===today());
+  const todays=wfMiniTodayShifts(ownShifts,me,app.tenantId,today());
   $('pageDescription').textContent='查看自己的班表、打卡及申請進度。';
   main.innerHTML='<div class="panel"><h2>'+esc(me.display_name)+'，你好</h2><p class="muted">'+esc(app.data.tenant?.name||'示範企業')+' · '+esc(branch(me.branch_id)?.name||'—')+' · '+esc(me.job_title||'主管')+'</p><p>上級主管：'+personLabel(me.reports_to)+'　｜　直屬人員：'+(app.data.members||[]).filter(m=>m.reports_to===me.id&&m.status==='active').length+' 人</p><div class="flex">'+shortcut('punch','立即打卡')+shortcut('schedule','查看我的班表')+shortcut('requests','請假與差勤')+(manager()?shortcut('approvals','審核下屬申請'):'')+'</div><div class="field" style="margin-top:14px;max-width:320px"><label for="wfTrialRole">切換示範員工身分</label><select id="wfTrialRole">'+app.data.members.filter(m=>m.status==='active'&&m.role!=='owner').map(m=>{return m?'<option value="'+esc(m.employee_code)+'" '+(m.id===id?'selected':'')+'>'+esc(m.display_name+' · '+m.job_title)+'</option>':'';}).join('')+'</select></div></div><div class="cards">'+stat('今日班次',todays.length)+stat('本人待審申請',ownRequests.filter(r=>r.status==='pending').length)+stat('待我審核',(app.data.requests||[]).filter(r=>r.status==='pending'&&wfTrialCanReview(app.data,r)).length)+stat('最近打卡',events[0]?kind(events[0].kind):'尚未打卡')+'</div>'+panel('今日班表',table(['日期','門市','班次','狀態'],shiftRows(todays)))+panel('最近打卡',table(['時間','類型','來源'],punchRows(events.slice(0,5))));
  }else if(app.tab==='punch'){punch();}

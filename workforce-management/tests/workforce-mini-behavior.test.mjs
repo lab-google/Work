@@ -262,3 +262,27 @@ test('MINI today includes own previously started shifts but not midnight endpoin
  assert.doesNotMatch(fn.wfMiniTodayShiftTime(today,'2026-12-17'),/開始日/);
  assert.match(source,/shifts=wfMiniTodayShifts\(app.data.shifts,own,app.tenantId,todayKey\)/);
 });
+
+test('manager home and employee trial count only published overlapping Taipei shifts in the same workspace',()=>{
+ const a=source.indexOf('function wfMiniTodayShifts('),b=source.indexOf('function dateCard(',a);
+ const logic=new Function('wfValidWeeklyDate','dayAdd',source.slice(a,b)+';return {wfPublishedDayShifts,wfMiniTodayShifts}')(
+   d=>d==='2027-01-01',(d,n)=>new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10));
+ const row=(id,member_id,starts_at,ends_at,extra={})=>({id,member_id,tenant_id:'T',status:'published',starts_at,ends_at,...extra});
+ const rows=[
+   row('late-shift','a','2027-01-01T02:00:00Z','2027-01-02T04:00:00+08:00'),
+   row('morning','b','2027-01-01T09:00:00+08:00','2027-01-01T11:00:00+08:00'),
+   row('ongoing','b','2026-12-31T22:00:00+08:00','2027-01-01T06:00:00+08:00'),
+   row('already-ended','a','2026-12-31T22:00:00+08:00','2027-01-01T00:00:00+08:00'),
+   row('next-day','a','2027-01-02T00:00:00+08:00','2027-01-02T02:00:00+08:00'),
+   row('broken','b','2027-01-01T09:00:00+08:00','2027-01-01T07:00:00+08:00')
+ ];
+ for(const extra of [{tenant_id:'U'},{status:'draft'},{status:'cancelled'},{starts_at:null,ends_at:null}]){
+   rows.push({...rows[0],id:'ignored',...extra});
+ }
+ const ids=rows=>rows.map(x=>x.id);
+ assert.deepEqual(ids(logic.wfPublishedDayShifts(rows,'T','2027-01-01')),['ongoing','morning','late-shift']);
+ assert.deepEqual(ids(logic.wfMiniTodayShifts(rows,{id:'a',tenant_id:'T',status:'active'},'T','2027-01-01')),['late-shift']);
+ assert.deepEqual(logic.wfPublishedDayShifts(rows,'','2027-01-01'),[]);
+ assert.match(source,/todayShifts=wfPublishedDayShifts\(s,app.tenantId,day\)/);
+ assert.match(source,/const todays=wfMiniTodayShifts\(ownShifts,me,app.tenantId,today\(\)\)/);
+});
