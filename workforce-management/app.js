@@ -2633,7 +2633,8 @@ function showAvailability(){
 }
 function wfShiftTemplateReceipt(result,tenant,values){
  const row=Array.isArray(result)&&result.length===1?result[0]:null;
- const clock=(stored,entered)=>stored===entered||stored===entered+':00';
+ const minutes=value=>typeof value==='string'&&/^([01][0-9]|2[0-3]):[0-5][0-9](?::00)?$/.test(value)?value.slice(0,5):null;
+ const clock=(stored,entered)=>minutes(entered)!==null&&minutes(stored)===minutes(entered);
  return !!row&&typeof row.id==='string'&&row.id.trim()!==''&&row.tenant_id===tenant&&
   row.name===values.name&&clock(row.starts_local,values.starts_local)&&
   clock(row.ends_local,values.ends_local)&&row.break_minutes===values.break_minutes;
