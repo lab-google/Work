@@ -6223,7 +6223,9 @@ function wfCsvCellText(v){
  const x=String(v??'');return /^\s*[=+\-@]/.test(x)?"'"+x:x;
 }
 const wfDetailPunchHeaders=['員工編號','員工姓名','職稱','班次開始日','上班時間','下班時間','實際工作分鐘','資料狀態'];
-const wfDetailEventHeaders=['員工編號','員工姓名','職稱','打卡時間（台灣）','原始紀錄時間（含時區）','事件','來源'];
+const wfDetailEventFields=[['code','員工編號'],['name','員工姓名'],['job','職稱'],['taipei','打卡時間（台灣）'],
+ ['original','原始紀錄時間（含時區）'],['status','事件'],['source','來源']];
+const wfDetailEventHeaders=wfDetailEventFields.map(([,label])=>label);
 const wfDetailEventKinds=new Set(['IN','OUT','BREAK_START','BREAK_END']);
 const wfDetailEventSources=new Map([['web','網頁'],['liff','LINE'],['qr','門市 QR'],['admin_demo','示範']]);
 const wfDetailLeaveHeaders=['員工編號','員工姓名','職稱','假別','核准開始','核准結束','查詢區間重疊分鐘'];
@@ -6243,6 +6245,12 @@ function wfDetailValues(row,mode){
  if(mode==='leave')return [row.code,row.name,row.jobTitle,row.leaveLabel,row.inAt,row.outAt,row.overlapMinutes];
  if(mode==='compare')return [row.code,row.name,row.jobTitle,row.day,row.plannedMinutes,row.observedMinutes,row.deltaMinutes,row.comparisonStatus];
  return [row.code,row.name,row.jobTitle,row.day,row.inAt,row.outAt||'',row.workMinutes,row.incomplete?'未完成':'已配對'];
+}
+// The preview may adapt its layout; the export still uses the same ordered raw fields.
+function wfDetailPreviewTable(mode,rows){
+ const values=rows.map(r=>wfDetailValues(r,mode).map(x=>x==null?'—':esc(x)));
+ return mode==='events'?wfResponsiveRecordTable('逐筆原始打卡',wfDetailEventFields,values):
+  table(wfDetailHeaders(mode),values.map(tr));
 }
 // Workbook-only OOXML packaging. No external relationships, macros, formulas or ZIP dependencies.
 function wfXlsxText(value){
@@ -6668,7 +6676,6 @@ reports=function(){
   (wfAdminMode&&(app.mode==='demo'||['owner','hr'].includes(role()))?'<button type="button" class="btn" data-extra="resetAttendanceDetail">重設篩選條件</button>':'')+
   '<button class="btn" data-extra="exportAttendanceDetail" '+(!d?'disabled':'')+'>下載明細 CSV</button>'+
   '<button class="btn" data-extra="exportAttendanceXlsx" '+(!d?'disabled':'')+'>下載明細 Excel (.xlsx)</button></div>';
- const tableRows=rows.map(r=>tr(wfDetailValues(r,d.mode).map(x=>x==null?'—':esc(x))));
  const countLabel=isRaw?'原始打卡 '+rows.length+' 筆。包含未配對事件；按事件的台灣日期查詢，不套用補卡或推算工時。'+
   (app.mode==='demo'?' 試用版只顯示現有試用版紀錄。':''):isLeave?'已核准請假 '+rows.length+' 筆。顯示與查詢期間重疊的時間，不等於扣除假額。':
   compare?'已產生 '+rows.length+' 筆排班出勤對照。按台灣起始日歸類（跨夜不切割）；排班區間未扣預排休息，觀察分鐘已扣配對休息。不含請假或補卡更正。缺資料顯示 —（匯出留空），不是 0；不代表法定薪資工時。':
@@ -6679,7 +6686,7 @@ reports=function(){
   panel('出勤明細',dates+
   '<p class="muted" id="detailResultStatus" role="status">'+
    esc(d?countLabel:'請先查詢目前篩選條件，再查看或下載明細。')+'</p>'+
-  '<div id="detailResultRows">'+table(wfDetailHeaders(saved?.mode),tableRows)+'</div>'+
+  '<div id="detailResultRows">'+wfDetailPreviewTable(d?.mode??saved?.mode,rows)+'</div>'+
   '<p class="muted">'+(isRaw?'分店／部門依員工歸屬篩選，不表示打卡地點。正式員工僅可查詢與下載本人資料。':
    '跨日班依實際上班打卡日期歸類；跨店打卡的分店須另與班表核對。員工只能下載自己的資料。')+'</p>'));
 };

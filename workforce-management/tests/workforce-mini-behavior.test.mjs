@@ -534,6 +534,29 @@ test('employee trial permits only paired breaks from the latest event for its ow
  assert.ok(clock.indexOf('if(issue)throw Error(issue)')<clock.indexOf("add('punches'"));
 });
 
+test('raw attendance preview reuses responsive rows without changing exports or unrelated report modes',()=>{
+ const cut=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
+ const fragment=cut('const wfDetailPunchHeaders=','function wfReportDetailCriteria(')+
+  cut('function wfDetailValues(','// Workbook-only OOXML packaging.')+
+  cut('function wfResponsiveRecordTable(','function wfTrialReviewQueue(');
+ const {preview,head,values}=new Function('esc','tr','table',fragment+
+  'return {preview:wfDetailPreviewTable,head:wfDetailHeaders,values:wfDetailValues}')(
+   s=>String(s).replaceAll('<','&lt;'),x=>x,(headers,rows)=>({headers,rows}));
+ const input={code:'W003',name:'示範<員工>',jobTitle:'工程',displayAt:'2026/12/19 03:15:00',
+  rawAt:'2026-12-18T19:15:00.777Z',event:'上班',source:'示範'};
+ assert.deepEqual(head('events'),['員工編號','員工姓名','職稱','打卡時間（台灣）','原始紀錄時間（含時區）','事件','來源']);
+ assert.deepEqual(values(input,'events'),Object.values(input));
+ const html=preview('events',[input]);
+ assert.match(html,/role="table" aria-label="逐筆原始打卡"/);
+ assert.equal((html.match(/scope="col"/g)||[]).length,7);
+ assert.equal((html.match(/role="cell"/g)||[]).length,7);
+ for(const text of ['示範&lt;員工>','2026/12/19 03:15:00','2026-12-18T19:15:00.777Z','上班'])assert.ok(html.includes(text));
+ for(const key of ['taipei','original','status','source'])assert.ok(html.includes('data-field="'+key+'"'));
+ assert.match(preview('events',[]),/colspan="7" class="empty"/);
+ assert.deepEqual(preview('punch',[{...input,day:'2026-12-19',inAt:'',workMinutes:null,incomplete:true}]),{
+  headers:head('punch'),rows:[['W003','示範&lt;員工>','工程','2026-12-19','','','—','未完成']]});
+});
+
 test('inbox uses one responsive record per scoped notice and does not add a second read action',()=>{
  const start=source.indexOf('function wfResponsiveRecordTable(');
  const table=new Function('esc',source.slice(start,source.indexOf('function wfTrialReviewQueue(',start))+';return wfResponsiveRecordTable')(String);
