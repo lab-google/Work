@@ -6959,6 +6959,8 @@ async function wfOrgAdvancedSubmit(form,f,grants){
   if(!current()){if(submit?.isConnected)submit.disabled=false;return true;}
   result.textContent='';
   try{
+   const local=typeof f.at==='string'&&/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d$/.exec(f.at);
+   if(!local||!wfValidWeeklyDate(local[1]))throw Error('請選擇有效時間');
    const at=new Date(f.at+':59+08:00');if(!Number.isFinite(at.getTime()))throw Error('請選擇有效時間');if(at.getTime()>Date.now()+60000)throw Error('不能查詢未來的歷史版本');const iso=new Date(Math.min(at.getTime(),Date.now())).toISOString();
    let snapshot;if(demo){const rows=app.data.orgHistory||[];snapshot=[...rows].reverse().find(x=>Date.parse(x.at)<=Date.parse(iso))?.snapshot;if(!snapshot)throw Error('此時間早於可查詢的組織歷史');}
    else snapshot=await call('/rest/v1/rpc/wm_org_snapshot','POST',{p_tenant:tenant,p_at:iso},app.token);

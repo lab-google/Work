@@ -1030,3 +1030,14 @@ test('location save confirmation requires the returned row to match branch, tena
  }
  assert.match(src,/const receipt=id\?await call[\s\S]+if\(!wfLocationSaveReceipt\(receipt,tenant,id,values\)\)[\s\S]+地點已儲存/);
 });
+
+test('historical org rejects impossible Taipei date-times without UTC normalization',()=>{
+ const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
+ const start=app.indexOf(" if(type==='wf_org_history'){");
+ const dateCode=app.slice(app.indexOf("  try{",start)+6,app.indexOf('   let snapshot;',start));
+ const functions=app.split('\n').filter(x=>x.startsWith('function dayAdd(')||x.startsWith('function wfValidWeeklyDate(')).join('\n');
+ const testAt=new Function('f',functions+'\n'+dateCode+'\nreturn iso;');
+ for(const at of ['2026-02-30T10:00','2025-02-29T08:00','2026-04-31T09:00','2026-01-01T24:00','','2026-01-01T00:00:00'])
+  assert.throws(()=>testAt({at}),/有效時間/);
+ assert.equal(testAt({at:'2024-02-29T00:00'}),'2024-02-28T16:00:59.000Z');
+});
