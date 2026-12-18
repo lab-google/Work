@@ -2078,17 +2078,19 @@ function wfRecentAvailabilityRows(raw,{demo,tenant,employee,self}){
 }
 function wfRecentAvailabilityPanel(d){
  const demo=app.mode==='demo',employee=!demo&&role()==='employee',self=demo?null:wfAvailabilitySelf();
- const rows=wfRecentAvailabilityRows(d.availability,{demo,tenant:app.tenantId,employee,self}).map(a=>tr([
+ const rows=wfRecentAvailabilityRows(d.availability,{demo,tenant:app.tenantId,employee,self}).map(a=>[
   personLabel(a.member_id),taiStamp(a.starts_at),taiStamp(a.ends_at),
   a.available?'可上班':'不可上班',esc(a.note||'—'),
   status(demo?'approved':(['pending','approved','rejected','withdrawn'].includes(a.status)?a.status:'unknown')),
   !demo&&a.status==='pending'&&a.member_id===self?.id?'在待審時段處理':'—'
- ]));
+ ]);
+ const readOnly=demo&&wfAdminMode;
  const hint=employee&&!self?'<p class="muted" role="status">無法確認目前企業的在職本人身分，未顯示時段。</p>':
-  '<p class="muted">下方最多顯示 50 筆，依開始時間由新到舊；如要核對特定日期的待審案件，請使用待審時段查詢。</p>'+
-  table(['員工','開始','結束','偏好','備註','審核','操作'],rows);
+  '<p class="muted">下方最多顯示 50 筆，依開始時間由新到舊。'+(readOnly?'這裡僅供核對試用員工提交的時段，不是正式審核。':'如要核對特定日期的待審案件，請使用待審時段查詢。')+'</p>'+
+  (readOnly?wfManageTable(['員工','開始','結束','偏好','備註'],rows.map(row=>row.slice(0,5)),'trial-staff-availability'):
+   table(['員工','開始','結束','偏好','備註','審核','操作'],rows.map(row=>tr(row))));
  return panel('可上班／不可上班時段',hint,
-  !demo&&!self?'':'<button class="btn small" data-action="newAvailability">＋ 提供可上班時段</button>');
+  readOnly||!demo&&!self?'':'<button class="btn small" data-action="newAvailability">＋ 提供可上班時段</button>');
 }
 const originalSchedule=schedule;
 schedule=function(){
@@ -2494,8 +2496,8 @@ action=async function(name,data,submitForm=null){
  if(name==='availability'){
   if(app.mode==='real'&&(!data.member_id||data.member_id!==wfAvailabilitySelf()?.id))
    throw Error('登入或在職身分已變更，請重新開啟可排班時段表單');
-  const start=Date.parse(data.starts_at),end=Date.parse(data.ends_at);
-  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)throw Error('時段結束時間必須晚於開始時間');
+  const window=wfAvailabilityWindow(data.starts_at,data.ends_at);
+  if(window.error)throw Error(window.error);
  }
  if(name==='swap_create'&&!wfSwapOptions().targets(data.source_shift_id).some(s=>s.id===data.target_shift_id))
   throw Error('班次已變更，請重新選擇本人和另一位在職員工尚未開始的班次');
@@ -2734,6 +2736,15 @@ function wfAvailabilitySelf(){
  const matches=(app.data?.members||[]).filter(m=>m.user_id===user&&m.tenant_id===tenant&&m.status==='active');
  return matches.length===1&&matches[0].id?matches[0]:null;
 }
+function wfAvailabilityWindow(startsAt,endsAt){
+ const start=Date.parse(startsAt),end=Date.parse(endsAt);
+ if(!Number.isFinite(start)||!Number.isFinite(end))return {error:'請填寫完整的開始與結束日期及時間。'};
+ if(end<=start)return {error:'結束時間必須晚於開始。若跨午夜，請將結束日期改為隔天。'};
+ const minutes=Math.round((end-start)/60000),hours=Math.floor(minutes/60),rest=minutes%60;
+ const span=(hours?hours+' 小時':'')+(hours&&rest?' ':'')+(rest||!hours?rest+' 分鐘':'');
+ const crossed=taiDay(startsAt)!==taiDay(endsAt);
+ return {minutes,summary:'台灣時間：'+(crossed?'跨日，':'同日，')+'共 '+span};
+}
 function wfTrialAvailabilityCutoff(policy,startsAt,now=Date.now()){
  const hours=policy?.cutoff_hours??0;
  if(!Number.isInteger(hours)||hours<0||hours>336)return {error:'無法確認試用截止時間，請重新載入。'};
@@ -2752,20 +2763,22 @@ function showAvailability(){
   {name:'member_id',label:'員工',html:self?'<select id="member_id" name="member_id" required><option value="'+esc(self.id)+'">'+
    esc(self.display_name||'本人')+'</option></select>':memberFilter(getSelected())},
   {name:'available',label:'狀態',html:selectField('available','<option value="true">可上班</option><option value="false">不可上班／排休</option>')},
-  {name:'starts_at',label:'開始',html:input('starts_at','datetime-local',day+'T09:00',trial?'aria-describedby="wfTrialAvailabilityCutoff"':'')+(trial?'<p id="wfTrialAvailabilityCutoff" data-wf-trial-cutoff class="muted" role="status"></p>':'')},
-  {name:'ends_at',label:'結束',html:input('ends_at','datetime-local',day+'T18:00')},
+  {name:'starts_at',label:'開始',html:input('starts_at','datetime-local',day+'T09:00','required aria-describedby="wfAvailabilityWindow"')},
+  {name:'ends_at',label:'結束',html:input('ends_at','datetime-local',day+'T18:00','required aria-describedby="wfAvailabilityWindow"')+
+   '<p id="wfAvailabilityWindow" class="muted" role="status"></p>'},
   {name:'note',label:'備註',wide:true,html:'<input id="note" name="note" maxlength="200">'}
  ],'送出時段');
- if(!trial)return;
  const form=$('overlay').querySelector('form[data-form="availability"]');
- const start=form.elements.starts_at,submit=form.querySelector('button[type="submit"]'),hint=form.querySelector('[data-wf-trial-cutoff]');
+ const start=form.elements.starts_at,end=form.elements.ends_at;
+ const submit=form.querySelector('button[type="submit"]'),hint=form.querySelector('#wfAvailabilityWindow');
+ const instant=field=>{try{return tzIso(field.value);}catch{return '';}};
  const update=()=>{
-  let instant;try{instant=tzIso(start.value);}catch{}
-  const result=wfTrialAvailabilityCutoff(app.data?.availabilityPolicy,instant);
-  hint.textContent=result.error||result.instruction;
-  submit.disabled=!!result.error;
+  const from=instant(start),window=wfAvailabilityWindow(from,instant(end));
+  const cutoff=trial?wfTrialAvailabilityCutoff(app.data?.availabilityPolicy,from):null;
+  hint.textContent=window.error||cutoff?.error||[window.summary,cutoff?.instruction].filter(Boolean).join('。');
+  submit.disabled=!!(window.error||cutoff?.error);
  };
- for(const event of ['input','change'])start.addEventListener(event,update);
+ for(const field of [start,end])for(const event of ['input','change'])field.addEventListener(event,update);
  update();
 }
 function wfShiftTemplateReceipt(result,tenant,values){
@@ -8974,7 +8987,8 @@ render=function(){
   const canViewLeaveBalance=app.tab==='requests'&&(app.mode==='demo'||['owner','hr'].includes(role()));
   const keep=[...main.querySelectorAll('.panel')].filter(p=>{
    const title=p.querySelector('.section-title h2')?.textContent.trim();
-   return titles.has(title)||(canViewLeaveBalance&&title==='假期額度');
+   return titles.has(title)||(canViewLeaveBalance&&title==='假期額度')||
+    (app.mode==='demo'&&app.tab==='schedule'&&title==='可上班／不可上班時段');
   });
   const trialRoster=app.mode==='demo'&&app.tab==='schedule'?wfTrialRosterSection(main):null;
   main.replaceChildren(...(trialRoster?[trialRoster,...keep]:keep));$('pageActions').innerHTML='';
@@ -9314,7 +9328,7 @@ function wfEmployeeTrialRender(){
  else if(app.tab==='schedule'){
   if(wfEmployeeScheduleView()==='org'){wfRenderSharedSchedule();return;}
   const date=app.date,mon=dayAdd(date,-((new Date(date+'T12:00:00Z').getUTCDay()+6)%7)),end=dayAdd(mon,6);
-  main.innerHTML=wfEmployeeScheduleTabs()+panel('我的班表','<div class="toolbar"><div class="field"><label>查看日期</label><input id="weekPicker" type="date" value="'+esc(date)+'"></div><button class="btn" data-action="prevWeek">上一週</button><button class="btn" data-action="todayWeek">本週</button><button class="btn" data-action="nextWeek">下一週</button></div><p class="muted">'+esc(mon+' ～ '+end)+'</p>'+table(['日期','門市','班次','狀態'],shiftRows(ownShifts.filter(x=>taiDay(x.starts_at)>=mon&&taiDay(x.starts_at)<=end))))+wfTrialOwnBranchSupportPanel(app.data,me,today())+panel('可排班時段',table(['開始','結束','狀態'],(app.data.availability||[]).filter(x=>x.member_id===id).map(x=>tr([esc(taiStamp(x.starts_at)),esc(taiStamp(x.ends_at)),x.available?'可上班':'不可上班']))),'<button class="btn" data-action="newAvailability">提供可上班時段</button>')+panel('換班／代班申請',table(['類型','申請期間','原因','審核主管','狀態','操作'],requestRows(ownRequests.filter(x=>x.kind==='swap'))),'<button class="btn" data-extra="newSwap">提出換班申請</button>');
+  main.innerHTML=wfEmployeeScheduleTabs()+panel('我的班表','<div class="toolbar"><div class="field"><label>查看日期</label><input id="weekPicker" type="date" value="'+esc(date)+'"></div><button class="btn" data-action="prevWeek">上一週</button><button class="btn" data-action="todayWeek">本週</button><button class="btn" data-action="nextWeek">下一週</button></div><p class="muted">'+esc(mon+' ～ '+end)+'</p>'+table(['日期','門市','班次','狀態'],shiftRows(ownShifts.filter(x=>taiDay(x.starts_at)>=mon&&taiDay(x.starts_at)<=end))))+wfTrialOwnBranchSupportPanel(app.data,me,today())+panel('可排班時段',wfManageTable(['開始','結束','狀態','備註'],(app.data.availability||[]).filter(x=>x.member_id===id).map(x=>[esc(taiStamp(x.starts_at)),esc(taiStamp(x.ends_at)),x.available?'可上班':'不可上班',esc(x.note||'—')]),'own-availability'),'<button class="btn" data-action="newAvailability">提供可排班時段</button>')+panel('換班／代班申請',table(['類型','申請期間','原因','審核主管','狀態','操作'],requestRows(ownRequests.filter(x=>x.kind==='swap'))),'<button class="btn" data-extra="newSwap">提出換班申請</button>');
  }else if(app.tab==='requests'){
   $('pageActions').innerHTML=requestShortcutButtons();
   const balances=app.data.leaveBalances?.[id]||[];

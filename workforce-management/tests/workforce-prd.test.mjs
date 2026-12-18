@@ -881,11 +881,14 @@ test('availability defaults follow the displayed schedule date, not a stale or i
  const app={tab:'schedule',date:'2026-12-23',mode:'demo'};
  const dates={today:'2026-12-16',focus:''};let values;
  function dayAdd(s,n){const d=new Date(s+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
+ const field={value:'',addEventListener(){}};
+ const form={elements:{starts_at:field,ends_at:field},querySelector:()=>({})};
  const ctx=vm.createContext({app,dayAdd,wfIsEmployeeTrial:()=>false,today:()=>dates.today,wfScheduleMonthFocus:()=>dates.focus,
-  memberFilter:()=>'',getSelected:()=>null,selectField:()=>'',input:(_,__,val)=>val,
-  showExtraForm:(_,name,fields)=>{assert.equal(name,'availability');values=fields.filter(f=>f.name.endsWith('_at')).map(f=>f.html);}});
+  memberFilter:()=>'',getSelected:()=>null,selectField:()=>'',input:(_,__,val)=>{values.push(val);return val;},
+  $:()=>({querySelector:()=>form}),tzIso:s=>s,wfAvailabilityWindow:()=>({summary:'試算'}),
+  showExtraForm:(_,name)=>{assert.equal(name,'availability');}});
  new vm.Script(src.slice(dateAt,dateEnd)+'\n'+src.slice(at,end)).runInContext(ctx);
- const check=(d)=>{ctx.showAvailability();assert.deepEqual(Array.from(values),[d+'T09:00',d+'T18:00']);};
+ const check=(d)=>{values=[];ctx.showAvailability();assert.deepEqual(Array.from(values),[d+'T09:00',d+'T18:00']);};
  check('2026-12-23');dates.focus='2026-12-28';check('2026-12-28');
  app.tab='requests';check(dates.today);app.tab='schedule';dates.focus='';app.date='2026-02-30';check(dates.today);
 });
@@ -896,12 +899,12 @@ test('availability rejects impossible intervals before trial or signed write but
  for(const mode of ['real','demo']){
   const writes=[];
   const ctx=vm.createContext({app:{mode,token:'fixture',tenantId:'qa',user:{id:'account'},data:{members:[{id:'qa-user',user_id:'account',tenant_id:'qa',status:'active'}]}},action:()=>{throw Error('wrong action');},
-   wfWorkspaceScope:()=> 'qa',demo:(name,data)=>writes.push([name,data]),call:(url,method,data)=>{writes.push([url,method,data]);return [{...data,id:'ffffffff-1111-4222-8333-444444444444',status:'pending'}];},
+   wfWorkspaceScope:()=> 'qa',taiDay:s=>new Date(Date.parse(s)+8*3600000).toISOString().slice(0,10),demo:(name,data)=>writes.push([name,data]),call:(url,method,data)=>{writes.push([url,method,data]);return [{...data,id:'ffffffff-1111-4222-8333-444444444444',status:'pending'}];},
    reload:()=>{},banner:()=>{},closeModal:()=>{}});
   new vm.Script(self+src.slice(start,end)).runInContext(ctx);
   const submit=(ends_at)=>ctx.action('availability',{member_id:'qa-user',starts_at:'2026-12-23T14:00:00.000Z',ends_at,available:true});
   for(const bad of [undefined,'invalid','2026-12-23T13:59:00.000Z','2026-12-23T14:00:00.000Z']){
-   await assert.rejects(submit(bad),/時段結束時間必須晚於開始時間/);
+   await assert.rejects(submit(bad),bad===undefined||bad==='invalid'?/完整的開始與結束/:/結束時間必須晚於開始/);
   }
   if(mode==='real'){
    await assert.rejects(ctx.action('availability',{member_id:'old-member'}),/在職身分已變更/);
@@ -1088,6 +1091,21 @@ test('location restore keeps the saved address and coordinates together without 
  assert.deepEqual([inputs.radius_m.value,inputs.gps_required.value,inputs.name.value],['145','true','保留新名稱']);
  assert.match(status.textContent,/已恢復原始地址與座標/);
  assert.equal((src.match(/wfLocationBaseline=wfLocationDraftPosition\(form\)/g)||[]).length,1);
+});
+
+test('availability interval rejects incomplete, reversed and zero-length windows, then previews exact Taiwan duration',()=>{
+ const helper=src.slice(src.indexOf('function wfAvailabilityWindow('),src.indexOf('function wfTrialAvailabilityCutoff('));
+ const taiDay=src.split(String.fromCharCode(10)).find(line=>line.startsWith('function taiDay('));
+ const fn=new vm.Script([taiDay,helper,'wfAvailabilityWindow'].join(String.fromCharCode(10))).runInNewContext();
+ const start='2026-12-25T14:00:00.000Z';
+ assert.match(fn(start,'2026-12-24T22:00Z').error,/結束日期改為隔天/);
+ assert.match(fn(start,start).error,/晚於開始/);
+ assert.match(fn('',start).error,/完整/);
+ assert.match(fn(start,'非日期').error,/完整/);
+ assert.equal(fn(start,'2026-12-25T22:00Z').summary,'台灣時間：跨日，共 8 小時');
+ assert.equal(fn(start,'2026-12-25T15:30Z').summary,'台灣時間：同日，共 1 小時 30 分鐘');
+ assert.equal(fn(start,'2026-12-25T14:01Z').minutes,1);
+ assert.match(src,/wfAvailabilityWindow\(data.starts_at,data.ends_at\)/);
 });
 
 test('employee trial submission observes configured cutoff, including exact boundary and invalid policies',()=>{
