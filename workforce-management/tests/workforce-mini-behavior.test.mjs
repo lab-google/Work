@@ -309,7 +309,7 @@ test('employee personal and organization trial weeks use the same published inte
  assert.deepEqual(names(week(items,'T','2026-12-28')),['carry','different-employee','monday','both-weeks']);
  assert.deepEqual(names(week(items,'T','2027-01-04','M')),['both-weeks','future-boundary']);
  assert.deepEqual(names(week(items,'T','2026-12-32','M')),[]);
- assert.match(source,/const weekRows=wfPublishedWeekShifts\(ownShifts,app.tenantId,mon,id\)/);
+ assert.match(source,/const weekRows=wfTrialOwnWeekShifts\(app.data,me,mon\)/);
  assert.match(source,/data-wf-week-carry>上週延續/);
 });
 
@@ -697,4 +697,28 @@ test('trial draft saves exact selected shift template with its period and origin
  assert.deepEqual(changedMonth.shifts[0].trial_template,captured);
  run('shift_move',changedMonth,{id:'shift',starts_at:moved.starts_at,expected_end:tzIso('2027-01-08T06:15')});
  assert.ok(!('trial_template' in changedMonth.shifts[0]));
+});
+
+test('employee trial weekly CSV uses the same exact published rows and safe spreadsheet cells',()=>{
+ const csvSource=source.slice(source.indexOf('function wfTrialOwnWeekShifts('),source.indexOf('function wfDownloadTrialOwnWeek('));
+ const ranges=source.slice(source.indexOf('function wfPublishedWeekShifts('),source.indexOf('function wfPublishedWindowShifts('));
+ const windowAt=source.indexOf('function wfPublishedWindowShifts('),afterWindow=source.indexOf('\nfunction ',windowAt+1);
+ const cellSource=source.slice(source.indexOf('function reportCell('),source.indexOf('const wfDetailPunchHeaders'));
+ const dayAdd=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const tai=(s)=>new Date(Date.parse(s)+8*3600000).toISOString().slice(0,19).replace('T',' ').replaceAll('-','/');
+ const {rows,csv}=new Function('wfValidWeeklyDate','dayAdd','taiStamp','wfTrialMatchingShiftTemplate',ranges+
+  source.slice(windowAt,afterWindow)+cellSource+csvSource+';return {rows:wfTrialOwnWeekShifts,csv:wfTrialOwnWeekCsv}')(
+  d=>d==='2026-12-21',dayAdd,tai,s=>s.trial_template);
+ const base={tenant_id:'T',member_id:'A',status:'published',branch_id:'a',starts_at:'2026-12-20T22:15:00+08:00',ends_at:'2026-12-21T05:30:00+08:00',notes:'private'};
+ const shifts=[{...base,trial_template:{name:'=unsafe-template'}},{...base,member_id:'B'},
+  {...base,tenant_id:'U'},{...base,status:'draft'},{...base,status:'cancelled'},{...base,ends_at:'2026-12-21T00:00:00+08:00'},
+  {...base,starts_at:'2026-12-28T00:00:00+08:00',ends_at:'2026-12-28T01:00:00+08:00'}];
+ const d={tenant:{id:'T'},shifts,branches:[{tenant_id:'T',id:'a',name:'=測試,門市'}]},me={id:'A',tenant_id:'T',status:'active'};
+ assert.deepEqual(rows(d,me,'2026-12-21'),shifts.slice(0,1));
+ assert.equal(rows(d,{...me,tenant_id:'U'},'2026-12-21').length,0);
+ const text=csv(d,me,'2026-12-21');assert.equal(text.charCodeAt(0),0xfeff);
+ assert.equal(text.split(String.fromCharCode(13,10))[1],["2026/12/20 22:15:00","2026/12/21 05:30:00","'=測試,門市","'=unsafe-template"].map(x=>JSON.stringify(x)).join(","));
+ assert.ok(!text.includes('private'));
+ for(const member of [null,{...me,status:'inactive'},{...me,tenant_id:'U'}])assert.equal(csv(d,member,'2026-12-21'),null);
+ assert.equal(csv(d,me,'2026-12-28'),null);
 });
