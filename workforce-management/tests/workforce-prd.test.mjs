@@ -1286,3 +1286,50 @@ test('scheduled organization rows name the submitted target, suppress foreign de
  assert.equal(ctx.wfOrgPlanLabel({id:'only',units:1,members:0},d),'未提供對象明細');
  assert.notEqual(ctx.wfOrgPlanReference(A),ctx.wfOrgPlanReference(B));
 });
+
+test('employee trial one-way cover needs exact eligible scope and both approvals before one shift changes',()=>{
+ const section=(from,to)=>{const a=src.indexOf(from),b=src.indexOf(to,a+from.length);assert.ok(a>0&&b>a);return src.slice(a,b);};
+ const {state,offer,run,slots}=new Function('DEMO_ID','taiDay',
+  section('function wfTrialSwapSlot(','function wfTrialSwapPair(')+
+  section('function wfTrialCoverState(','function wfAttendanceRulePayload(')+
+  section('function wfTrialAdminShiftEligible(','function wfTrialAdminShiftTransition(')+
+  section('function wfTrialCanReview(','const wfTrialApplicantFields=')+
+  ';return {state:wfTrialCoverState,offer:wfTrialCoverOffer,run:wfTrialApplyCover,slots:wfTrialCoverSlots};'
+ )('demo',x=>new Date(Date.parse(x)+8*3600000).toISOString().slice(0,10));
+ const tenant_id='demo',member=(id,role='employee',reports_to='m',branch_id='A')=>({id,role,reports_to,branch_id,tenant_id,status:'active'});
+ const from=member('f'),to=member('t'),supervisor=member('m','manager',null),other=member('x','employee','m2'),out=member('m2','manager',null);
+ const starts_at=new Date(Date.now()+2*86400000).toISOString(),ends_at=new Date(Date.parse(starts_at)+3600000).toISOString();
+ const entry={id:'source',tenant_id,member_id:'f',branch_id:'A',status:'published',starts_at,ends_at,updated_at:starts_at};
+ const sibling={...entry,id:'other-shift',member_id:'t',starts_at:ends_at,ends_at:new Date(Date.parse(ends_at)+3600000).toISOString()};
+ const d={tenant:{id:tenant_id},branches:[{id:'A',tenant_id},{id:'B',tenant_id}],members:[from,to,supervisor,other,out],shifts:[entry,sibling],requests:[],notifications:[]};
+ const now=new Date().toISOString(),find=(k,id)=>d[k].find(x=>x.id===id);
+ const add=(k,x)=>{const row={id:k+'-'+d[k].length,tenant_id,...x};d[k].push(row);return row;};
+ const exec=(name,input,actor)=>run(d,'trial_cover_'+name,input,actor,now,find,add);
+ const payload={source_shift_id:entry.id,target_member_id:to.id,offered_version:entry.updated_at,reason:'only one shift'};
+ assert.deepEqual(slots(d,from).map(x=>x.members.map(y=>y.id)),[['t']]);
+ assert.equal(offer(d,entry,from,other),null,'same organization but wrong manager');
+ to.branch_id='B';assert.equal(offer(d,entry,from,to),null,'unauthorized location');to.branch_id='A';
+ to.tenant_id='other';assert.equal(offer(d,entry,from,to),null,'wrong tenant');to.tenant_id='demo';
+ supervisor.org_review_kinds=['leave'];assert.equal(offer(d,entry,from,to),null,'no existing shift review right');supervisor.org_review_kinds=['swap'];
+ assert.throws(()=>exec('create',payload,null),/僅在公開員工/);
+ assert.throws(()=>exec('create',{...payload,offered_version:now},from),/班次已變更/);
+ exec('create',payload,from);
+ const original=d.requests[0],yes={id:original.id,accepted:true};
+ assert.equal(original.target_shift_id,undefined);
+ assert.equal(entry.member_id,from.id);
+ assert.throws(()=>exec('create',payload,from),/已有待處理/);
+ assert.throws(()=>exec('review',yes,supervisor),/尚未同意/);
+ assert.throws(()=>exec('respond',yes,other),/本人或指定主管/);
+ exec('respond',yes,to);assert.equal(entry.member_id,from.id);
+ assert.throws(()=>exec('review',yes,out),/本人或指定主管/);
+ entry.updated_at=now;assert.equal(state(d,original),null);
+ assert.throws(()=>exec('review',yes,supervisor),/班次、權限／時段已變更/);entry.updated_at=starts_at;
+ sibling.starts_at=starts_at;assert.throws(()=>exec('review',yes,supervisor),/時段已變更/);sibling.starts_at=ends_at;
+ d.requests.push({kind:'leave',status:'approved',tenant_id,member_id:to.id,starts_at,ends_at});
+ assert.throws(()=>exec('review',yes,supervisor),/時段已變更/);d.requests.pop();
+ assert.equal(entry.member_id,from.id);assert.equal(original.status,'pending');
+ exec('review',yes,supervisor);
+ assert.equal(entry.member_id,to.id);assert.equal(sibling.member_id,to.id);assert.equal(original.status,'approved');
+ assert.throws(()=>exec('review',yes,supervisor),/待處理/);
+ assert.deepEqual(d.notifications.slice(-2).map(n=>n.recipient_member_id),[from.id,to.id]);
+});
