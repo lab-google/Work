@@ -2232,18 +2232,53 @@ function wfRecentAvailabilityRows(raw,{demo,tenant,employee,self}){
   return Date.parse(row.starts_at)<Date.parse(row.ends_at);
  }).sort((a,b)=>Date.parse(b.starts_at)-Date.parse(a.starts_at)||String(b.id).localeCompare(String(a.id))).slice(0,50);
 }
+let wfTrialStaffAvailabilityFilter=null;
+function wfTrialStaffAvailabilityCriteria(){
+ const scope=wfWorkspaceScope(),saved=wfTrialStaffAvailabilityFilter;
+ return saved?.scope===scope?saved:{scope,day:'',member:''};
+}
+function wfTrialStaffAvailabilityMembers(d){
+ const tenant=d?.tenant?.id;
+ return (d?.members||[]).filter(m=>tenant&&m.tenant_id===tenant&&m.id&&m.status==='active'&&m.role!=='owner');
+}
+function wfTrialStaffAvailabilityRows(d,{day,member}){
+ const tenant=d?.tenant?.id,ids=new Set(wfTrialStaffAvailabilityMembers(d).map(m=>m.id));
+ if(!tenant||(member&&!ids.has(member))||(day&&!wfValidWeeklyDate(day)))return [];
+ const from=day?Date.parse(day+'T00:00:00+08:00'):-Infinity,
+  to=day?Date.parse(dayAdd(day,1)+'T00:00:00+08:00'):Infinity;
+ const rows=(d.availability||[]).filter(a=>a?.tenant_id===tenant&&ids.has(a.member_id)&&
+  (!member||a.member_id===member)&&Date.parse(a.starts_at)<to&&Date.parse(a.ends_at)>from);
+ // Date/member selection must run before the existing 50-row presentation limit.
+ return wfRecentAvailabilityRows(rows,{demo:true});
+}
+function wfTrialStaffAvailabilityControls(d,criteria){
+ const members=wfTrialStaffAvailabilityMembers(d),gone=criteria.member&&!members.some(m=>m.id===criteria.member);
+ return '<div class="toolbar" role="group" aria-label="查詢試用出勤偏好">'+
+  '<div class="field"><label for="wfTrialAvailabilityDay">重疊日期（台灣）</label>'+
+  '<input id="wfTrialAvailabilityDay" type="date" value="'+esc(criteria.day)+'"></div>'+
+  '<div class="field"><label for="wfTrialAvailabilityMember">篩選員工</label>'+
+  '<select id="wfTrialAvailabilityMember"><option value="">所有在職員工</option>'+
+  (gone?'<option selected value="'+esc(criteria.member)+'">原所選員工已不在範圍</option>':'')+
+  options(members,m=>m.display_name,criteria.member)+'</select></div>'+
+  '<button class="btn small" type="button" data-wf-trial-availability-clear>清除篩選</button></div>';
+}
 function wfRecentAvailabilityPanel(d){
- const demo=app.mode==='demo',employee=!demo&&role()==='employee',self=demo?null:wfAvailabilitySelf();
- const rows=wfRecentAvailabilityRows(d.availability,{demo,tenant:app.tenantId,employee,self}).map(a=>[
+ const demo=app.mode==='demo',employee=!demo&&role()==='employee',self=demo?null:wfAvailabilitySelf(),readOnly=demo&&wfAdminMode;
+ const criteria=readOnly?wfTrialStaffAvailabilityCriteria():null;
+ const entries=readOnly?wfTrialStaffAvailabilityRows(d,criteria):
+  wfRecentAvailabilityRows(d.availability,{demo,tenant:app.tenantId,employee,self});
+ const rows=entries.map(a=>[
   personLabel(a.member_id),taiStamp(a.starts_at),taiStamp(a.ends_at),
   a.available?'可上班':'不可上班',esc(a.note||'—'),
   status(demo?'approved':(['pending','approved','rejected','withdrawn'].includes(a.status)?a.status:'unknown')),
   !demo&&a.status==='pending'&&a.member_id===self?.id?'在待審時段處理':'—'
  ]);
- const readOnly=demo&&wfAdminMode;
  const hint=employee&&!self?'<p class="muted" role="status">無法確認目前企業的在職本人身分，未顯示時段。</p>':
-  '<p class="muted">下方最多顯示 50 筆，依開始時間由新到舊。'+(readOnly?'這裡僅供核對試用員工提交的時段，不是正式審核。':'如要核對特定日期的待審案件，請使用待審時段查詢。')+'</p>'+
-  (readOnly?wfManageTable(['員工','開始','結束','偏好','備註'],rows.map(row=>row.slice(0,5)),'trial-staff-availability'):
+  (readOnly?wfTrialStaffAvailabilityControls(d,criteria):'')+
+  '<p class="muted">'+(readOnly?'篩選後':'下方')+'最多顯示 50 筆，依開始時間由新到舊。'+
+  (readOnly?'跨夜只要與所選日期重疊就列入。這是試用排班偏好，不是已核准的請假。':'如要核對特定日期的待審案件，請使用待審時段查詢。')+'</p>'+
+  (readOnly?(rows.length?wfManageTable(['員工','開始','結束','偏好','備註'],rows.map(row=>row.slice(0,5)),'trial-staff-availability'):
+   '<p role="status">沒有符合條件的試用時段。</p>'):
    table(['員工','開始','結束','偏好','備註','審核','操作'],rows.map(row=>tr(row))));
  return panel('可上班／不可上班時段',hint,
   readOnly||!demo&&!self?'':'<button class="btn small" data-action="newAvailability">＋ 提供可上班時段</button>');
@@ -9765,3 +9800,16 @@ if(wfWebExplicit){
   showAuth();if(wfWebView==='register')authTab(true);
  }
 }
+
+document.addEventListener('change',e=>{
+ if(!wfAdminMode||app.mode!=='demo'||app.tab!=='schedule'||!['wfTrialAvailabilityDay','wfTrialAvailabilityMember'].includes(e.target.id))return;
+ const control=e.target.id,key=control==='wfTrialAvailabilityDay'?'day':'member',value=e.target.value;
+ if(key==='day'&&value&&!wfValidWeeklyDate(value))return;
+ wfTrialStaffAvailabilityFilter={...wfTrialStaffAvailabilityCriteria(),[key]:value};
+ render();$(control)?.focus({preventScroll:true});
+});
+document.addEventListener('click',e=>{
+ if(!wfAdminMode||app.mode!=='demo'||app.tab!=='schedule'||!e.target.closest('[data-wf-trial-availability-clear]'))return;
+ wfTrialStaffAvailabilityFilter=null;
+ render();$('wfTrialAvailabilityDay')?.focus({preventScroll:true});
+});

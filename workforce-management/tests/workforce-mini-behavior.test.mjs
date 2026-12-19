@@ -746,3 +746,25 @@ test('employee trial cancellation history only shows their own previously publis
   assert.equal(item.status,'cancelled');assert.equal(Boolean(item.trial_cancelled_published_at),has);
  }
 });
+
+test('trial HR filters assigned availability by staff and full Taipei day overlap before the cap',()=>{
+ const a=source.indexOf('function wfRecentAvailabilityRows('),b=source.indexOf('let wfTrialStaffAvailabilityFilter',a);
+ const c=source.indexOf('function wfTrialStaffAvailabilityMembers('),d=source.indexOf('function wfTrialStaffAvailabilityControls(',c);
+ const dayAdd=(x,n)=>new Date(Date.parse(x+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const {recent,filter}=new Function('dayAdd','wfValidWeeklyDate',source.slice(a,b)+source.slice(c,d)+
+  ';return {recent:wfRecentAvailabilityRows,filter:wfTrialStaffAvailabilityRows}')(
+  dayAdd,x=>x==='2026-12-21');
+ const member=(id,extra={})=>({id,tenant_id:'T',role:'employee',status:'active',...extra});
+ const row=(id,extra={})=>({id,tenant_id:'T',member_id:'A',available:false,
+  starts_at:'2026-12-20T22:10:00+08:00',ends_at:'2026-12-21T02:10:00+08:00',...extra});
+ const data={tenant:{id:'T'},members:[member('A'),member('B'),member('X',{status:'inactive'}),member('F',{tenant_id:'U'})],
+  availability:[row('overnight'),row('midnight',{ends_at:'2026-12-21T00:00:00+08:00'}),
+   row('end-boundary',{starts_at:'2026-12-22T00:00:00+08:00',ends_at:'2026-12-22T01:00:00+08:00'}),
+   row('other',{member_id:'B'}),row('inactive',{member_id:'X'}),row('foreign',{member_id:'F',tenant_id:'U'}),
+   ...Array.from({length:51},(_,i)=>row('later-'+i,{starts_at:'2026-12-22T05:00:00+08:00',ends_at:'2026-12-22T06:00:00+08:00'}))]};
+ assert.ok(!recent(data.availability,{demo:true}).some(x=>x.id==='overnight'));
+ assert.deepEqual(filter(data,{day:'2026-12-21',member:'A'}).map(x=>x.id),['overnight']);
+ assert.deepEqual(new Set(filter(data,{day:'2026-12-21',member:''}).map(x=>x.id)),new Set(['overnight','other']));
+ assert.deepEqual(filter(data,{day:'2026-12-21',member:'X'}),[]);
+ assert.deepEqual(filter(data,{day:'2026-02-30',member:'A'}),[]);
+});
