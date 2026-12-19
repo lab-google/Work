@@ -740,7 +740,18 @@ async function demo(action='snapshot',data={}){
   }
   case 'trial_cover_create':case 'trial_cover_respond':case 'trial_cover_review':
   wfTrialApplyCover(d,action,data,wfIsEmployeeTrial()?wfTrialActor(d):null,now,find,add);break;
- case 'decide':{const request=find('requests',data.id),actor=wfTrialActor(d);if(['swap','cover'].includes(request.kind)||request.status!=='pending'||!['approved','rejected'].includes(data.status)||wfIsEmployeeTrial()&&!wfTrialCanReview(d,request,actor))throw Error('沒有審核權限或申請已處理');if(wfIsEmployeeTrial()&&data.status==='approved'&&request.kind==='leave')wfTrialCheckLeaveQuota(d,find('members',request.member_id),request,true);Object.assign(request,{status:data.status,decision_note:data.note,decided_at:now,decided_by:wfIsEmployeeTrial()?actor.id:null});add('notifications',{recipient_member_id:request.member_id,request_id:request.id,request_decision:request.status,title:'申請審核結果',body:kind(request.kind)+'申請'+(data.status==='approved'?'已核准':'已駁回')+(data.note?'：'+data.note:''),created_at:now,read_at:null});break;}
+ case 'decide':{
+  const request=find('requests',data.id),actor=wfTrialActor(d);
+  if(['swap','cover'].includes(request.kind)||request.status!=='pending'||!['approved','rejected'].includes(data.status)||wfIsEmployeeTrial()&&!wfTrialCanReview(d,request,actor))
+   throw Error('沒有審核權限或申請已處理');
+  if(wfIsEmployeeTrial()&&data.status==='approved'&&request.kind==='leave'){
+   wfTrialRequireLeaveApprovalReview(d,request,actor,data.trialLeaveReview);
+   wfTrialCheckLeaveQuota(d,find('members',request.member_id),request,true);
+  }
+  Object.assign(request,{status:data.status,decision_note:data.note,decided_at:now,decided_by:wfIsEmployeeTrial()?actor.id:null});
+  add('notifications',{recipient_member_id:request.member_id,request_id:request.id,request_decision:request.status,title:'申請審核結果',
+   body:kind(request.kind)+'申請'+(data.status==='approved'?'已核准':'已駁回')+(data.note?'：'+data.note:''),created_at:now,read_at:null});break;
+ }
  case 'withdraw':{const request=find('requests',data.id);if(wfTrialHandoffView(d,request).status!=='pending'||(wfIsEmployeeTrial()||request.kind==='cover')&&(!wfIsEmployeeTrial()||request.member_id!==wfTrialActor(d)?.id))throw Error('只能撤回本人待審申請');request.status='withdrawn';break;}
  case 'notify_read':{const note=find('notifications',data.id);if(wfIsEmployeeTrial()&&note.recipient_member_id!==wfTrialActor(d)?.id)throw Error('只能讀取本人通知');note.read_at=now;break;}
  default:throw Error('此操作僅在正式員工入口提供，試用企業設定不會送出真實請求。');
@@ -2127,7 +2138,7 @@ function wfRequestDecisionReceipt(result,id,decision,staged){
  if(result.status===decision)return true;
  return staged&&decision==='approved'&&result.status==='pending';
 }
-async function wfReviewRequest(id,approved,reason='',form=null){
+async function wfReviewRequest(id,approved,reason='',form=null,trialLeaveReview=null){
  const request=wfPendingRequestReview(id);
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
  const note=String(reason).trim();
@@ -2139,7 +2150,7 @@ async function wfReviewRequest(id,approved,reason='',form=null){
  let result,error,refresh=false;
  app.busy=true;
  try{
-  if(app.mode==='demo')result=await demo('decide',{id,status:decision,note});
+  if(app.mode==='demo')result=await demo('decide',{id,status:decision,note,...(trialLeaveReview?{trialLeaveReview}:{})});
   else if(!app.token)throw Error('請先登入企業');
   else if(staged)result=await call('/rest/v1/rpc/wm_review_request_step','POST',
    {p_request:id,p_approved:approved,p_note:note},app.token);
@@ -2185,6 +2196,9 @@ async function approve(id,approved){
    {name:'note',label:'駁回原因',wide:true,html:'<textarea id="note" name="note" required maxlength="500" rows="3"></textarea>'}
   ],'確認駁回'));
   return;
+ }
+ if(app.mode==='demo'&&request.kind==='leave'&&typeof wfIsEmployeeTrial==='function'&&wfIsEmployeeTrial()){
+  wfOpenTrialLeaveApprovalReview(id);return;
  }
  const staged=app.mode==='real'&&request.kind==='leave';
  if(confirm(staged?'確認執行這一層請假簽核？':'確定要核准這筆申請？'))
@@ -9949,6 +9963,74 @@ function wfTrialCanReview(data,request,actor=wfTrialActor(data)){
 }
 function wfTrialReviewScope(data,member,kind,actor){
  return !!actor&&actor.role==='manager'&&actor.org_review_enabled!==false&&!!member&&member.status==='active'&&member.id!==actor.id&&(!Array.isArray(actor.org_review_kinds)||actor.org_review_kinds.includes(kind))&&(Array.isArray(actor.org_managed_unit_ids)?[member.department_id,...(member.org_secondary_unit_ids||[])].some(id=>wfOrgChain(id,data.departments||[]).some(u=>actor.org_managed_unit_ids.includes(u.id))):member.reports_to===actor.id);
+}
+// Preview and commit read the same scoped roster impact. The preview never changes a shift.
+function wfTrialLeaveApprovalSnapshot(data,request,actor){
+ const tenant=data?.tenant?.id;
+ if(!tenant||actor?.tenant_id!==tenant||request?.tenant_id!==tenant||request.kind!=='leave'||request.status!=='pending'||
+    !request.id||!wfTrialCanReview(data,request,actor))return null;
+ const stamp=value=>typeof value==='string'&&value.includes('T')&&wfValidWeeklyDate(value.slice(0,10))?Date.parse(value):NaN;
+ const from=stamp(request.starts_at),to=stamp(request.ends_at);
+ if(!Number.isFinite(from)||!Number.isFinite(to)||from>=to)return null;
+ const siteById=new Map((data.branches||[]).filter(site=>site.tenant_id===tenant).map(site=>[site.id,site.name]));
+ const shifts=[];
+ for(const shift of data.shifts||[]){
+  if(shift.tenant_id!==tenant||shift.member_id!==request.member_id||shift.status!=='published')continue;
+  const a=stamp(shift.starts_at),b=stamp(shift.ends_at);
+  if(!shift.id||!Number.isFinite(a)||!Number.isFinite(b)||!(a<b))return null;
+  const left=Math.max(from,a),right=Math.min(to,b);
+  if(left>=right)continue; // Adjoining shifts are not conflicts.
+  shifts.push({id:shift.id,branch:shift.branch_id,site:siteById.get(shift.branch_id)||'門市未確認',
+   from:a,to:b,left,right,version:shift.updated_at||null});
+ }
+ shifts.sort((a,b)=>a.from-b.from||a.to-b.to||String(a.id).localeCompare(String(b.id)));
+ return {request:request.id,member:request.member_id,reviewer:actor.id,tenant,from,to,leaveKind:request.leave_kind||'',
+  reason:request.reason||'',shifts};
+}
+function wfTrialRequireLeaveApprovalReview(data,request,actor,review){
+ const current=wfTrialLeaveApprovalSnapshot(data,request,actor);
+ if(!current||!review?.snapshot||JSON.stringify(current)!==JSON.stringify(review.snapshot))
+  throw Object.assign(Error('班表或假單已變更，尚未核准；請重新開啟核對。'),{code:'trial_leave_review_stale'});
+ if(current.shifts.length&&review.acknowledged!==true)throw Error('請先確認受影響的班次。');
+}
+function wfOpenTrialLeaveApprovalReview(id){
+ const live=wfTrialRead(),actor=wfTrialActor(live),request=(live.requests||[]).find(r=>r.id===id);
+ const snapshot=wfTrialLeaveApprovalSnapshot(live,request,actor),scope=wfWorkspaceScope();
+ if(!snapshot)throw Error('無法確認這筆待審假單，請重新整理。');
+ const title='核准請假前核對班次',period=(a,b)=>taiStamp(new Date(a).toISOString())+' ～ '+taiStamp(new Date(b).toISOString());
+ const periodCell=(a,b)=>'<span class="wf-trial-leave-period">'+[['起',a],['迄',b]].map(([label,ms])=>{
+  const iso=new Date(ms).toISOString();
+  return '<span>'+label+' <time datetime="'+esc(iso)+'">'+esc(taiStamp(iso))+'</time></span>';
+ }).join('')+'</span>';
+ const conflicts=snapshot.shifts.length>0,opener=document.activeElement;
+ openModal(title,'<form id="wfTrialLeaveApprovalForm"><p><strong>'+personLabel(snapshot.member)+'</strong> · '+
+  esc(wfRequestTypeLabel(request))+'<br>'+esc(period(snapshot.from,snapshot.to))+'</p>'+
+  (conflicts?'<div class="notice warning" role="status">以下班次與請假時段重疊。核准後，已核准請假的重疊時段會從人力覆蓋扣除；原班次不會被取消或改派。</div>'+
+   wfResponsiveRecordTable('受影響的已發布班次',[['site','門市'],['shift','原班次（台灣）'],['overlap','重疊時段（台灣）']],
+    snapshot.shifts.map(s=>[esc(s.site),periodCell(s.from,s.to),periodCell(s.left,s.right)]))+
+   '<p><label><input name="acknowledged" type="checkbox" required> 我已確認受影響班次</label></p>':
+   '<p class="notice" role="status">目前沒有重疊的已發布班次。</p>')+
+  '<div class="modal-actions"><button type="button" class="btn" data-action="closeModal">取消</button>'+
+  '<button class="btn primary" type="submit" '+(conflicts?'disabled':'')+'>確認核准請假</button></div></form>');
+ const form=$('wfTrialLeaveApprovalForm'),button=form.querySelector('button[type="submit"]'),check=form.elements.namedItem('acknowledged');
+ if(opener?.isConnected)wfModalOpener.set($('overlay').firstElementChild,opener);
+ if(!check)form.querySelector('[data-action="closeModal"]').focus();
+ let saving=false;
+ check?.addEventListener('change',()=>{button.disabled=saving||!check.checked;});
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(saving||button.disabled||!form.isConnected||scope!==wfWorkspaceScope()||app.tab!=='approvals')return;
+  saving=true;button.disabled=true;
+  try{await wfReviewRequest(id,true,'',form,{snapshot,acknowledged:!!check?.checked});}
+  catch(error){
+   if(scope!==wfWorkspaceScope()||!form.isConnected)return;
+   if(error?.code==='trial_leave_review_stale')closeModal();
+   banner(error.message||'尚未核准，請重新查詢。',true);
+  }finally{
+   saving=false;
+   if(form.isConnected)button.disabled=!!check&&!check.checked;
+  }
+ });
 }
 const wfTrialApplicantFields=[['type','類型'],['period','申請期間'],['reason','申請原因'],['reviewer','審核主管'],['status','狀態'],['actions','操作']];
 const wfTrialReviewFields=[['applicant','申請人'],['type','類型'],['period','期間'],['reason','原因'],['status','狀態'],['actions','操作']];

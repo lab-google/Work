@@ -522,3 +522,54 @@ test('unknown HTTP outcome after decision dispatch locks retry even if refreshed
   assert.deepEqual(f.notes,[]);
  }
 });
+
+function trialLeaveReviewFixture(){
+ const a=source.indexOf('function wfTrialLeaveApprovalSnapshot('),b=source.indexOf('function wfOpenTrialLeaveApprovalReview(',a);
+ const ctx=vm.createContext({
+  wfValidWeeklyDate:day=>['2026-12-29','2026-12-30','2026-12-31'].includes(day),
+  wfTrialCanReview:(data,request,actor)=>actor.id===request.reviewer_member_id&&actor.id!==request.member_id
+ });
+ vm.runInContext(source.slice(a,b),ctx);
+ const id='reviewer',tenant='trial';
+ const day='2026-12-29',next='2026-12-30';
+ const iso=(d,t)=>d+'T'+t+':00+08:00';
+ const stash=(x,from,to,o={})=>({id:x,tenant_id:tenant,member_id:'subject',branch_id:'branch',status:'published',
+  starts_at:from,ends_at:to,updated_at:'version-1',...o});
+ const affected=stash('night',iso(day,'22:10'),iso(next,'02:10'));
+ const before=stash('before',iso(day,'17:10'),iso(day,'22:10'));
+ const adjacent=stash('adjacent',iso(next,'02:10'),iso(next,'03:10'));
+ const request={id:'r',tenant_id:tenant,member_id:'subject',reviewer_member_id:id,
+  kind:'leave',status:'pending',starts_at:iso(next,'00:30'),ends_at:iso(next,'02:10'),leave_kind:'personal'};
+ const actor={id,tenant_id:tenant};
+ const data={tenant:{id:tenant},branches:[{id:'branch',tenant_id:tenant,name:'同一門市'}],shifts:[affected,before,adjacent,
+  {...affected,id:'cancelled',status:'cancelled'},{...affected,id:'draft',status:'draft'},
+  {...affected,id:'other',member_id:'another'},{...affected,id:'else',tenant_id:'foreign'}]};
+ const snapshot=ctx.wfTrialLeaveApprovalSnapshot(data,request,actor);
+ return {ctx,data,actor,request,snapshot,affected,iso,day,next};
+}
+test('trial approval preview only reports same employee published half-open overlap with Taipei cross-midnight time',()=>{
+ const f=trialLeaveReviewFixture(),{snapshot,iso,day,next}=f;
+ assert.equal(snapshot.shifts.length,1);
+ assert.equal(snapshot.shifts[0].id,'night');
+ assert.equal(snapshot.shifts[0].from,Date.parse(iso(day,'22:10')));
+ assert.equal(snapshot.shifts[0].left,Date.parse(iso(next,'00:30')));
+ assert.equal(snapshot.shifts[0].right,Date.parse(iso(next,'02:10')));
+ assert.equal(f.ctx.wfTrialLeaveApprovalSnapshot(f.data,f.request,{...f.actor,id:'not-the-reviewer'}),null);
+ assert.equal(f.ctx.wfTrialLeaveApprovalSnapshot(f.data,f.request,{...f.actor,tenant_id:'foreign'}),null);
+ assert.equal(f.ctx.wfTrialLeaveApprovalSnapshot(f.data,{...f.request,status:'approved'},f.actor),null);
+});
+test('trial approval requires acknowledgement and refuses an outdated, incompatible or malformed scope without altering the roster',()=>{
+ const f=trialLeaveReviewFixture(),before=structuredClone(f.data);
+ assert.throws(()=>f.ctx.wfTrialRequireLeaveApprovalReview(f.data,f.request,f.actor,{snapshot:f.snapshot,acknowledged:false}),/請先確認/);
+ assert.doesNotThrow(()=>f.ctx.wfTrialRequireLeaveApprovalReview(f.data,f.request,f.actor,{snapshot:f.snapshot,acknowledged:true}));
+ assert.deepEqual(f.data,before);
+ f.affected.status='cancelled';
+ assert.throws(()=>f.ctx.wfTrialRequireLeaveApprovalReview(f.data,f.request,f.actor,{snapshot:f.snapshot,acknowledged:true}),/尚未核准/);
+ const refreshed=f.ctx.wfTrialLeaveApprovalSnapshot(f.data,f.request,f.actor);
+ assert.equal(refreshed.shifts.length,0);
+ assert.doesNotThrow(()=>f.ctx.wfTrialRequireLeaveApprovalReview(f.data,f.request,f.actor,{snapshot:refreshed,acknowledged:false}));
+ f.affected.status='published';
+ f.affected.starts_at='2026-12-29';
+ assert.equal(f.ctx.wfTrialLeaveApprovalSnapshot(f.data,f.request,f.actor),null);
+ assert.throws(()=>f.ctx.wfTrialRequireLeaveApprovalReview(f.data,f.request,f.actor,{snapshot:refreshed,acknowledged:false}),/尚未核准/);
+});

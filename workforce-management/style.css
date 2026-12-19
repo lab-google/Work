@@ -691,3 +691,7 @@ main:has(.wf-manage-panel) .page-head{display:none}
  .wf-trial-batch-list .bar-row{display:grid;gap:4px}
  .wf-trial-batch-list .bar-row>span:last-child{padding-inline-start:23px;font-size:.875rem}
 }
+
+/* Keep both exact timestamps visible in the trial approval dialog without side-scrolling. */
+.wf-trial-leave-period{display:grid;gap:3px}
+.wf-trial-leave-period time{font-variant-numeric:tabular-nums}
