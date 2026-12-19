@@ -438,7 +438,14 @@ test('trial applicant sees only final recorded decision feedback next to their o
  assert.match(render({...row,status:'approved'}),/審核說明/);
  assert.doesNotMatch(render({...row,status:'approved',decision_note:null}),/審核說明/);
  for(const status of ['pending','withdrawn'])assert.equal(render({...row,status}),row.reason);
- assert.match(source,/ownRequests=\(app.data.requests\|\|\[\]\).filter\(x=>x.tenant_id===app.tenantId&&x.member_id===id\)/);
+ const ownStart=source.indexOf('function wfTrialOwnRequests('),ownEnd=source.indexOf('function wfTrialRequestHistory(',ownStart);
+ assert.ok(ownStart>=0&&ownEnd>ownStart);
+ const scope=new Function(source.slice(ownStart,ownEnd)+';return wfTrialOwnRequests;')();
+ const current={...row,tenant_id:'current',member_id:'worker',status:'rejected',created_at:'2026-12-01T00:00:00Z'};
+ const visible=scope([current,{...current,decision_note:'同企業他人原因',member_id:'colleague'},{...current,decision_note:'另一企業原因',tenant_id:'other'}],'current','worker');
+ assert.deepEqual(visible,[current]);
+ assert.match(render(visible[0]),/駁回原因/);
+ assert.match(source,/ownRequests=wfTrialOwnRequests\(app.data.requests,app.tenantId,id\)/);
  assert.match(source,/wfRequestPeriodCell\(x\),wfTrialApplicantReason\(x\)/);
 });
 
