@@ -695,3 +695,9 @@ main:has(.wf-manage-panel) .page-head{display:none}
 /* Keep both exact timestamps visible in the trial approval dialog without side-scrolling. */
 .wf-trial-leave-period{display:grid;gap:3px}
 .wf-trial-leave-period time{font-variant-numeric:tabular-nums}
+
+/* Preserve a visible target after following a trial cover notice to its existing record. */
+:is([data-wf-cover-own],[data-wf-cover-offer],[data-wf-cover-review]):focus {
+ outline:2px solid #593da3;
+ outline-offset:-2px;
+}

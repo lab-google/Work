@@ -1585,3 +1585,39 @@ test('trial overlap survives Taipei midnight attribution but never treats an inc
  const [different]=compare([punch(day,'23:55','IN',{tenant_id:'foreign'}),punch(next,'01:15','OUT')],leave);
  assert.deepEqual(preview(different),[]);
 });
+
+test('trial cover notice routes only the exact current authorized role and original shift',()=>{
+ const a=src.indexOf('function wfTrialCoverNoticeTarget('),b=src.indexOf('async function wfOpenTrialCoverNotice(',a);
+ assert.ok(a>0&&b>a);
+ const target=new Function('wfTrialCanReview','wfTrialReviewScope','wfTrialHandoffView',
+  src.slice(a,b)+'\nreturn wfTrialCoverNoticeTarget;')(
+   (d,r,m)=>m.role==='manager'&&r.reviewer_member_id===m.id&&m.org_review_enabled!==false,
+   (d,member,kind,m)=>!!member&&member.reports_to===m.id&&kind==='swap',(_,row)=>row
+ );
+ const tenant_id='d',active={tenant_id,status:'active'};
+ const [applicant,recipient,supervisor,stranger]=['applicant','recipient','reviewer','stranger'].map(id=>({...active,id,role:id==='reviewer'?'manager':'employee',reports_to:'reviewer'}));
+ const req={...active,id:'morning',member_id:applicant.id,target_member_id:recipient.id,
+  reviewer_member_id:supervisor.id,kind:'cover',status:'pending',cover_offer:{branch_id:'X'},
+  starts_at:'2027-01-20T08:00:00+08:00',ends_at:'2027-01-20T09:00:00+08:00'};
+ const second={...req,id:'afternoon',starts_at:'2027-01-20T15:00:00+08:00',ends_at:'2027-01-20T16:00:00+08:00'};
+ const data={tenant:{id:tenant_id,is_demo:true},members:[applicant,recipient,supervisor,stranger],
+  branches:[{id:'X',tenant_id,name:'試用店'}],requests:[req,second]};
+ const notice=(m,id='afternoon',view='offer')=>({tenant_id,recipient_member_id:m.id,trial_cover_request_id:id,trial_cover_view:view,read_at:null});
+ const reference=notice(recipient);
+ assert.equal(target(data,recipient,reference).request,second);
+ assert.deepEqual(target(data,recipient,reference),{view:'offer',request:second,site:'試用店',tab:'schedule'});
+ assert.equal(target(data,applicant,notice(applicant,'afternoon','own')).request,second);
+ assert.equal(target(data,supervisor,notice(supervisor,'afternoon','review')).tab,'approvals');
+ assert.equal(target(data,stranger,notice(stranger)),null,'a different recipient cannot infer the original');
+ assert.equal(target(data,applicant,reference),null);
+ assert.equal(target(data,{...recipient,status:'inactive'},reference),null);
+ assert.equal(target(data,{...recipient,tenant_id:'other'},reference),null);
+ assert.equal(target({...data,tenant:{id:tenant_id,is_demo:false}},recipient,reference),null);
+ assert.equal(target(data,recipient,{...reference,trial_cover_request_id:null}),null,'legacy notices must not pick a similar shift');
+ const targetChanged={...recipient,reports_to:'another'};
+ assert.equal(target({...data,members:[applicant,targetChanged,supervisor]},supervisor,notice(supervisor,'afternoon','review')),null);
+ assert.equal(target(data,{...supervisor,org_review_enabled:false},notice(supervisor,'afternoon','review')),null);
+ second.status='approved';assert.equal(target(data,supervisor,notice(supervisor,'afternoon','review')).request.status,'approved');
+ assert.equal(reference.read_at,null);
+ assert.equal(target({...data,requests:[req,second,{...second}]},recipient,reference),null);
+});
