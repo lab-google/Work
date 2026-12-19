@@ -722,3 +722,27 @@ test('employee trial weekly CSV uses the same exact published rows and safe spre
  for(const member of [null,{...me,status:'inactive'},{...me,tenant_id:'U'}])assert.equal(csv(d,member,'2026-12-21'),null);
  assert.equal(csv(d,me,'2026-12-28'),null);
 });
+
+test('employee trial cancellation history only shows their own previously published shifts in the selected Taiwan week',()=>{
+ const a=source.indexOf('function wfTrialCancelledOwnWeek('),b=source.indexOf('function wfTrialCancelledOwnWeekPanel(',a);
+ const dayAdd=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const history=new Function('dayAdd','wfValidWeeklyDate',source.slice(a,b)+';return wfTrialCancelledOwnWeek')(
+  dayAdd,d=>d==='2026-12-21');
+ const event={id:'A',tenant_id:'T',member_id:'M',status:'cancelled',starts_at:'2026-12-20T22:35:00+08:00',
+  ends_at:'2026-12-21T01:40:00+08:00',trial_cancelled_published_at:'2026-12-19T04:00:00Z'};
+ const d={tenant:{id:'T'},shifts:[event,{...event,id:'draft',trial_cancelled_published_at:undefined},
+   {...event,id:'other',member_id:'B'},{...event,id:'foreign',tenant_id:'U'},{...event,id:'still-published',status:'published'},
+   {...event,id:'midnight',ends_at:'2026-12-21T00:00:00+08:00'},
+   {...event,id:'next-week',starts_at:'2026-12-28T00:00:00+08:00',ends_at:'2026-12-28T01:00:00+08:00'}]};
+ const member={id:'M',tenant_id:'T',status:'active'};
+ assert.deepEqual(history(d,member,'2026-12-21'),[event]);
+ for(const actor of [null,{...member,status:'inactive'},{...member,tenant_id:'U'}])assert.deepEqual(history(d,actor,'2026-12-21'),[]);
+ assert.deepEqual(history(d,member,'2026-12-28'),[]);
+ const start=source.indexOf(" case 'shift_status':"),end=source.indexOf(" case 'shift_move':",start);
+ const transition=new Function('source','data','now','wfAdminMode',
+  'const d={},find=()=>source,wfTrialAdminShiftTransition=()=>{},wfValidateTrialShift=()=>{};switch("shift_status"){'+source.slice(start,end)+'}');
+ for(const [previous,mode,has] of [['draft',true,false],['published',false,false],['published',true,true]]){
+  const item={status:previous};transition(item,{status:'cancelled'},event.trial_cancelled_published_at,mode);
+  assert.equal(item.status,'cancelled');assert.equal(Boolean(item.trial_cancelled_published_at),has);
+ }
+});

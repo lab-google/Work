@@ -466,7 +466,11 @@ async function demo(action='snapshot',data={}){
  }
  case 'shift_status':{
   const source=find('shifts',data.id),next={...source,status:data.status,updated_at:now};
-  if(wfAdminMode)wfTrialAdminShiftTransition(d,source,data);
+  if(wfAdminMode){
+   wfTrialAdminShiftTransition(d,source,data);
+   // Record the already visible shift, not the cancellation of an unpublished draft.
+   if(source.status==='published'&&next.status==='cancelled')next.trial_cancelled_published_at=now;
+  }
   wfValidateTrialShift(d.shifts,next);Object.assign(source,next);
   if(source.trial_template)wfTrialClearMismatchedShiftTemplate(source);
   break;
@@ -9630,6 +9634,27 @@ function wfTrialOwnWeekShifts(data,member,week){
  if(!tenant||!member?.id||member.tenant_id!==tenant||member.status!=='active')return [];
  return wfPublishedWeekShifts(data.shifts,tenant,week,member.id);
 }
+function wfTrialCancelledOwnWeek(data,member,week){
+ const tenant=data?.tenant?.id;
+ if(!tenant||!member?.id||member.tenant_id!==tenant||member.status!=='active'||!wfValidWeeklyDate(week))return [];
+ const from=Date.parse(week+'T00:00:00+08:00'),to=Date.parse(dayAdd(week,7)+'T00:00:00+08:00');
+ return (data.shifts||[]).filter(s=>{
+  if(s.tenant_id!==tenant||s.member_id!==member.id||s.status!=='cancelled'||
+     !Number.isFinite(Date.parse(s.trial_cancelled_published_at)))return false;
+  const start=Date.parse(s.starts_at),end=Date.parse(s.ends_at);
+  return start<end&&start<to&&end>from;
+ }).sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at)||String(a.id).localeCompare(String(b.id)));
+}
+function wfTrialCancelledOwnWeekPanel(data,member,week){
+ const shifts=wfTrialCancelledOwnWeek(data,member,week);
+ if(!shifts.length)return '';
+ const branches=new Map((data.branches||[]).filter(b=>b.tenant_id===data.tenant.id).map(b=>[b.id,b.name]));
+ const label='本週已取消班次';
+ return panel(label,'<p class="muted">僅供核對原已發布的班次，不算有效班次。實際排班以上方已發布班表為準。</p>'+
+  wfResponsiveRecordTable(label,[['start','原開始（台灣）'],['end','原結束（台灣）'],['branch','門市'],['status','狀態'],['changed','取消時間（台灣）']],
+   shifts.map(s=>[esc(taiStamp(s.starts_at)),esc(taiStamp(s.ends_at)),esc(branches.get(s.branch_id)||'—'),
+    status('cancelled'),esc(taiStamp(s.trial_cancelled_published_at))])));
+}
 function wfTrialOwnWeekCsv(data,member,week){
  const rows=wfTrialOwnWeekShifts(data,member,week);
  if(!rows.length)return null;
@@ -9683,7 +9708,7 @@ function wfEmployeeTrialRender(){
   const weekRows=wfTrialOwnWeekShifts(app.data,me,mon);
   const download='<button type="button" class="btn small" data-wf-trial-roster-week="'+esc(mon)+'" data-member="'+esc(id)+
    '" '+(weekRows.length?'':'disabled')+'>下載本週班表 CSV</button>';
-  main.innerHTML=wfEmployeeScheduleTabs()+panel('我的班表','<div class="toolbar"><div class="field"><label>查看日期</label><input id="weekPicker" type="date" value="'+esc(date)+'"></div><button class="btn" data-action="prevWeek">上一週</button><button class="btn" data-action="todayWeek">本週</button><button class="btn" data-action="nextWeek">下一週</button>'+download+'</div><p class="muted">'+esc(mon+' ～ '+end)+'</p>'+wfResponsiveRecordTable('我的班表',[['date','日期'],['branch','門市'],['time','班次'],['status','狀態']],shiftRows(weekRows,mon)))+wfTrialOwnBranchSupportPanel(app.data,me,today())+panel('可排班時段',wfManageTable(['開始','結束','狀態','備註'],(app.data.availability||[]).filter(x=>x.member_id===id).map(x=>[esc(taiStamp(x.starts_at)),esc(taiStamp(x.ends_at)),x.available?'可上班':'不可上班',esc(x.note||'—')]),'own-availability'),'<button class="btn" data-action="newAvailability">提供可排班時段</button>')+panel('換班／代班申請',wfResponsiveRecordTable('換班／代班申請',wfTrialApplicantFields,requestRows(ownRequests.filter(x=>x.kind==='swap'))),'<button class="btn" data-extra="newSwap">提出換班申請</button>');
+  main.innerHTML=wfEmployeeScheduleTabs()+panel('我的班表','<div class="toolbar"><div class="field"><label>查看日期</label><input id="weekPicker" type="date" value="'+esc(date)+'"></div><button class="btn" data-action="prevWeek">上一週</button><button class="btn" data-action="todayWeek">本週</button><button class="btn" data-action="nextWeek">下一週</button>'+download+'</div><p class="muted">'+esc(mon+' ～ '+end)+'</p>'+wfResponsiveRecordTable('我的班表',[['date','日期'],['branch','門市'],['time','班次'],['status','狀態']],shiftRows(weekRows,mon)))+wfTrialCancelledOwnWeekPanel(app.data,me,mon)+wfTrialOwnBranchSupportPanel(app.data,me,today())+panel('可排班時段',wfManageTable(['開始','結束','狀態','備註'],(app.data.availability||[]).filter(x=>x.member_id===id).map(x=>[esc(taiStamp(x.starts_at)),esc(taiStamp(x.ends_at)),x.available?'可上班':'不可上班',esc(x.note||'—')]),'own-availability'),'<button class="btn" data-action="newAvailability">提供可排班時段</button>')+panel('換班／代班申請',wfResponsiveRecordTable('換班／代班申請',wfTrialApplicantFields,requestRows(ownRequests.filter(x=>x.kind==='swap'))),'<button class="btn" data-extra="newSwap">提出換班申請</button>');
  }else if(app.tab==='requests'){
   $('pageActions').innerHTML=requestShortcutButtons();
   const balances=app.data.leaveBalances?.[id]||[];
