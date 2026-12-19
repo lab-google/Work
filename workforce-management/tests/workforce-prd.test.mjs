@@ -1473,3 +1473,38 @@ test('employee trial report opens only own exact published intervals and refuses
  data.shifts=[{...base,status:'cancelled'},foreign,wrongTenant];assert.equal(read(day),null);
  data.shifts=[{...base,ends_at:'2026-12-13T02:40:00+08:00'}];assert.equal(read(day),null);
 });
+
+test('trial published cancellation only expires related unfinished handoffs and releases surviving reservations',()=>{
+ const a=src.indexOf('function wfTrialHandoffReferences('),b=src.indexOf('function wfTrialApplyCover(',a);
+ assert.ok(a>0&&b>a);
+ const {current,resolve,reserved}=new Function(src.slice(a,b)+
+  ';return {current:wfTrialHandoffView,resolve:wfTrialResolveCancelledHandoffs,reserved:wfTrialShiftIsReserved};')();
+ const tenant_id='T',created_at='2026-12-19T04:00:00Z',end='2026-12-20T04:00:00Z';
+ const own={id:'ours',tenant_id,member_id:'A',status:'published'};
+ const cancelled={id:'theirs',tenant_id,member_id:'B',status:'cancelled',trial_cancelled_published_at:end};
+ const swap={id:'S',tenant_id,kind:'swap',status:'pending',created_at,member_id:'A',target_member_id:'B',
+  reviewer_member_id:'manager',source_shift_id:own.id,target_shift_id:cancelled.id,target_accepted_at:created_at};
+ const cover={...swap,id:'C',kind:'cover',member_id:'B',target_member_id:'A',source_shift_id:cancelled.id,target_shift_id:undefined};
+ const other={...swap,id:'O',source_shift_id:'unrelated',target_shift_id:'other'};
+ const approved={...swap,id:'P',status:'approved',decision_note:'preserve approved'};
+ const wrongCompany={...swap,id:'F',tenant_id:'FOREIGN'};
+ const wrongMember={...swap,id:'M',source_shift_id:'different',target_member_id:'X'};
+ const data={tenant:{id:tenant_id},requests:[swap,cover,other,approved,wrongCompany,wrongMember],shifts:[own,cancelled]};
+ assert.equal(reserved(data,own.id),false,'the unaffected shift is no longer reserved by legacy pending data');
+ assert.equal(current(data,swap).status,'expired');
+ assert.equal(swap.status,'pending','reading a legacy record does not silently write it');
+ assert.equal(current(data,cover).status,'expired');
+ assert.equal(current(data,wrongCompany),wrongCompany);
+ assert.equal(current(data,wrongMember),wrongMember);
+ for(const change of [{status:'published'},{trial_cancelled_published_at:undefined},{trial_cancelled_published_at:'2026-01-01T09:00:00Z'}]){
+  const changed={...data,shifts:[own,{...cancelled,...change}]};
+  assert.equal(current(changed,swap),swap);
+ }
+ const before=JSON.stringify([own,cancelled,other,approved,wrongCompany,wrongMember]);
+ resolve(data,cancelled);assert.equal(swap.status,'expired');assert.equal(cover.status,'expired');
+ assert.equal(swap.target_accepted_at,created_at);assert.equal(swap.reviewer_member_id,'manager');
+ assert.match(swap.decision_note,/換班對象的原班次已取消/);assert.match(cover.decision_note,/申請人的原班次已取消/);
+ assert.equal(swap.trial_handoff_cancelled_shift_id,cancelled.id);assert.equal(swap.trial_handoff_expired_at,'2026-12-20T04:00:00.000Z');
+ assert.equal(JSON.stringify([own,cancelled,other,approved,wrongCompany,wrongMember]),before);
+ const after=JSON.stringify(data);resolve(data,cancelled);assert.equal(JSON.stringify(data),after);
+});

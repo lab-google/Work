@@ -615,7 +615,8 @@ test('trial decision notices resolve the same employee and tenant request only w
 test('trial supervisor lists pending work separately from terminal history, ignoring unrelated or foreign records',()=>{
  const a=source.indexOf('function wfTrialReviewLists('),b=source.indexOf('const wfTrialReviewViewNames',a);
  const reviewer={id:'MANAGER'},mayReview=(data,r,actor)=>actor===reviewer&&r.reviewer_member_id===actor.id;
- const list=new Function('wfTrialCanReview',source.slice(a,b)+';return wfTrialReviewLists')(mayReview);
+ const hs=source.indexOf('function wfTrialHandoffReferences('),he=source.indexOf('function wfTrialApplyCover(',hs);
+ const list=new Function('wfTrialCanReview',source.slice(hs,he)+source.slice(a,b)+';return wfTrialReviewLists')(mayReview);
  const row=(id,status,extra={})=>({id,status,tenant_id:'T',reviewer_member_id:'MANAGER',...extra});
  const records=[row('approved','approved'),row('pending','pending'),row('rejected','rejected'),row('withdrawn','withdrawn'),
   row('other-company','pending',{tenant_id:'U'}),row('other-approver','pending',{reviewer_member_id:'other'}),row('bad','unknown')];
@@ -739,7 +740,8 @@ test('employee trial cancellation history only shows their own previously publis
  for(const actor of [null,{...member,status:'inactive'},{...member,tenant_id:'U'}])assert.deepEqual(history(d,actor,'2026-12-21'),[]);
  assert.deepEqual(history(d,member,'2026-12-28'),[]);
  const start=source.indexOf(" case 'shift_status':"),end=source.indexOf(" case 'shift_move':",start);
- const transition=new Function('source','data','now','wfAdminMode',
+ const hs=source.indexOf('function wfTrialHandoffReferences('),he=source.indexOf('function wfTrialApplyCover(',hs);
+ const transition=new Function('source','data','now','wfAdminMode',source.slice(hs,he)+
   'const d={},find=()=>source,wfTrialAdminShiftTransition=()=>{},wfValidateTrialShift=()=>{};switch("shift_status"){'+source.slice(start,end)+'}');
  for(const [previous,mode,has] of [['draft',true,false],['published',false,false],['published',true,true]]){
   const item={status:previous};transition(item,{status:'cancelled'},event.trial_cancelled_published_at,mode);
