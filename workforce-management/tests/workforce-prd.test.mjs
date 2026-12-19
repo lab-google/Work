@@ -1177,7 +1177,35 @@ test('trial schedule shows only personal cross-store grants and labels Taiwan in
  assert.deepEqual(Array.from(own(data,{...member,status:'inactive'},'2026-12-12')),[]);
  assert.deepEqual(Array.from(own(data,{...member,tenant_id:'other'},'2026-12-12')),[]);
  assert.match(src,/不是已排定的班次；實際工作時間請等主管發布班次/);
- assert.match(src,/wfTrialOwnBranchSupportPanel\(app.data,me,today\(\)\)/);
+ assert.match(src,/wfTrialOwnBranchSupportPanel\(app.data,me,date\)/);
+ assert.doesNotMatch(src,/wfTrialOwnBranchSupportPanel\(app.data,me,today\(\)\)/);
+});
+
+test('trial draft branch preview matches the actual eligibility check without touching draft or roster',()=>{
+ const a=src.indexOf('function wfTrialAdminShiftEligible('),b=src.indexOf('function wfTrialAdminShiftTransition(',a);
+ const ctx=vm.createContext({wfValidWeeklyDate:day=>['2026-12-28','2026-12-29','2026-12-30'].includes(day),
+  tzIso:local=>new Date(local+':00+08:00').toISOString(),
+  taiDay:value=>new Date(Date.parse(value)+8*3600000).toISOString().slice(0,10)});
+ new vm.Script(src.slice(a,b)).runInContext(ctx);
+ const data={tenant:{id:'T'},members:[
+  {tenant_id:'T',id:'own',branch_id:'home',status:'active'},
+  {tenant_id:'T',id:'another',branch_id:'home',status:'active'},
+  {tenant_id:'foreign',id:'foreign-member',branch_id:'home',status:'active'}],
+  branches:[{tenant_id:'T',id:'home'},{tenant_id:'T',id:'east'},{tenant_id:'foreign',id:'foreign-branch'}],
+  memberBranches:[{tenant_id:'T',member_id:'own',branch_id:'east',active_from:'2026-12-29',active_until:'2026-12-29'},
+  {tenant_id:'foreign',member_id:'another',branch_id:'east',active_from:'2026-12-29'}]};
+ const original=structuredClone(data);
+ for(const day of ['2026-12-28','2026-12-29','2026-12-30']){
+  const shift={member_id:'own',branch_id:'east',starts_at:day+'T22:01'};
+  const actual=ctx.wfTrialShiftBranchPreview(data,shift);
+  assert.equal(actual.eligible,day==='2026-12-29');
+  assert.ok(actual.reason.includes(day));
+  for(const [member_id,branch_id] of [['another','east'],['foreign-member','home'],['own','foreign-branch']])
+   assert.equal(ctx.wfTrialShiftBranchPreview(data,{...shift,member_id,branch_id}).eligible,false);
+  assert.equal(ctx.wfTrialShiftBranchPreview(data,{...shift,branch_id:'home'}).eligible,true);
+  assert.equal(ctx.wfTrialShiftBranchPreview(data,{...shift,starts_at:day+'T24:05'}).eligible,false);
+ }
+ assert.deepEqual(data,original);
 });
 
 test('trial HR can publish only a reviewed valid draft and cancel without destroying its identity',()=>{
