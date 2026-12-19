@@ -1153,3 +1153,37 @@ test('trial batch: non-admin, stale week, duplicate and empty selection cannot p
  for(const rows of [[],[f.shifts[0],f.shifts[0]]])await assert.rejects(f.run(rows),/1 至 20/);
  assert.deepEqual(f.counts(),[0,0]);
 });
+
+test('browser-local replan verifies scope, current input and reviewed drafts without rewriting published shifts',()=>{
+ const anchor=value=>app.indexOf(value),part=(a,b)=>app.slice(anchor(a),anchor(b));
+ const body=part('function wfShiftInterval(','// Mirror the recent same-kind punch guard')+
+  part('function wfAutoWeekWindows(','async function wfReadAutoInputs(')+part('function wfPublishedCoverageSlices(','async function wfReadTenantKeyset(')+
+  ';return {wfTrialAutoInputs,wfTrialVerifiedAutoDrafts,proposeWorkforceWeek};';
+ const tenant='demo-tenant',day='2026-12-22';
+ const dayAdd=(date,n)=>{const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+ const taiDay=value=>new Date(Date.parse(value)+8*3600000).toISOString().slice(0,10);
+ const model=new Function('app','DEMO_ID','dayAdd','taiDay','wfValidWeeklyDate',body)(
+  {mode:'demo'},tenant,dayAdd,taiDay,value=>value===day);
+ const start=day+'T14:00:00+08:00',end=day+'T15:00:00+08:00';
+ const data={tenant:{id:tenant},branches:[{id:'X',tenant_id:tenant},{id:'Y',tenant_id:tenant}],
+  members:['w1','w2'].map(id=>({id,tenant_id:tenant,employee_code:id,branch_id:'X',status:'active'})),
+  shifts:[{id:'pinned',tenant_id:tenant,member_id:'w1',branch_id:'X',status:'published',starts_at:start,ends_at:end}],
+  requests:[{id:'leave',tenant_id:tenant,member_id:'w1',kind:'leave',status:'approved',starts_at:start,ends_at:end}],
+  requirements:[{id:'needed-X',tenant_id:tenant,branch_id:'X',weekday:2,starts_local:'14:00',ends_local:'15:00',needed:1},
+   {id:'needed-Y',tenant_id:tenant,branch_id:'Y',weekday:2,starts_local:'14:00',ends_local:'15:00',needed:5}]};
+ assert.throws(()=>model.wfTrialAutoInputs(data,'different','X',day),/目前試用企業/);
+ const baseline=structuredClone(data),source=model.wfTrialAutoInputs(data,tenant,'X',day);
+ assert.deepEqual(source.input.requirements.map(r=>r.id),['needed-X']);
+ const assignments=model.proposeWorkforceWeek(source.input,day).suggestions;
+ assert.deepEqual(assignments.map(s=>[s.member_id,s.branch_id]),[['w2','X']]);
+ const trialReplan={tenant,branch:'X',date:day,fingerprint:source.fingerprint};
+ assert.deepEqual(model.wfTrialVerifiedAutoDrafts(data,{assignments,trialReplan}),assignments);
+ assert.throws(()=>model.wfTrialVerifiedAutoDrafts(data,{assignments}),/尚未審閱/);
+ assert.throws(()=>model.wfTrialVerifiedAutoDrafts(data,{trialReplan,assignments:assignments.map(x=>({...x,member_id:'w1'}))}),/重新預覽/);
+ assert.throws(()=>model.wfTrialVerifiedAutoDrafts(data,{trialReplan:{...trialReplan,branch:'Y'},assignments}),/重新預覽/);
+ assert.deepEqual(data,baseline);
+ data.shifts.push({...data.shifts[0],id:'inserted-in-another-view',member_id:'w2'});
+ assert.throws(()=>model.wfTrialVerifiedAutoDrafts(data,{assignments,trialReplan}),/重新預覽/);
+ assert.equal(data.shifts[0].id,'pinned');
+ assert.equal(data.shifts[0].status,'published');
+});

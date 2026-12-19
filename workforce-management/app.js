@@ -621,7 +621,15 @@ async function demo(action='snapshot',data={}){
   if(source.trial_template)wfTrialClearMismatchedShiftTemplate(source);
   break;
  }
- case 'auto_draft':for(const x of data.assignments)add('shifts',{...x,status:'draft',updated_at:now});result={draft_count:data.assignments.length,published:false};break;
+ case 'auto_draft':{
+  const enterpriseTrial=typeof wfAdminMode==='boolean'&&wfAdminMode;
+  if(wfIsEmployeeTrial()||enterpriseTrial&&
+     (!wfCanEditSchedule()||app.tab!=='schedule'||data.trialReplan?.branch!==wfTrialAutoBranchId()||data.trialReplan?.date!==app.date))
+   throw Error('試用補排的門市、日期或角色已變更，未建立草稿。');
+  const assignments=enterpriseTrial?wfTrialVerifiedAutoDrafts(d,data):data.assignments;
+  for(const x of assignments)add('shifts',{...x,status:'draft',updated_at:now});
+  result={draft_count:assignments.length,published:false};break;
+ }
  case 'copy_week':{
   let created=0;
   const start=Date.parse(data.week_start);
@@ -3977,12 +3985,45 @@ const wfAutoColumns={
  availability:'id,tenant_id,member_id,available,status,starts_at,ends_at'
 };
 let wfAutoWork=null;
+function wfTrialAutoBranchId(){
+ return app.mode==='demo'&&typeof wfAdminMode==='boolean'&&wfAdminMode?wfStaffingBranch()?.id||'':'';
+}
 function wfAutoContext(){
- return [wfWorkspaceScope(),app.tab,role(),app.date].join('|');
+ const context=[wfWorkspaceScope(),app.tab,role(),app.date],trialBranch=wfTrialAutoBranchId();
+ if(trialBranch)context.push(trialBranch);
+ return context.join('|');
 }
 function wfAutoIntegrity(input,acting,own,week){
  return JSON.stringify([acting,own,week,...Object.entries(wfAutoColumns).map(([name,columns])=>
   (input[name]||[]).map(row=>columns.split(',').map(k=>row[k])) )]);
+}
+// Trial replanning plans against one selected branch while keeping other assignments as constraints.
+function wfTrialAutoInputs(data,tenant,branch,date){
+ if(tenant!==DEMO_ID||data?.tenant?.id!==tenant||!wfValidWeeklyDate(date)||
+    !(data.branches||[]).some(site=>site.id===branch&&site.tenant_id===tenant))
+  throw Error('請選擇目前試用企業的門市和班表日期。');
+ const own=rows=>(rows||[]).filter(row=>row.tenant_id===tenant);
+ const input={members:own(data.members),requirements:own(data.requirements).filter(row=>row.branch_id===branch),
+  shifts:own(data.shifts),requests:own(data.requests),availability:own(data.availability)};
+ const {monday}=wfAutoWeekWindows(date,input.requirements);
+ return {input,fingerprint:wfAutoIntegrity(input,'trial',branch,monday)};
+}
+function wfTrialVerifiedAutoDrafts(data,submission){
+ const review=submission.trialReplan,assignments=submission.assignments;
+ if(!review||!Array.isArray(assignments)||!assignments.length)
+  throw Error('試用補排尚未審閱，未建立草稿。');
+ const {input,fingerprint}=wfTrialAutoInputs(data,review.tenant,review.branch,review.date);
+ if(fingerprint!==review.fingerprint||JSON.stringify(proposeWorkforceWeek(input,review.date).suggestions)!==JSON.stringify(assignments))
+  throw Error('排班來源已有更新，未建立草稿，請重新預覽。');
+ // Validate the entire batch before adding anything, without ever changing a published row.
+ const existing=[...input.shifts];
+ for(const [i,x] of assignments.entries()){
+  const check={...x,id:'trial-replan-preview-'+i,status:'draft'};
+  wfTrialAdminShiftEligible(data,check);
+  wfValidateTrialShift(existing,check);
+  existing.push(check);
+ }
+ return assignments;
 }
 async function wfReadAutoInputs(context,check){
  const {tenant,user,acting,date,snapshot}=context;
@@ -4069,11 +4110,14 @@ async function wfAutoOperate(submit=false){
  if(app.tab!=='schedule'||!manager()||!app.data)throw Error('無權處理目前企業的自動排班');
  const scope=wfWorkspaceScope(),snapshot=app.data,date=app.date;
  const key=wfAutoContext(),context={tenant:app.tenantId,user:app.user?.id,acting:role(),date,snapshot};
+ const trialBranch=wfTrialAutoBranchId(),trialAdmin=app.mode==='demo'&&typeof wfAdminMode==='boolean'&&wfAdminMode;
+ if(trialAdmin&&(!trialBranch||!wfCanEditSchedule()||wfIsEmployeeTrial()))throw Error('只有企業試用管理端可依所選門市補排。');
  if(wfAutoWork?.key===key)return;
  const prior=wfCurrentSchedulePreview();
  const reviewed=prior?.result.suggestions||[];
  if(submit&&!reviewed.length)throw Error('請先依目前班表重新產生排班建議');
- if(submit&&!confirm('確認將 '+reviewed.length+' 個建議寫入資料庫草稿？不會直接發布。'))return;
+ if(submit&&!confirm(trialAdmin?'確認建立 '+reviewed.length+' 個試用草稿？員工須等日後發布才會看見。':
+  '確認將 '+reviewed.length+' 個建議寫入資料庫草稿？不會直接發布。'))return;
  const work={key,submit};wfAutoWork=work;
  const current=()=>work===wfAutoWork&&key===wfAutoContext()&&snapshot===app.data;
  const check=()=>{if(!current()||(submit&&prior!==wfCurrentSchedulePreview()))throw Error('企業或班表已變更，請重新產生排班建議');};
@@ -4082,15 +4126,17 @@ async function wfAutoOperate(submit=false){
  try{
   check();
   const demoMode=app.mode==='demo';
-  const source=demoMode?{input:snapshot,fingerprint:null}:await wfReadAutoInputs(context,check);
+  const source=trialAdmin?wfTrialAutoInputs(snapshot,context.tenant,trialBranch,date):
+   demoMode?{input:snapshot,fingerprint:null}:await wfReadAutoInputs(context,check);
   check();
   if(!submit){
-   app.autoSuggestions={scope,snapshot,date,fingerprint:source.fingerprint,result:proposeWorkforceWeek(source.input,date)};
+   app.autoSuggestions={scope,snapshot,date,contextKey:key,fingerprint:source.fingerprint,result:proposeWorkforceWeek(source.input,date)};
   }else{
    if(source.fingerprint!==prior.fingerprint){
     app.autoSuggestions=null;throw Error('排班來源已有更新，未建立草稿，請重新預覽');
    }
-   const result=await action('auto_draft',{assignments:reviewed});
+   const trialReplan=trialAdmin?{tenant:context.tenant,branch:trialBranch,date,fingerprint:prior.fingerprint}:null;
+   const result=await action('auto_draft',{assignments:reviewed,...(trialReplan?{trialReplan}:{})});
    if(work!==wfAutoWork||key!==wfAutoContext())return;
    if(result?.draft_count!==reviewed.length||result?.published!==false)
     throw Error('無法確認建立草稿結果，請重新載入核對');
@@ -4107,7 +4153,8 @@ async function wfAutoOperate(submit=false){
 }
 function wfCurrentSchedulePreview(){
  const preview=app.autoSuggestions;
- return app.tab==='schedule'&&preview?.scope===wfWorkspaceScope()&&preview.snapshot===app.data&&preview.date===app.date?preview:null;
+ return app.tab==='schedule'&&preview?.scope===wfWorkspaceScope()&&preview.snapshot===app.data&&preview.date===app.date&&
+  (!wfTrialAutoBranchId()||preview.contextKey===wfAutoContext())?preview:null;
 }
 const previousScheduleAuto=schedule;
 schedule=function(){
@@ -4116,18 +4163,27 @@ schedule=function(){
  const busy=wfAutoWork?.key===wfAutoContext(),disabled=busy?' disabled':'';
  const controls=wfCanEditSchedule()?'<div class="flex"><button class="btn" data-extra="autoPreview"'+disabled+'>產生排班建議</button>'+
  (p?.suggestions?.length?'<button class="btn primary" data-extra="autoCommit"'+disabled+'>確認建立 '+p.suggestions.length+' 個班表草稿</button>':'')+'</div>':'';
- const scopeNote=app.mode==='demo'?'試用版使用試用版紀錄，不代表完整排班資料。':
+ const trialBranch=wfTrialAutoBranchId(),scopeNote=app.mode==='demo'?'試用版使用試用版紀錄，不代表完整排班資料。':
   role()==='manager'?'以台灣週、本人及所轄人員可見資料估算；不代表整間分店人力。':'以目前企業可查閱的台灣週資料估算。';
- const preview=p&&!p.suggestions.length&&!p.gaps.length?
-  '<p role="status">這份預覽中的最低人力需求已由現有班表滿足，無須新增草稿。</p>':p?table(['員工','分店','開始','結束','建議原因'],
-  p.suggestions.map(s=>tr([personLabel(s.member_id),esc(branch(s.branch_id)?.name||''),taiStamp(s.starts_at),taiStamp(s.ends_at),esc(s.reason)]))):
+ const fields=[['member','員工'],['branch','分店'],['start','開始'],['end','結束'],['reason','建議原因']];
+ const rows=(p?.suggestions||[]).map(s=>[personLabel(s.member_id),esc(branch(s.branch_id)?.name||''),esc(taiStamp(s.starts_at)),
+  esc(taiStamp(s.ends_at)),esc(s.reason)]);
+ const preview=p&&!rows.length&&!p.gaps.length?
+  '<p role="status">這份預覽中的最低人力需求已由現有班表滿足，無須新增草稿。</p>':p?(trialBranch?
+  wfResponsiveRecordTable('試用補排建議',fields,rows):table(fields.map(([,label])=>label),rows.map(tr))):
   '<p class="muted">設定分店所需人數，產生排班建議，確認後儲存為草稿。</p>';
+ const notice=trialBranch?'<div data-wf-trial-replan-controls><div class="toolbar">'+
+  '<div class="field"><label for="wfTrialAutoBranch">補排門市</label><select id="wfTrialAutoBranch">'+
+  options((app.data.branches||[]).filter(site=>site.tenant_id===app.tenantId),site=>site.name,trialBranch)+
+  '</select></div><p><strong>'+esc(wfAutoWeekWindows(app.date,[]).monday)+' 這週（台灣）</strong></p></div>'+
+  '<p class="muted">和人力覆蓋使用同一門市。預覽含草稿，不改已發布班次，也不會直接發布。</p>'+controls+'</div>':
+  controls+'<p class="muted">'+scopeNote+'</p>';
  const gaps=p?.gaps?.length===1&&!p.gaps[0].branch_id?
   '<div class="notice">尚未設定分店最低人力需求，沒有產生排班建議。</div>':
   p?.gaps?.length?'<div class="notice warning">目前有 '+p.gaps.length+' 個未滿足人力需求的班段，系統不會強制排出超時／衝突班表。</div>':'';
  $('appContent').insertAdjacentHTML('beforeend',
   panel('自動排班建議（主管確認後才存草稿）',
-   controls+'<p class="muted">'+scopeNote+'</p>'+(busy?'<p role="status">正在整理排班建議…</p>':'')+'<div class="notice">排班建議參考員工班表、休假、可上班時間及工時，仍須由主管確認是否符合勞動法規。</div>'+
+   notice+(busy?'<p role="status">正在整理排班建議…</p>':'')+'<div class="notice">排班建議參考員工班表、休假、可上班時間及工時，仍須由主管確認是否符合勞動法規。</div>'+
    preview+gaps));
 };
 document.addEventListener('click',async e=>{
@@ -6087,8 +6143,12 @@ function dateCard(day,view,shifts,weekday,focus){
 }
 $('appContent').addEventListener('change',e=>{
  const id=e.target.id,value=e.target.value;
- if(!['wfStaffingBranch','wfStaffingDate','wfStaffingView'].includes(id)||!wfCanReadFullCoverage())return;
- if(id==='wfStaffingBranch')app.coverageBranch=value;
+ if(!['wfStaffingBranch','wfStaffingDate','wfStaffingView','wfTrialAutoBranch'].includes(id)||!wfCanReadFullCoverage()||
+    id==='wfTrialAutoBranch'&&!wfTrialAutoBranchId())return;
+ if(id==='wfStaffingBranch'||id==='wfTrialAutoBranch'){
+  if(wfTrialAutoBranchId()&&app.coverageBranch!==value){app.autoSuggestions=null;wfAutoWork=null;}
+  app.coverageBranch=value;
+ }
  else if(wfAdminMode&&(id==='wfStaffingDate'||['day','week','month'].includes(value))){
   wfAdminStaffingPeriod={...wfStaffingPeriod(),[id==='wfStaffingDate'?'date':'view']:value};
  }else return;
@@ -9715,7 +9775,8 @@ render=function(){
   const keep=[...main.querySelectorAll('.panel')].filter(p=>{
    const title=p.querySelector('.section-title h2')?.textContent.trim();
    return titles.has(title)||(canViewLeaveBalance&&title==='假期額度')||
-    (app.mode==='demo'&&app.tab==='schedule'&&title==='可上班／不可上班時段');
+    (app.mode==='demo'&&app.tab==='schedule'&&
+     (title==='可上班／不可上班時段'||title==='自動排班建議（主管確認後才存草稿）'));
   });
   const trialRoster=app.mode==='demo'&&app.tab==='schedule'?wfTrialRosterSection(main):null;
   main.replaceChildren(...(trialRoster?[trialRoster,...keep]:keep));$('pageActions').innerHTML='';
