@@ -5453,12 +5453,40 @@ function wfBatchViewKey(){
  return [wfWorkspaceScope(),app.tab,app.scheduleView,app.date].join('|');
 }
 function wfCanBatchPublish(){
- return app.mode==='real'&&!!app.token&&app.tab==='schedule'&&wfCanEditSchedule();
+ return app.tab==='schedule'&&wfCanEditSchedule()&&
+  (app.mode==='real'?!!app.token:app.mode==='demo'&&wfAdminMode);
+}
+function wfBatchPublishButton(){
+ return wfCanBatchPublish()?'<button type="button" class="btn" data-extra="batchPublishDrafts" '+
+  (wfBatchDrafts().length?'':'disabled')+'>批次發布草稿</button>':'';
 }
 function wfBatchDrafts(){
  if(!wfCanBatchPublish())return [];
  return calendarRows().filter(s=>s.tenant_id===app.tenantId&&s.status==='draft'&&
   /^[a-f0-9-]{36}$/i.test(s.id)&&/^[0-9TZtz:.+\-]+$/.test(s.updated_at||'')&&Number.isFinite(Date.parse(s.updated_at)));
+}
+// Validate the whole selected set against one current browser-local trial snapshot.
+function wfApplyTrialBatchDrafts(data,reviewed,now){
+ const tenant=data.tenant?.id,ids=new Set(reviewed.map(row=>row.id));
+ if(tenant!==DEMO_ID||!ids.size||ids.size!==reviewed.length||ids.size>WF_BATCH_DRAFT_LIMIT)
+  throw Error('無法確認這次勾選的試用草稿');
+ const pending=reviewed.map(row=>{
+  const matches=(data.shifts||[]).filter(s=>s.id===row.id&&s.tenant_id===tenant);
+  if(matches.length!==1)throw Error('選取的草稿已更新，請重新檢視後發布');
+  const shift=matches[0];
+  if(['member_id','branch_id','starts_at','ends_at'].some(key=>row[key]!==shift[key]))
+   throw Error('選取的草稿已更新，請重新檢視後發布');
+  const change={status:'published',expected_status:'draft',expected_updated_at:row.updated_at};
+  wfTrialAdminShiftTransition(data,shift,change);
+  wfValidateTrialShift(data.shifts,{...shift,status:change.status});
+  return shift;
+ });
+ // Nothing changes before every selected draft passes the ordinary single-draft guards.
+ for(const shift of pending){
+  shift.status='published';shift.updated_at=now;
+  if(shift.trial_template)wfTrialClearMismatchedShiftTemplate(shift);
+ }
+ return {published:ids,unconfirmed:[]};
 }
 async function wfPublishSelectedDrafts(reviewed,expectedView){
  if(wfBatchDraftBusy||app.busy)throw Error('已有排班操作進行中');
@@ -5470,12 +5498,17 @@ async function wfPublishSelectedDrafts(reviewed,expectedView){
  if(reviewed.some(s=>!byId.has(s.id)||byId.get(s.id)!==s.updated_at))
   throw Error('選取的草稿已更新，請重新檢視後發布');
  const tenant=app.tenantId, token=app.token;
- const where=new URLSearchParams({
-  tenant_id:'eq.'+tenant,status:'eq.draft',select:'id,tenant_id,status',
-  or:'('+reviewed.map(s=>'and(id.eq.'+s.id+',updated_at.eq.'+s.updated_at+')').join(',')+')'
- });
  wfBatchDraftBusy=true;
  try{
+  if(app.mode==='demo'){
+   const trial=wfTrialRead(),result=wfApplyTrialBatchDrafts(trial,reviewed,new Date().toISOString());
+   wfTrialPersist(trial);
+   return result;
+  }
+  const where=new URLSearchParams({
+   tenant_id:'eq.'+tenant,status:'eq.draft',select:'id,tenant_id,status',
+   or:'('+reviewed.map(s=>'and(id.eq.'+s.id+',updated_at.eq.'+s.updated_at+')').join(',')+')'
+  });
   const response=await call('/rest/v1/wm_shifts?'+where.toString(),'PATCH',
    {status:'published',updated_at:new Date().toISOString()},token,false);
   if(wfBatchViewKey()!==expectedView)return null;
@@ -5497,8 +5530,9 @@ function wfOpenBatchPublishDrafts(){
   personLabel(s.member_id)+' · '+esc(branch(s.branch_id)?.name||'—')+'</span><span>'+
   esc(taiStamp(s.starts_at))+' ～ '+esc(taiStamp(s.ends_at))+'</span></label>').join('');
  openModal('審閱並批次發布草稿',
-  '<p>只發布目前檢視中勾選的班次，每次最多 '+WF_BATCH_DRAFT_LIMIT+' 筆。發布後員工可看到班表；未確認的班次不會算成發布成功。</p>'+
-  '<div id="wfBatchDraftList">'+slots+'</div>'+
+  '<p>只發布目前檢視中勾選的班次，每次最多 '+WF_BATCH_DRAFT_LIMIT+' 筆。未勾選的班次維持草稿；發布後員工才看得到。'+
+  (app.mode==='demo'?'本次操作僅影響此瀏覽器的試用班表。':'未確認的班次不會算成發布成功。')+'</p>'+
+  '<div id="wfBatchDraftList"'+(app.mode==='demo'?' class="wf-trial-batch-list"':'')+'>'+slots+'</div>'+
   '<div class="modal-actions"><span id="wfBatchDraftCount" aria-live="polite">已選 0 筆</span>'+
   '<button class="btn primary" type="button" id="wfBatchDraftSubmit" disabled>確認發布選取班次</button></div>');
  const list=$('wfBatchDraftList'),submit=$('wfBatchDraftSubmit'),count=$('wfBatchDraftCount');
@@ -5515,7 +5549,8 @@ function wfOpenBatchPublishDrafts(){
   if(submit.disabled||wfBatchDraftBusy)return;
   const ids=selections();
   const reviewed=candidates.filter(s=>ids.has(s.id)).map(s=>({id:s.id,updated_at:s.updated_at,
-   name:person(s.member_id)?.display_name||'未知員工',starts_at:s.starts_at}));
+   name:person(s.member_id)?.display_name||'未知員工',member_id:s.member_id,branch_id:s.branch_id,
+   starts_at:s.starts_at,ends_at:s.ends_at}));
   setControls(true);
   try{
    let result,writeError;
@@ -6027,7 +6062,7 @@ schedule=function(){
   '<div class="toolbar">'+buttons+'<button class="btn" data-extra="exportSchedule">匯出 CSV</button>'+
   '<button class="btn" data-extra="exportScheduleXlsx">匯出 Excel (.xlsx)</button>'+
   '<button class="btn" data-extra="printSchedule">列印</button>'+
-  (wfCanBatchPublish()?'<button class="btn" data-extra="batchPublishDrafts" '+(wfBatchDrafts().length?'':'disabled')+'>批次發布草稿</button>':'')+
+  (app.mode==='real'?wfBatchPublishButton():'')+
   '</div><p class="muted">'+(app.mode==='demo'?'列印與匯出僅使用試用版紀錄，不是完整歷史。':
    '列印與匯出按班次開始的台灣日期取得當前日／週／月；跨夜保留完整時段。員工只匯出本人已發布班次，管理角色依可見權限含草稿。')+'</p>'));
  if(wfCanReadFullCoverage())main.insertAdjacentHTML('beforeend',wfStaffingPanel());
@@ -9543,7 +9578,8 @@ function wfTrialRosterSection(main){
  const scope=wfWorkspaceScope(),section=document.createElement('details');
  section.className='wf-org-settings';section.dataset.wfTrialRoster='';
  section.innerHTML='<summary>試用排班發布</summary><p class="muted">草稿只給管理者看。發布後員工才會在自己的班表看到；取消會移除可見班次並保留原紀錄。本區不修改正式班表。</p>'+
-  '<button type="button" class="btn primary" data-action="newShift">＋ 新增班次草稿</button>';
+  '<div class="flex"><button type="button" class="btn primary" data-action="newShift">＋ 新增班次草稿</button>'+
+  wfBatchPublishButton()+'</div>';
  section.open=wfTrialRosterDisclosure?.scope===scope&&wfTrialRosterDisclosure.open===true;
  section.querySelector('summary').addEventListener('click',()=>{wfTrialRosterDisclosure={scope,open:!section.open};});
  section.addEventListener('toggle',()=>{if(section.isConnected)wfTrialRosterDisclosure={scope,open:section.open};});

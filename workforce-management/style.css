@@ -682,3 +682,12 @@ main:has(.wf-manage-panel) .page-head{display:none}
 .wf-trial-branch-support-list li{border:1px solid #e3dbe9;border-radius:8px;padding:10px 12px;overflow-wrap:anywhere}
 .wf-trial-branch-support-list li>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .wf-trial-branch-support-list li>p{margin:6px 0 0}
+
+/* The browser-local review keeps the employee and branch together on a phone. */
+.wf-trial-batch-list .bar-row{gap:12px;cursor:pointer}
+.wf-trial-batch-list .bar-row:focus-within{outline:2px solid #72429c;outline-offset:2px;border-radius:4px}
+.wf-trial-batch-list .bar-row>span:last-child{font-variant-numeric:tabular-nums;color:#596476}
+@media(max-width:560px){
+ .wf-trial-batch-list .bar-row{display:grid;gap:4px}
+ .wf-trial-batch-list .bar-row>span:last-child{padding-inline-start:23px;font-size:.875rem}
+}

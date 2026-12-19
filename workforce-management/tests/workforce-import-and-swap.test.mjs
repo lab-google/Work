@@ -1098,3 +1098,58 @@ test('demo shift exchange rejects only real overlap for either owner and recheck
  assert.match(app,/if\(wfTrialSwapConflicts\(d.shifts,a,b\)\)throw/);
  assert.match(app,/canExchange:\(source,target\)=>!wfTrialSwapConflicts/);
 });
+
+function trialBatchFixture({admin=true}={}){
+ const index=anchor=>app.indexOf(anchor);
+ const guards=app.slice(index('function wfShiftInterval('),index('// Mirror the recent same-kind punch guard'));
+ const templates=app.slice(index('function wfShiftTemplateWallRange('),index('function wfTrialShiftTemplateLabel('));
+ const code=app.slice(index('const WF_BATCH_DRAFT_LIMIT='),index('function wfOpenBatchPublishDrafts('));
+ const state={mode:'demo',tenantId:publishTenant,tab:'schedule',scheduleView:'week',date:'2026-12-04'};
+ const shifts=[1,2,3].map(n=>({id:draftId(n),tenant_id:publishTenant,status:'draft',updated_at:draftAt,
+  member_id:'demo-member-'+n,branch_id:'home',starts_at:'2026-12-04T09:00:00+08:00',ends_at:'2026-12-04T10:00:00+08:00'}));
+ const snapshot={tenant:{id:publishTenant},shifts,members:shifts.map(s=>({id:s.member_id,tenant_id:publishTenant,
+  status:'active',branch_id:'home'})),branches:[{id:'home',tenant_id:publishTenant}],notifications:[{id:'already-there'}]};
+ let persisted=0,network=0;
+ const view=new Function('app','wfAdminMode','DEMO_ID','wfCanEditSchedule','wfWorkspaceScope','calendarRows',
+  'wfTrialRead','wfTrialPersist','call',guards+templates+code+';return {wfBatchViewKey,wfPublishSelectedDrafts,wfBatchDrafts};')(
+  state,admin,publishTenant,()=>true,()=>state.tenantId,()=>shifts,
+  ()=>structuredClone(snapshot),data=>{persisted++;Object.assign(snapshot,data);},
+  async()=>{network++;throw Error('no network in trial');}
+ );
+ return {state,snapshot,shifts,view,counts:()=>[persisted,network],
+  run:(reviewed,key=view.wfBatchViewKey())=>view.wfPublishSelectedDrafts(reviewed,key)};
+}
+test('trial batch: publish only explicitly reviewed drafts, no notification or network',async()=>{
+ const f=trialBatchFixture();
+ assert.equal(f.view.wfBatchDrafts().length,3);
+ const result=await f.run(f.shifts.slice(0,2));
+ assert.deepEqual([...result.published],[draftId(1),draftId(2)]);
+ assert.deepEqual(f.snapshot.shifts.map(s=>s.status),['published','published','draft']);
+ assert.deepEqual(f.snapshot.notifications,[{id:'already-there'}]);
+ assert.deepEqual(f.counts(),[1,0]);
+});
+test('trial batch: one invalid member or changed branch aborts every selection',async()=>{
+ for(const mutate of [
+  f=>{f.snapshot.members[1].status='inactive';},
+  f=>{f.snapshot.shifts=[f.shifts[0],{...f.shifts[1],branch_id:'other'},f.shifts[2]];},
+  f=>{f.snapshot.shifts=[f.shifts[0],{...f.shifts[1],status:'cancelled'},f.shifts[2]];},
+  f=>{f.snapshot.shifts=[f.shifts[0],{...f.shifts[1],starts_at:'2026-12-04T09:01:00+08:00'},f.shifts[2]];}
+ ]){
+  const f=trialBatchFixture();
+  mutate(f);
+  await assert.rejects(f.run(f.shifts.slice(0,2)),/在職|草稿已更新|班次已變更/);
+  assert.equal(f.snapshot.shifts[0].status,'draft');
+  assert.deepEqual(f.counts(),[0,0]);
+ }
+});
+test('trial batch: non-admin, stale week, duplicate and empty selection cannot publish',async()=>{
+ const employee=trialBatchFixture({admin:false});
+ assert.equal(employee.view.wfBatchDrafts().length,0);
+ await assert.rejects(employee.run(employee.shifts.slice(0,2)),/範圍已變更/);
+ assert.deepEqual(employee.counts(),[0,0]);
+ const f=trialBatchFixture(),old=f.view.wfBatchViewKey();
+ f.state.date='2026-12-11';
+ await assert.rejects(f.run(f.shifts.slice(0,2),old),/範圍已變更/);
+ for(const rows of [[],[f.shifts[0],f.shifts[0]]])await assert.rejects(f.run(rows),/1 至 20/);
+ assert.deepEqual(f.counts(),[0,0]);
+});
