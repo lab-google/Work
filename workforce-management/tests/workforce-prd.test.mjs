@@ -1439,3 +1439,37 @@ test('trial correction preserves the source shift location and expected time, ne
  assert.match(src,/trial_anomaly_origin:ignoredOrigin/);
  assert.match(src,/\.\.\.\(origin\?\{trial_anomaly_origin:origin\}:\{\}\)/);
 });
+
+test('employee trial report opens only own exact published intervals and refuses stale day or workspace',()=>{
+ const a=src.indexOf('function wfTrialReportPlanSlots('),b=src.indexOf('function wfTrialOpenReportPlan(',a);
+ assert.ok(a>0&&b>a);
+ const day='2026-12-12',tenant_id='T',member={id:'M',tenant_id,status:'active'},peer={id:'N',tenant_id,status:'active'};
+ const base={id:'P',member_id:member.id,tenant_id,status:'published',branch_id:'B',
+  starts_at:'2026-12-12T22:10:00+08:00',ends_at:'2026-12-13T02:10:00+08:00',notes:'never shown'};
+ const app={tab:'reports',tenantId:tenant_id,busy:false};
+ let actor=member, data={tenant:{id:tenant_id},branches:[{id:'B',name:'信義分店',tenant_id}],shifts:[]},detail=null;
+ let inputs={mode:'compare',from:day,to:day},ownTrial=true;
+ const {slots,read}=new Function('app','wfSharedWeekFromDate','taiDay','wfTrialEmployee',
+  'wfIsEmployeeTrial','wfCurrentAttendanceDetail','wfReportDetailCriteria','wfTrialRead','wfTrialActor',src.slice(a,b)+
+  ';return {slots:wfTrialReportPlanSlots,read:wfTrialReadReportPlan};')(
+  app,d=>d===day?'2026-12-07':null,
+  t=>new Date(Date.parse(t)+8*3600000).toISOString().slice(0,10),
+  ()=>actor,()=>ownTrial,()=>detail,()=>inputs,()=>data,()=>actor
+ );
+ const foreign={...base,id:'F',member_id:peer.id},wrongTenant={...base,id:'T',tenant_id:'X'};
+ const draft={...base,id:'D',status:'draft'},cancelled={...base,id:'C',status:'cancelled'};
+ const previous={...base,id:'PREV',starts_at:'2026-12-11T22:10:00+08:00',ends_at:'2026-12-12T02:10:00+08:00'};
+ data.shifts=[base,foreign,wrongTenant,draft,cancelled,previous];
+ const exact=slots(data,member,day);
+ assert.deepEqual(exact,[{id:base.id,branch:base.branch_id,site:'信義分店',start:base.starts_at,end:base.ends_at}]);
+ assert.deepEqual(slots(data,member,'2026-12-13'),[]);
+ detail={mode:'compare',criteriaKey:JSON.stringify(inputs),trialReportPlan:{member:member.id,days:{[day]:exact}}};
+ assert.deepEqual(read(day),exact);
+ actor=peer;assert.equal(read(day),null);actor=member;
+ ownTrial=false;assert.equal(read(day),null);ownTrial=true;
+ app.tenantId='X';assert.equal(read(day),null);app.tenantId=tenant_id;
+ inputs={...inputs,from:'2026-12-11'};assert.equal(read(day),null);
+ inputs={...inputs,from:day};app.tab='schedule';assert.equal(read(day),null);app.tab='reports';
+ data.shifts=[{...base,status:'cancelled'},foreign,wrongTenant];assert.equal(read(day),null);
+ data.shifts=[{...base,ends_at:'2026-12-13T02:40:00+08:00'}];assert.equal(read(day),null);
+});

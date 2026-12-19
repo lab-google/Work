@@ -6573,7 +6573,7 @@ function wfCurrentAttendanceDetail(){
 function wfInvalidateAttendanceDetail(message,mode){
  const generation=++wfAttendanceDetailGeneration,detail=app.attendanceDetail;
  // Keep the last completed filter choices, not its personal data or downloadable snapshot.
- if(detail)app.attendanceDetail={...detail,rows:[],eventCount:0};
+ if(detail){const {trialReportPlan:discarded,...filters}=detail;app.attendanceDetail={...filters,rows:[],eventCount:0};}
  if(message){
   $('appContent')?.querySelectorAll('[data-extra="exportAttendanceDetail"],[data-extra="exportAttendanceXlsx"]')
    .forEach(button=>{button.disabled=true;});
@@ -7029,10 +7029,59 @@ async function wfRunAttendanceQuery(weekly=null){
  assertScope();assertCriteria();
  if(weekly)return {people,entries,rows};
  // Padded punches still pair across midnight; the displayed count is only the selected dates.
+ const trialMember=compare&&wfIsEmployeeTrial()?wfTrialActor(previewData):null;
+ const trialReportPlan=trialMember?{member:trialMember.id,days:Object.fromEntries(rows.map(row=>[
+  row.day,wfTrialReportPlanSlots({...previewData,shifts:published},trialMember,row.day)
+ ]).filter(([,slots])=>slots.length))}:null;
  app.attendanceDetail={...criteria,scope,criteriaKey,rows,eventCount:isLeave?entries.length:entries.filter(inRawRange).length,generation,
-  ...(isRaw?{rawRole,rawSnapshot:previewData}:{})};
+  ...(isRaw?{rawRole,rawSnapshot:previewData}:{}),...(trialReportPlan?{trialReportPlan}:{})};
  app.attendanceDetailDraft=null;
  render();
+}
+// Employee-trial drill-down: the report groups by Taipei start date, not the day the shift ends.
+function wfTrialReportPlanSlots(data,member,day){
+ const tenant=data?.tenant?.id;
+ if(!tenant||member?.status!=='active'||member.tenant_id!==tenant||!member.id||!wfSharedWeekFromDate(day))return [];
+ const sites=new Map((data.branches||[]).filter(x=>x.tenant_id===tenant).map(x=>[x.id,x.name]));
+ return (data.shifts||[]).filter(s=>s.tenant_id===tenant&&s.member_id===member.id&&s.status==='published'&&
+  Number.isFinite(Date.parse(s.starts_at))&&Date.parse(s.ends_at)>Date.parse(s.starts_at)&&taiDay(s.starts_at)===day)
+  .map(s=>({id:s.id,branch:s.branch_id,site:sites.get(s.branch_id)||'門市未確認',start:s.starts_at,end:s.ends_at}))
+  .sort((a,b)=>Date.parse(a.start)-Date.parse(b.start)||String(a.id).localeCompare(String(b.id)));
+}
+function wfTrialReportPlanPanel(detail){
+ const plan=detail?.trialReportPlan;
+ if(!plan||!Object.keys(plan.days).length||plan.member!==wfTrialEmployee()?.id)return '';
+ return '<div class="notice" data-wf-trial-report-plan><p>核對本人已發布班次（唯讀）</p><p>按台灣班次起日選擇；跨夜班仍顯示完整結束日期。</p>'+
+  '<div class="flex">'+Object.keys(plan.days).map(day=>'<button type="button" class="btn small" data-wf-trial-report-plan-day="'+esc(day)+'">查看 '+esc(day)+' 班次</button>').join('')+'</div></div>';
+}
+function wfTrialReadReportPlan(day){
+ if(!wfIsEmployeeTrial()||app.tab!=='reports'||app.busy||!wfSharedWeekFromDate(day))return null;
+ const detail=wfCurrentAttendanceDetail(),report=detail?.trialReportPlan,own=wfTrialEmployee();
+ if(detail?.mode!=='compare'||!own||report?.member!==own.id||!report.days||!Object.hasOwn(report.days,day)||
+    JSON.stringify(wfReportDetailCriteria())!==detail.criteriaKey)return null;
+ const current=wfTrialRead(),member=wfTrialActor(current),slots=wfTrialReportPlanSlots(current,member,day);
+ if(current.tenant?.id!==app.tenantId||member?.id!==own.id||!slots.length||JSON.stringify(slots)!==JSON.stringify(report.days[day]))return null;
+ return slots;
+}
+function wfTrialOpenReportPlan(day,jump=false){
+ const slots=wfTrialReadReportPlan(day);
+ if(!slots){
+  if(jump)closeModal();
+  const message='班表或報表條件已變更，請重新查詢出勤明細。';
+  wfInvalidateAttendanceDetail(message,'compare');
+  $('appContent').querySelector('[data-extra="runAttendanceDetail"]')?.focus({preventScroll:true});
+  banner(message,true);return;
+ }
+ if(jump){
+  closeModal();wfSelectEmployeeSchedule('mine');app.date=day;setTab('schedule');
+  wfFocusEmployeeScheduleTab('mine');void reload(true);return;
+ }
+ const fields=[['branch','門市'],['start','台灣開始時間'],['end','台灣結束時間']];
+ const rows=slots.map(s=>[esc(s.site),esc(taiStamp(s.start)),esc(taiStamp(s.end))]);
+ openModal(day+'｜本人已發布班次',
+  '<p class="muted">這是工作排定，不是實際打卡或補卡紀錄。</p>'+wfResponsiveRecordTable('本人已發布班次',fields,rows)+
+  '<div class="modal-actions"><button type="button" class="btn" data-action="closeModal">回到出勤明細</button>'+
+  '<button type="button" class="btn primary" data-wf-trial-report-plan-jump="'+esc(day)+'">開啟該週我的班表</button></div>');
 }
 function wfTrialBreakReviewPreview(rows){
  const fields=[['name','員工'],['date','台灣班次起日'],['plan','班型預排休息'],['actual','打卡配對休息'],['status','核對提示']];
@@ -7086,7 +7135,7 @@ reports=function(){
   panel('出勤明細',dates+
   '<p class="muted" id="detailResultStatus" role="status">'+
    esc(d?countLabel:'請先查詢目前篩選條件，再查看或下載明細。')+'</p>'+
-  '<div id="detailResultRows">'+wfDetailPreviewTable(d?.mode??saved?.mode,rows)+'</div>'+
+  '<div id="detailResultRows">'+wfDetailPreviewTable(d?.mode??saved?.mode,rows)+(compare&&wfIsEmployeeTrial()?wfTrialReportPlanPanel(d):'')+'</div>'+
   '<p class="muted">'+(isRaw?'分店／部門依員工歸屬篩選，不表示打卡地點。正式員工僅可查詢與下載本人資料。':
    '跨日班依實際上班打卡日期歸類；跨店打卡的分店須另與班表核對。員工只能下載自己的資料。')+'</p>')+
   (d&&compare&&app.mode==='demo'?wfTrialBreakReviewPreview(rows):''));
@@ -9995,6 +10044,10 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('click',e=>{
  if(!wfIsEmployeeTrial())return;
+ const openPlan=e.target.closest('#appContent [data-wf-trial-report-plan-day]');
+ if(openPlan){wfTrialOpenReportPlan(openPlan.dataset.wfTrialReportPlanDay);return;}
+ const jumpPlan=e.target.closest('#overlay [data-wf-trial-report-plan-jump]');
+ if(jumpPlan){wfTrialOpenReportPlan(jumpPlan.dataset.wfTrialReportPlanJump,true);return;}
  const cover=e.target.closest('[data-wf-new-cover],[data-wf-cover-respond]');
  if(cover&&app.tab==='schedule'&&cover.closest('#appContent')){
   if(cover.hasAttribute('data-wf-new-cover')){try{wfShowTrialCover();}catch(error){banner(error.message,true);}}
