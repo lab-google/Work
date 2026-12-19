@@ -593,3 +593,21 @@ test('employee trial shows the existing personal ledger including carry, approve
  assert.deepEqual(table([]).rows,[]);
  assert.match(source,/const balances=app\.data\.leaveBalances\?\.\[id\]\|\|\[\];[\s\S]{1,440}wfTrialOwnLeaveBalanceTable\(balances\)/);
 });
+
+test('trial decision notices resolve the same employee and tenant request only when id, state and period agree',()=>{
+ const a=source.indexOf('function wfTrialNoticeRequest('),b=source.indexOf('function wfOpenTrialDecisionNotice(',a);
+ const match=new Function(source.slice(a,b)+';return wfTrialNoticeRequest')();
+ const r={id:'R1',tenant_id:'T',member_id:'A',kind:'overtime',status:'approved',
+  starts_at:'2026-12-21T23:00:00+08:00',ends_at:'2026-12-22T01:00:00+08:00'};
+ const db={tenant:{id:'T'},requests:[{...r,id:'R2'},r]};
+ const a1={id:'A',tenant_id:'T',status:'active'},n={tenant_id:'T',recipient_member_id:'A',request_id:'R1',request_decision:'approved'};
+ assert.equal(match(db,a1,n),r);
+ assert.equal(match(db,a1,{...n,request_id:'R2'}),db.requests[0]);
+ for(const altered of [{request_id:undefined},{request_decision:'rejected'},{recipient_member_id:'B'},{tenant_id:'U'}])
+  assert.equal(match(db,a1,{...n,...altered}),null);
+ for(const altered of [{id:'B'},{status:'inactive'},{tenant_id:'U'}])
+  assert.equal(match(db,{...a1,...altered},n),null);
+ for(const changed of [{member_id:'B'},{tenant_id:'U'},{status:'pending'},{ends_at:r.starts_at},{kind:'swap'}])
+  assert.equal(match({...db,requests:[{...r,...changed}]},a1,n),null);
+ assert.equal(match({...db,requests:[r,{...r}]},a1,n),null);
+});

@@ -571,7 +571,7 @@ async function demo(action='snapshot',data={}){
    r.status=data.approved===true?'approved':'rejected';r.decided_at=now;r.decided_by=wfIsEmployeeTrial()?actor.id:null;r.decision_note=data.approved===true?'雙方同意，班表已交換':'主管未核准換班';
    for(const id of [r.member_id,r.target_member_id])add('notifications',{recipient_member_id:id,title:'換班審核結果',body:r.decision_note,created_at:now,read_at:null});break;
   }
-  case 'decide':{const request=find('requests',data.id),actor=wfTrialActor(d);if(request.kind==='swap'||request.status!=='pending'||!['approved','rejected'].includes(data.status)||wfIsEmployeeTrial()&&!wfTrialCanReview(d,request,actor))throw Error('沒有審核權限或申請已處理');if(wfIsEmployeeTrial()&&data.status==='approved'&&request.kind==='leave')wfTrialCheckLeaveQuota(d,find('members',request.member_id),request,true);Object.assign(request,{status:data.status,decision_note:data.note,decided_at:now,decided_by:wfIsEmployeeTrial()?actor.id:null});add('notifications',{recipient_member_id:request.member_id,title:'申請審核結果',body:kind(request.kind)+'申請'+(data.status==='approved'?'已核准':'已駁回')+(data.note?'：'+data.note:''),created_at:now,read_at:null});break;}
+  case 'decide':{const request=find('requests',data.id),actor=wfTrialActor(d);if(request.kind==='swap'||request.status!=='pending'||!['approved','rejected'].includes(data.status)||wfIsEmployeeTrial()&&!wfTrialCanReview(d,request,actor))throw Error('沒有審核權限或申請已處理');if(wfIsEmployeeTrial()&&data.status==='approved'&&request.kind==='leave')wfTrialCheckLeaveQuota(d,find('members',request.member_id),request,true);Object.assign(request,{status:data.status,decision_note:data.note,decided_at:now,decided_by:wfIsEmployeeTrial()?actor.id:null});add('notifications',{recipient_member_id:request.member_id,request_id:request.id,request_decision:request.status,title:'申請審核結果',body:kind(request.kind)+'申請'+(data.status==='approved'?'已核准':'已駁回')+(data.note?'：'+data.note:''),created_at:now,read_at:null});break;}
  case 'withdraw':{const request=find('requests',data.id);if(request.status!=='pending'||wfIsEmployeeTrial()&&request.member_id!==wfTrialActor(d)?.id)throw Error('只能撤回本人待審申請');request.status='withdrawn';break;}
  case 'notify_read':{const note=find('notifications',data.id);if(wfIsEmployeeTrial()&&note.recipient_member_id!==wfTrialActor(d)?.id)throw Error('只能讀取本人通知');note.read_at=now;break;}
  default:throw Error('此操作僅在正式員工入口提供，試用企業設定不會送出真實請求。');
@@ -1515,7 +1515,12 @@ function openModal(title,body){
  $('overlay').hidden=false;$('overlay').innerHTML='<div class="modal" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="modal-head"><h2>'+esc(title)+'</h2><button type="button" class="icon-btn" data-action="closeModal" aria-label="關閉">×</button></div>'+body+'</div>';
  $('overlay').querySelector('input,select,textarea')?.focus();
 }
-function closeModal(){wfDisposeLocationMap();$('overlay').hidden=true;$('overlay').innerHTML='';}
+const wfModalOpener=new WeakMap();
+function closeModal(){
+ const overlay=$('overlay'),opener=wfModalOpener.get(overlay.firstElementChild);
+ wfDisposeLocationMap();overlay.hidden=true;overlay.innerHTML='';
+ if(opener?.isConnected)opener.focus({preventScroll:true});
+}
 function formFields(items){return items.map(i=>'<div class="field '+(i.wide?'wide':'')+'"><label for="'+esc(i.name)+'">'+esc(i.label)+'</label>'+i.html+'</div>').join('');}
 function modalForm(name,fields,submit='儲存'){return '<form data-form="'+name+'"><div class="form-grid">'+formFields(fields)+'</div><div class="modal-actions"><button type="button" class="btn" data-action="closeModal">取消</button><button type="submit" class="btn primary">'+esc(submit)+'</button></div></form>';}
 function input(name,type='text',value='',extras=''){return '<input id="'+name+'" name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extras+(name==='notes'?'':' required')+'>';}
@@ -2375,6 +2380,39 @@ async function wfMarkInboxRead(id){
  }catch(error){if(scopeCurrent())banner(error.message,true);}
  finally{if(wfInboxMark===pending){wfInboxMark=null;if(key===wfInboxScope()&&app.data===data)render();}}
 }
+// Trial decision notices may reference only the current employee's matching decided request.
+function wfTrialNoticeRequest(data,member,notice){
+ const tenant=data?.tenant?.id,id=member?.id;
+ if(!tenant||!id||member.tenant_id!==tenant||member.status!=='active'||
+    notice?.tenant_id!==tenant||notice.recipient_member_id!==id||
+    typeof notice.request_id!=='string'||!notice.request_id||
+    !['approved','rejected'].includes(notice.request_decision))return null;
+ const rows=(data.requests||[]).filter(r=>r.id===notice.request_id&&r.tenant_id===tenant&&r.member_id===id);
+ if(rows.length!==1)return null;
+ const [row]=rows;
+ if(!['leave','overtime','correction'].includes(row.kind)||row.status!==notice.request_decision||
+    !(Date.parse(row.starts_at)<Date.parse(row.ends_at)))return null;
+ return row;
+}
+function wfOpenTrialDecisionNotice(opener){
+ if(!wfIsEmployeeTrial()||app.tab!=='inbox'||!opener.isConnected)return;
+ const notice=wfInboxRows().find(n=>n.id===opener.dataset.id);
+ const row=wfTrialNoticeRequest(app.data,wfTrialActor(app.data),notice);
+ if(!row)throw Error('找不到本人的原申請，請重新確認通知。');
+ openModal('原申請明細',
+  '<div class="notice"><p><strong>'+esc(wfRequestTypeLabel(row))+'</strong> '+status(row.status)+'</p>'+
+  '<p class="muted">申請時間（台灣）</p>'+wfRequestPeriodCell(row)+
+  '<p><strong>申請說明</strong></p>'+wfTrialApplicantReason(row)+'</div>'+
+  '<div class="modal-actions"><button type="button" class="btn" data-action="closeModal">關閉</button></div>');
+ const dialog=$('overlay').firstElementChild,close=dialog.querySelectorAll('[data-action="closeModal"]');
+ wfModalOpener.set(dialog,opener);close[0].focus();
+ dialog.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){e.preventDefault();closeModal();}
+  if(e.key==='Tab'&&(e.shiftKey&&e.target===close[0]||!e.shiftKey&&e.target===close[1])){
+   e.preventDefault();close[e.shiftKey?1:0].focus();
+  }
+ });
+}
 function showInbox(){
  heading();
  const sel=getSelected(),page=wfUnreadPage(),visible=wfInboxRows();
@@ -2382,12 +2420,16 @@ function showInbox(){
   '<button type="button" class="btn small" data-extra="inboxRecent" aria-pressed="'+!page+'">最近通知</button>'+
   '<button type="button" class="btn small" data-extra="inboxUnread" aria-pressed="'+Boolean(page)+'">查詢未讀</button></div>'+
   '<p class="muted">'+(page?'按時間由新到舊查詢本人的所有未讀通知。':'顯示最近 200 筆；較早的未讀通知可用「查詢未讀」查看。')+'</p>':'';
- const rows=visible.map(n=>[
-  esc(n.title),esc(n.body||''),taiStamp(n.created_at),
-  n.read_at?'<span class="chip active">已讀</span>':'<span class="chip pending">未讀</span>',
-  n.read_at?'':'<button type="button" class="btn small" data-action="readNotice" data-id="'+esc(n.id)+'" '+
-   (wfInboxMark?.key===wfInboxScope()?'disabled':'')+'>標記已讀</button>'
- ]);
+ const trialActor=wfIsEmployeeTrial()?wfTrialActor(app.data):null;
+ const rows=visible.map(n=>{
+  const request=trialActor?wfTrialNoticeRequest(app.data,trialActor,n):null;
+  const open=request?'<button type="button" class="btn small" data-action="trialNoticeRequest" data-id="'+esc(n.id)+'">查看原申請</button>':'';
+  const mark=n.read_at?'':'<button type="button" class="btn small" data-action="readNotice" data-id="'+esc(n.id)+'" '+
+   (wfInboxMark?.key===wfInboxScope()?'disabled':'')+'>標記已讀</button>';
+  return [esc(n.title),esc(n.body||'')+(request?wfRequestPeriodCell(request):''),taiStamp(n.created_at),
+   n.read_at?'<span class="chip active">已讀</span>':'<span class="chip pending">未讀</span>',
+   open?'<div class="flex">'+open+mark+'</div>':mark];
+ });
  const content=page&&!page.rows?'<p role="status" class="notice">'+esc(page.error?wfUserError(page.error):'正在查詢未讀通知…')+'</p>'+
   (page.error?'<button type="button" class="btn small" data-extra="inboxRetry">重試這一頁</button>':''):
   wfResponsiveRecordTable('站內通知',[['title','通知'],['body','內容'],['created','產生時間'],['status','狀態'],['actions','操作']],rows);
@@ -3269,6 +3311,7 @@ document.addEventListener('click',async e=>{
   else if(a==='monthAdjustmentExport')await wfExportPeriodAdjustments();
   else if(a==='inviteMember')await showInvite(b.dataset.id);
   else if(a==='withdrawReq'){if(confirm('撤回後不得恢復，確定嗎？'))await action('withdraw',{id:b.dataset.id});}
+  else if(a==='trialNoticeRequest')wfOpenTrialDecisionNotice(b);
   else if(a==='readNotice')await wfMarkInboxRead(b.dataset.id);
   else if(a==='inboxRecent'){wfUnreadInbox=null;render();}
   else if(a==='inboxUnread')await wfLoadUnreadInbox();
