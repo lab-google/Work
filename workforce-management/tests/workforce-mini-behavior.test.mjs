@@ -611,3 +611,17 @@ test('trial decision notices resolve the same employee and tenant request only w
   assert.equal(match({...db,requests:[{...r,...changed}]},a1,n),null);
  assert.equal(match({...db,requests:[r,{...r}]},a1,n),null);
 });
+
+test('trial supervisor lists pending work separately from terminal history, ignoring unrelated or foreign records',()=>{
+ const a=source.indexOf('function wfTrialReviewLists('),b=source.indexOf('const wfTrialReviewViewNames',a);
+ const reviewer={id:'MANAGER'},mayReview=(data,r,actor)=>actor===reviewer&&r.reviewer_member_id===actor.id;
+ const list=new Function('wfTrialCanReview',source.slice(a,b)+';return wfTrialReviewLists')(mayReview);
+ const row=(id,status,extra={})=>({id,status,tenant_id:'T',reviewer_member_id:'MANAGER',...extra});
+ const records=[row('approved','approved'),row('pending','pending'),row('rejected','rejected'),row('withdrawn','withdrawn'),
+  row('other-company','pending',{tenant_id:'U'}),row('other-approver','pending',{reviewer_member_id:'other'}),row('bad','unknown')];
+ const data={tenant:{id:'T'},requests:records};
+ assert.deepEqual(list(data,reviewer),{pending:records.slice(1,2),processed:[records[0],...records.slice(2,4)]});
+ assert.deepEqual(list(data,{id:'OTHER'}),{pending:[],processed:[]});
+ records[1].status='approved';
+ assert.deepEqual(list(data,reviewer),{pending:[],processed:records.slice(0,4)});
+});
