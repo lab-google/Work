@@ -9436,6 +9436,16 @@ function wfTrialOwnBranchSupportPanel(data,member,day){
   '<p class="muted">支援期間（台灣）：'+esc(x.from)+' ～ '+esc(x.until||'未設定結束日')+'</p></li>').join('')+'</ul>':
   '<p role="status">目前沒有本人的跨店支援授權。</p>'));
 }
+// Render the current employee's existing period ledger; do not derive another balance here.
+function wfTrialOwnLeaveBalanceTable(rows){
+ const hours=n=>esc(new Intl.NumberFormat('zh-TW',{maximumFractionDigits:2}).format(n))+' 小時';
+ const fields=[['label','假別'],['period','適用期間'],['granted','核定時數'],['carry','結轉時數'],
+  ['approved','已核准'],['pending','待審占用'],['remaining','剩餘時數']];
+ return '<p class="muted">核准後，時數從「待審占用」移到「已核准」，不會再扣一次。時數最多顯示兩位小數。</p>'+
+  wfResponsiveRecordTable('我的假期額度',fields,rows.map(r=>[esc(r.label),
+   esc(r.yearly_basis==='anniversary'?'到職週年制':'曆年制')+'<br>'+esc(r.starts_on)+' ～ '+esc(dayAdd(r.ends_before,-1)),
+   hours(r.granted_hours),hours(r.carryover_hours),hours(r.approved_hours),hours(r.pending_hours),hours(r.remaining_hours)]));
+}
 function wfEmployeeTrialRender(){
  const me=wfTrialEmployee(),main=$('appContent');heading();
  if(!me){main.innerHTML=panel('沒有示範主管','<p>請切換企業試用版確認示範主管仍在職。</p>');return;}
@@ -9469,7 +9479,7 @@ function wfEmployeeTrialRender(){
   const balances=app.data.leaveBalances?.[id]||[];
   const history=wfTrialRequestHistory(ownRequests,app.requestFilter);
   main.innerHTML=panel('我的申請紀錄',wfHistoryKindButtons(history.selected,history.counts)+
-   wfResponsiveRecordTable('我的申請紀錄',wfTrialApplicantFields,requestRows(history.rows)))+panel('我的假期額度',table(['假別','核定時數','待審占用','剩餘時數'],balances.map(b=>tr([esc(b.label),esc(b.granted_hours)+' 小時',esc(b.pending_hours)+' 小時',esc(b.remaining_hours)+' 小時']))));
+   wfResponsiveRecordTable('我的申請紀錄',wfTrialApplicantFields,requestRows(history.rows)))+panel('我的假期額度',wfTrialOwnLeaveBalanceTable(balances));
  main.insertAdjacentHTML('beforeend',wfTrialSwapConsentPanel(id));
  }else if(app.tab==='approvals'){wfTrialReviewQueue();
  }else if(app.tab==='inbox'){

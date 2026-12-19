@@ -578,3 +578,18 @@ test('inbox uses one responsive record per scoped notice and does not add a seco
  assert.match(html,/data-field="status"/);assert.match(html,/data-field="actions"/);
  for(const text of ['已讀通知','未讀通知','已讀內容','未讀內容','t1','t2'])assert.ok(html.includes(text));
 });
+
+test('employee trial shows the existing personal ledger including carry, approved and inclusive period on responsive rows',()=>{
+ const a=source.indexOf('function wfTrialOwnLeaveBalanceTable('),b=source.indexOf('function wfEmployeeTrialRender(',a);
+ const render=new Function('esc','dayAdd','wfResponsiveRecordTable',source.slice(a,b)+';return wfTrialOwnLeaveBalanceTable')(
+  String,(day,n)=>new Date(Date.parse(day+'T12:00:00Z')+86400000*n).toISOString().slice(0,10),
+  (label,keys,rows)=>JSON.stringify({label,keys:keys.map(([key])=>key),rows}));
+ const r={label:'特別休假',yearly_basis:'anniversary',starts_on:'2025-03-01',ends_before:'2026-03-01',
+  granted_hours:4,carryover_hours:2.5,approved_hours:0,pending_hours:3,remaining_hours:3.5};
+ const table=rs=>JSON.parse(render(rs).split('</p>')[1]);
+ assert.deepEqual(table([r]).keys,['label','period','granted','carry','approved','pending','remaining']);
+ assert.deepEqual(table([r]).rows[0],['特別休假','到職週年制<br>2025-03-01 ～ 2026-02-28','4 小時','2.5 小時','0 小時','3 小時','3.5 小時']);
+ assert.deepEqual(table([{...r,approved_hours:3,pending_hours:0}]).rows[0].slice(4),['3 小時','0 小時','3.5 小時']);
+ assert.deepEqual(table([]).rows,[]);
+ assert.match(source,/const balances=app\.data\.leaveBalances\?\.\[id\]\|\|\[\];[\s\S]{1,440}wfTrialOwnLeaveBalanceTable\(balances\)/);
+});

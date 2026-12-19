@@ -668,6 +668,10 @@ main:has(.wf-manage-panel) .page-head{display:none}
  .wf-trial-request-table .wf-trial-request-row:hover td{background:transparent}
  .wf-trial-request-table .wf-trial-request-row td:first-child{grid-row:1;grid-column:1;font-weight:620}
  .wf-trial-request-table .wf-trial-request-row td[data-field="status"]{grid-row:1;grid-column:2;text-align:right}
+ .wf-trial-request-table .wf-trial-request-row:has([data-field="remaining"]){grid-template-columns:repeat(2,minmax(0,1fr))}
+ .wf-trial-request-table .wf-trial-request-row td[data-field="remaining"]{grid-row:1;grid-column:2;text-align:right;font-weight:650}
+ .wf-trial-request-table .wf-trial-request-row td:is([data-field="granted"],[data-field="approved"]){grid-column:1}
+ .wf-trial-request-table .wf-trial-request-row td:is([data-field="carry"],[data-field="pending"]){grid-column:2}
  .wf-trial-request-table .wf-trial-field-label{display:block;font-size:12px;color:#62566c;margin-bottom:2px}
  .wf-trial-request-table td[data-field="period"] time{font-variant-numeric:tabular-nums}
  .wf-trial-request-table td[data-field="actions"] .flex{display:flex;flex-wrap:wrap;gap:8px}
