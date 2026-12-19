@@ -770,3 +770,44 @@ test('trial HR filters assigned availability by staff and full Taipei day overla
  assert.deepEqual(filter(data,{day:'2026-12-21',member:'X'}),[]);
  assert.deepEqual(filter(data,{day:'2026-02-30',member:'A'}),[]);
 });
+
+test('trial availability: scoped manager decision, owner withdrawal, exact stale denial and original roster',()=>{
+ const i=source.indexOf('function wfTrialAvailabilityReviewer('),j=source.indexOf('function wfTrialAvailabilityPanel(',i);
+ const view=source.slice(i,j);
+ const {reviewer,snapshot,apply,label}=new Function('wfTrialReviewScope','status',view+
+  ';return {reviewer:wfTrialAvailabilityReviewer,snapshot:wfTrialAvailabilityDecisionSnapshot,apply:wfTrialApplyAvailabilityDecision,label:wfTrialAvailabilityStatus};')(
+ (d,m,kind,a)=>a.role==='manager'&&a.org_review_enabled!==false&&a.org_review_kinds.includes(kind)&&a.id!==m.id,String);
+ const worker={id:'A',role:'employee',status:'active',tenant_id:'demo',reports_to:'B'};
+ const boss={id:'B',role:'manager',status:'active',tenant_id:'demo',org_review_kinds:['availability']};
+ const other={...boss,id:'C'},foreign={...boss,tenant_id:'other'};
+ const base={id:'r1',tenant_id:'demo',member_id:'A',status:'pending',trial_availability_review:true,
+  starts_at:'2026-12-27T22:10:00+08:00',ends_at:'2026-12-28T02:10:00+08:00',available:false,note:'test'};
+ const legacy={...base,id:'r-old',status:'approved',trial_availability_review:undefined};
+ const scope={tenant:{id:'demo',is_demo:true},members:[worker,boss,other],shifts:[{id:'existing',status:'published'}],
+  availability:[{...base},legacy]};
+ const row=scope.availability[0],now='2026-12-19T10:00:00Z';
+ assert.equal(reviewer(scope,worker),boss);
+ assert.equal(snapshot(scope,worker,row,'approved'),null);
+ assert.equal(snapshot(scope,other,row,'approved'),null);
+ assert.equal(snapshot(scope,foreign,row,'approved'),null);
+ assert.equal(snapshot(scope,boss,{...row,tenant_id:'other'},'approved'),null);
+ assert.equal(snapshot(scope,{...boss,org_review_enabled:false},row,'withdrawn'),null);
+ assert.equal(snapshot(scope,boss,legacy,'approved'),null);
+ assert.match(label(legacy),/舊試用偏好/);
+ const pendingApproval=snapshot(scope,boss,row,'approved');
+ assert.ok(pendingApproval);
+ assert.throws(()=>apply(scope,boss,{id:row.id,decision:'rejected',snapshot:pendingApproval,note:'  '},now),/駁回原因/);
+ worker.reports_to='C';
+ assert.throws(()=>apply(scope,boss,{id:row.id,decision:'approved',snapshot:pendingApproval},now),/未變更資料/);
+ assert.equal(row.status,'pending');
+ worker.reports_to='B';
+ const own=snapshot(scope,worker,row,'withdrawn');
+ apply(scope,worker,{id:row.id,decision:'withdrawn',snapshot:own},now);
+ assert.throws(()=>apply(scope,boss,{id:row.id,decision:'approved',snapshot:pendingApproval},now),/未變更資料/);
+ assert.equal(row.status,'withdrawn');
+ assert.deepEqual(scope.shifts,[{id:'existing',status:'published'}]);
+ assert.equal(label(row),'withdrawn');
+ const reject={...base,id:'r2'};scope.availability.push(reject);
+ apply(scope,boss,{id:reject.id,decision:'rejected',snapshot:snapshot(scope,boss,reject,'rejected'),note:' test reason '},now);
+ assert.deepEqual([reject.status,reject.reviewed_by,reject.review_note],['rejected','B','test reason']);
+});
