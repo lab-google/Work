@@ -625,3 +625,34 @@ test('trial supervisor lists pending work separately from terminal history, igno
  records[1].status='approved';
  assert.deepEqual(list(data,reviewer),{pending:[],processed:records.slice(0,4)});
 });
+
+test('trial missing-punch correction binds an exact case and permits only one pending or approved request',()=>{
+ const a=source.indexOf('const wfMissingPunchTypes='),b=source.indexOf('function wfAttendanceCaseDates(',a);
+ const taiDay=s=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(s));
+ const {state,guard}=new Function('taiDay',source.slice(a,b)+';return {state:wfTrialMissingCorrectionState,guard:wfValidateTrialMissingCorrection}')(taiDay);
+ const member={id:'A',tenant_id:'T',status:'active'};
+ const row={id:'C1',tenant_id:'T',member_id:'A',status:'open',kind:'missing_in',expected_at:'2026-12-18T09:00:00+08:00'};
+ const r={kind:'correction',trial_anomaly_id:'C1',tenant_id:'T',member_id:'A',status:'pending'};
+ const data={tenant:{id:'T'},attendanceCases:[row],requests:[r]};
+ const payload={kind:'correction',trial_anomaly_id:'C1',trial_correction_type:'漏上班卡',
+  starts_at:'2026-12-17T23:59:00Z',ends_at:'2026-12-18T10:00:00Z'};
+ assert.equal(state(data,member,row),'pending');
+ assert.throws(()=>guard(data,member,payload,true),/待審補卡/);
+ assert.equal(state({...data,requests:[r,{...r,status:'approved'}]},member,row),'approved');
+ assert.throws(()=>guard({...data,requests:[{...r,status:'approved'}]},member,payload,true),/已核准/);
+ for(const changed of [{status:'rejected'},{status:'withdrawn'},{member_id:'B'},{tenant_id:'U'},{trial_anomaly_id:'C2'},{trial_anomaly_id:undefined}])
+  assert.doesNotThrow(()=>guard({...data,requests:[{...r,...changed}]},member,payload,true));
+ for(const changed of [{status:'resolved'},{kind:'late'},{member_id:'B'},{tenant_id:'U'}])
+  assert.throws(()=>guard({...data,attendanceCases:[{...row,...changed}]},member,payload,true),/缺卡案件/);
+ assert.throws(()=>guard(data,member,{...payload,trial_correction_type:'漏下班卡'},true),/缺卡案件/);
+ assert.throws(()=>guard(data,member,payload,false),/缺卡案件/);
+ const clean={...data,requests:[]};
+ assert.doesNotThrow(()=>guard(clean,member,payload,true)); // UTC preceding day is a Taiwanese same-day start
+ assert.throws(()=>guard(clean,member,{...payload,starts_at:'2026-12-17T15:59:59Z'},true),/出勤開始日期/);
+ assert.throws(()=>guard(clean,member,{...payload,starts_at:'not a date'},true),/補卡未送出/);
+ const out={...row,kind:'missing_out',expected_at:'2026-12-18T02:00:00+08:00'};
+ const overnight={...payload,trial_correction_type:'漏下班卡',starts_at:'2026-12-17T23:00:00+08:00',ends_at:'2026-12-18T01:30:00+08:00'};
+ assert.doesNotThrow(()=>guard({...clean,attendanceCases:[out]},member,overnight,true));
+ assert.throws(()=>guard({...clean,attendanceCases:[out]},member,{...overnight,ends_at:'2026-12-19T01:30:00+08:00'},true),/出勤結束日期/);
+ assert.throws(()=>guard({...clean,attendanceCases:[{...out,expected_at:null}]},member,overnight,true),/補卡未送出/);
+});
