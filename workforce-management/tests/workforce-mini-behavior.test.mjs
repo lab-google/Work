@@ -656,3 +656,45 @@ test('trial missing-punch correction binds an exact case and permits only one pe
  assert.throws(()=>guard({...clean,attendanceCases:[out]},member,{...overnight,ends_at:'2026-12-19T01:30:00+08:00'},true),/出勤結束日期/);
  assert.throws(()=>guard({...clean,attendanceCases:[{...out,expected_at:null}]},member,overnight,true),/補卡未送出/);
 });
+
+test('trial draft saves exact selected shift template with its period and original label',()=>{
+ const a=source.indexOf('function wfShiftTemplateWallRange('),b=source.indexOf('const baseShiftForm=showShift;',a);
+ const dayAdd=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const taiDay=s=>new Date(Date.parse(s)+8*3600000).toISOString().slice(0,10);
+ const tzIso=s=>new Date(s+':00+08:00').toISOString();
+ const {range,snapshot,matching,clear,label}=new Function('dayAdd','taiDay','tzIso','esc',source.slice(a,b)+
+  ';return {range:wfShiftTemplateWallRange,snapshot:wfTrialShiftTemplateSnapshot,matching:wfTrialMatchingShiftTemplate,clear:wfTrialClearMismatchedShiftTemplate,label:wfTrialShiftTemplateLabel}')(dayAdd,taiDay,tzIso,String);
+ const t={id:'A',name:'深夜設備巡查',tenant_id:'T',starts_local:'22:20:00',ends_local:'06:10'};
+ const d={tenant:{id:'T'},templates:[t,{...t,id:'B',name:'其他同時段班型'}]};
+ const night={starts_at:tzIso('2026-12-31T22:20'),ends_at:tzIso('2027-01-01T06:10')};
+ assert.equal(range(t,'2026-12-31').endsAt,'2027-01-01T06:10');
+ const captured=snapshot(d,'A',night);
+ assert.deepEqual(captured,{id:'A',name:'深夜設備巡查',starts_local:'22:20:00',ends_local:'06:10'});
+ assert.equal(snapshot(d,'B',night).name,'其他同時段班型');
+ assert.throws(()=>snapshot(d,'missing',night),/班型與目前時間不符/);
+ assert.throws(()=>snapshot({...d,templates:[{...t,tenant_id:'U'}]},'A',night),/班型與目前時間不符/);
+ assert.throws(()=>snapshot({...d,templates:[t,t]},'A',night),/班型與目前時間不符/);
+ assert.throws(()=>snapshot(d,'A',{...night,ends_at:tzIso('2027-01-01T06:15')}),/班型與目前時間不符/);
+ assert.equal(range({...t,starts_local:'99:00'},'2026-12-31'),null);
+ const still={...night,trial_template:captured};assert.match(label(still),/深夜設備巡查/);
+ const moved={starts_at:tzIso('2027-01-07T22:20'),ends_at:tzIso('2027-01-08T06:10'),member_id:'new-member',trial_template:captured};
+ assert.equal(matching(moved),captured);clear(moved);assert.equal(moved.trial_template,captured);
+ const changed={...still,ends_at:tzIso('2027-01-01T06:15')};assert.equal(label(changed),'');clear(changed);assert.ok(!('trial_template' in changed));
+ assert.equal(label({...still,ends_at:tzIso('2027-01-02T06:10')}),'');
+ assert.equal(label({...still,starts_at:'invalid'}),'');
+ assert.equal(label({...still,trial_template:{id:'A',name:'no stored window'}}),'');
+ const demoStart=source.indexOf(" case 'shift_move':"),demoEnd=source.indexOf(" case 'availability':",demoStart);
+ const run=new Function('wfTrialMatchingShiftTemplate','wfTrialClearMismatchedShiftTemplate',
+  'return (action,d,data)=>{const now="test";let result;const add=(k,row)=>d[k].push(row),find=(k,id)=>d[k].find(row=>row.id===id);'+
+  'const wfValidateTrialShift=()=>{};switch(action){'+source.slice(demoStart,demoEnd)+'}return result;}')(matching,clear);
+ const original={...still,id:'shift',member_id:'M',branch_id:'B',status:'published'};
+ const copies={members:[{id:'M',status:'active'}],shifts:[{...original}]};
+ assert.equal(run('copy_week',copies,{week_start:tzIso('2026-12-28T00:00')}).created,1);
+ assert.deepEqual(copies.shifts[1].trial_template,captured);
+ assert.equal(copies.shifts[1].status,'draft');
+ const changedMonth={...copies,shifts:[{...original}]};
+ run('shift_move',changedMonth,{id:'shift',starts_at:moved.starts_at,expected_end:moved.ends_at});
+ assert.deepEqual(changedMonth.shifts[0].trial_template,captured);
+ run('shift_move',changedMonth,{id:'shift',starts_at:moved.starts_at,expected_end:tzIso('2027-01-08T06:15')});
+ assert.ok(!('trial_template' in changedMonth.shifts[0]));
+});

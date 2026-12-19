@@ -455,24 +455,44 @@ async function demo(action='snapshot',data={}){
  case 'month_close':{if(d.closures.some(x=>x.year===data.year&&x.month===data.month))throw Error('此月份已鎖定');if(data.year+'-'+String(data.month).padStart(2,'0')>=today().slice(0,7))throw Error('該月份尚未結束');add('closures',{year:data.year,month:data.month,closed_at:now,snapshot:wfTrialMonth(d,data.year,data.month)});break;}
  case 'period_adjustment':find('closures',data.closure_id);find('members',data.member_id);add('adjustments',{closure_id:data.closure_id,member_id:data.member_id,minutes_delta:Number(data.minutes_delta),reason:data.reason,created_at:now});break;
  case 'shift':{
-  const next={...data,status:data.status||'published',updated_at:now};
+  const {trial_template_id,...fields}=data;
+  const next={...fields,status:data.status||'published',updated_at:now};
   if(wfAdminMode){
    if(next.status!=='draft')throw Error('試用排班請先儲存草稿，再由人資確認發布。');
    wfShiftInterval(next);wfTrialAdminShiftEligible(d,next);
+   if(trial_template_id)next.trial_template=wfTrialShiftTemplateSnapshot(d,trial_template_id,next);
   }
   wfValidateTrialShift(d.shifts,next);add('shifts',next);break;
  }
  case 'shift_status':{
   const source=find('shifts',data.id),next={...source,status:data.status,updated_at:now};
   if(wfAdminMode)wfTrialAdminShiftTransition(d,source,data);
-  wfValidateTrialShift(d.shifts,next);Object.assign(source,next);break;
+  wfValidateTrialShift(d.shifts,next);Object.assign(source,next);
+  if(source.trial_template)wfTrialClearMismatchedShiftTemplate(source);
+  break;
  }
  case 'shift_move':{
   const source=find('shifts',data.id),next={...source,starts_at:data.starts_at,ends_at:data.expected_end,updated_at:now};
-  wfValidateTrialShift(d.shifts,next);Object.assign(source,next);break;
+  wfValidateTrialShift(d.shifts,next);Object.assign(source,next);
+  if(source.trial_template)wfTrialClearMismatchedShiftTemplate(source);
+  break;
  }
  case 'auto_draft':for(const x of data.assignments)add('shifts',{...x,status:'draft',updated_at:now});result={draft_count:data.assignments.length,published:false};break;
- case 'copy_week':{let created=0;const start=Date.parse(data.week_start);for(const x of [...d.shifts].filter(x=>Date.parse(x.starts_at)>=start&&Date.parse(x.starts_at)<start+7*86400000&&x.status!=='cancelled'&&d.members.some(m=>m.id===x.member_id&&m.status==='active'))){const starts_at=new Date(Date.parse(x.starts_at)+7*86400000).toISOString(),ends_at=new Date(Date.parse(x.ends_at)+7*86400000).toISOString();if(!d.shifts.some(y=>y.member_id===x.member_id&&y.status!=='cancelled'&&Date.parse(y.starts_at)<Date.parse(ends_at)&&Date.parse(y.ends_at)>Date.parse(starts_at))){add('shifts',{member_id:x.member_id,branch_id:x.branch_id,starts_at,ends_at,status:'draft',notes:x.notes||'',updated_at:now});created++;}}result={created,as_draft:true};break;}
+ case 'copy_week':{
+  let created=0;
+  const start=Date.parse(data.week_start);
+  for(const x of [...d.shifts].filter(x=>Date.parse(x.starts_at)>=start&&Date.parse(x.starts_at)<start+7*86400000&&
+      x.status!=='cancelled'&&d.members.some(m=>m.id===x.member_id&&m.status==='active'))){
+   const starts_at=new Date(Date.parse(x.starts_at)+7*86400000).toISOString(),ends_at=new Date(Date.parse(x.ends_at)+7*86400000).toISOString();
+   if(d.shifts.some(y=>y.member_id===x.member_id&&y.status!=='cancelled'&&Date.parse(y.starts_at)<Date.parse(ends_at)&&
+       Date.parse(y.ends_at)>Date.parse(starts_at)))continue;
+   const draft={member_id:x.member_id,branch_id:x.branch_id,starts_at,ends_at,status:'draft',notes:x.notes||'',updated_at:now};
+   const original=x.trial_template&&wfTrialMatchingShiftTemplate(x);
+   if(original&&wfTrialMatchingShiftTemplate(draft,original))draft.trial_template={...original};
+   add('shifts',draft);created++;
+  }
+  result={created,as_draft:true};break;
+ }
  case 'availability':{
   if(wfIsEmployeeTrial()){
    if(data.member_id!==wfTrialActor(d)?.id)throw Error('只能提交本人的可排班時段');
@@ -569,6 +589,7 @@ async function demo(action='snapshot',data={}){
     const [a,b]=pair;
     if(wfTrialSwapConflicts(d.shifts,a,b))throw Error('換班後與其他班表時間衝突');
     [a.member_id,b.member_id]=[b.member_id,a.member_id];a.updated_at=b.updated_at=now;
+    for(const shift of [a,b])if(shift.trial_template)wfTrialClearMismatchedShiftTemplate(shift);
    }
    r.status=data.approved===true?'approved':'rejected';r.decided_at=now;r.decided_by=wfIsEmployeeTrial()?actor.id:null;r.decision_note=data.approved===true?'雙方同意，班表已交換':'主管未核准換班';
    for(const id of [r.member_id,r.target_member_id])add('notifications',{recipient_member_id:id,title:'換班審核結果',body:r.decision_note,created_at:now,read_at:null});break;
@@ -860,7 +881,7 @@ function schedule(){
   '<div class="schedule-week wf-month-grid">'+Array.from('一二三四五六日',label=>'<span class="wf-month-weekday">'+label+'</span>').join('')+cards+'</div>':
   '<div style="overflow-x:auto"><div class="schedule-week" style="min-width:250px;grid-template-columns:1fr">'+cards+'</div></div>';
  const shown=focus?byDay.get(focus)||[]:visible;
- const rows=shown.map(x=>[personLabel(x.member_id),esc(branch(x.branch_id)?.name||''),taiStamp(x.starts_at),
+ const rows=shown.map(x=>[personLabel(x.member_id)+(x.trial_template&&wfAdminMode&&app.mode==='demo'?wfTrialShiftTemplateLabel(x):''),esc(branch(x.branch_id)?.name||''),taiStamp(x.starts_at),
   taiStamp(x.ends_at),status(x.status),rowButtons(x.id,x.status==='draft'?'draft':'shift')]);
  const details=focus?focus+' 班表明細':(view==='day'?'當日':view==='month'?'本月':'本週')+'班表明細';
  const header=focus?'<button type="button" class="btn small" data-extra="allMonthSchedule">顯示整月</button>':'';
@@ -2138,6 +2159,10 @@ $('overlay').addEventListener('submit',async e=>{
     if(f.ends_at)f.ends_at=tzIso(f.ends_at);
    }
    if(form.dataset.form==='shift')wfShiftInterval(f);
+   if(form.dataset.form==='shift'&&app.mode==='demo'&&wfAdminMode){
+    const selected=form.querySelector('#shiftTemplate')?.value;
+    if(selected)f.trial_template_id=selected;
+   }
    if(form.dataset.form==='request'){
      const kindValue=form.dataset.requestKind;
      if(!REQUEST_KINDS[kindValue]||f.kind!==kindValue)throw Error('申請類型不正確，請重新開啟表單');
@@ -4843,6 +4868,37 @@ $('overlay').addEventListener('click',async e=>{
 /* HR-SCH-02: time editing, templates, day/week/month calendar and export. */
 extraNames.add('shift_move');
 app.scheduleView='week';
+// Trial draft names the exact selected template only when its timeline matches the assignment.
+function wfShiftTemplateWallRange(template,date){
+ const clock=value=>typeof value==='string'&&/^([01][0-9]|2[0-3]):[0-5][0-9](?::00)?$/.test(value)?value.slice(0,5):null;
+ const start=clock(template.starts_local),end=clock(template.ends_local);
+ if(!start||!end)return null;
+ return {start,end,overnight:end<=start,startsAt:date+'T'+start,endsAt:(end<=start?dayAdd(date,1):date)+'T'+end};
+}
+function wfTrialMatchingShiftTemplate(shift,template=shift.trial_template){
+ const start=Date.parse(shift.starts_at),end=Date.parse(shift.ends_at);
+ if(!template?.id||typeof template.name!=='string'||!template.name.trim()||
+    Array.from(template.name).length>80||!(start<end))return null;
+ const range=wfShiftTemplateWallRange(template,taiDay(shift.starts_at));
+ return range&&Date.parse(tzIso(range.startsAt))===start&&Date.parse(tzIso(range.endsAt))===end?template:null;
+}
+function wfTrialShiftTemplateSnapshot(data,id,shift){
+ const tenant=data.tenant?.id;
+ const matches=(data.templates||[]).filter(t=>tenant&&t.tenant_id===tenant&&t.id===id);
+ const [template]=matches;
+ const snapshot=template&&{id:template.id,name:typeof template.name==='string'?template.name.trim():'',
+  starts_local:template.starts_local,ends_local:template.ends_local};
+ if(matches.length!==1||!wfTrialMatchingShiftTemplate(shift,snapshot))
+  throw Error('班型與目前時間不符，請重新套用範本或選「自訂」。');
+ return snapshot;
+}
+function wfTrialClearMismatchedShiftTemplate(shift){
+ if(shift.trial_template&&!wfTrialMatchingShiftTemplate(shift))delete shift.trial_template;
+}
+function wfTrialShiftTemplateLabel(shift){
+ const template=wfTrialMatchingShiftTemplate(shift);
+ return template?'<div class="muted" data-wf-trial-shift-template>班型：'+esc(template.name)+'</div>':'';
+}
 const baseShiftForm=showShift;
 showShift=function(){
  baseShiftForm();
@@ -4852,7 +4908,10 @@ showShift=function(){
  if(templates.length)form.insertAdjacentHTML('afterbegin',
   '<div class="field wide"><label for="shiftTemplate">套用班型範本</label>'+
   '<select id="shiftTemplate"><option value="">自訂</option>'+
-  templates.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.name)+'</option>').join('')+'</select></div>');
+  templates.map(t=>{
+   const range=wfAdminMode&&app.mode==='demo'?wfShiftTemplateWallRange(t,form.dataset.defaultStartDay):null;
+   const times=range?'｜'+range.start+'–'+range.end+(range.overnight?'（翌日）':''):'';
+   return '<option value="'+esc(t.id)+'">'+esc(t.name+times)+'</option>';}).join('')+'</select></div>');
 };
 // Editing either time switches to custom, so the same template can be applied again.
 $('overlay').addEventListener('input',e=>{
@@ -4869,6 +4928,11 @@ $('overlay').addEventListener('change',e=>{
  if(!start||!end)return;
  // Prefer the day already edited in this form; an empty field falls back to its opening day.
  const date=start.value.slice(0,10)||form.dataset.defaultStartDay;
+ if(wfAdminMode&&app.mode==='demo'){
+  const range=wfShiftTemplateWallRange(t,date);
+  if(!range){e.target.value='';banner('無法讀取班型時段；請改用自訂。',true);return;}
+  start.value=range.startsAt;end.value=range.endsAt;return;
+ }
  const startTime=String(t.starts_local).slice(0,5),endTime=String(t.ends_local).slice(0,5);
  start.value=date+'T'+startTime;
  end.value=(endTime<=startTime?dayAdd(date,1):date)+'T'+endTime;
@@ -9568,7 +9632,7 @@ function wfEmployeeTrialRender(){
   const startDay=taiDay(x.starts_at),endDay=taiDay(x.ends_at);
   const time=taiTime(x.starts_at)+'–'+taiTime(x.ends_at)+(endDay===startDay?'':'（'+endDay+'）');
   const carry=weekStart&&startDay<weekStart?'<div class="muted" data-wf-week-carry>上週延續</div>':'';
-  return [esc(startDay)+carry,esc(branch(x.branch_id)?.name||'—'),esc(time),status(x.status)];
+  return [esc(startDay)+carry,esc(branch(x.branch_id)?.name||'—'),esc(time)+(x.trial_template?wfTrialShiftTemplateLabel(x):''),status(x.status)];
  });
  const punchRows=xs=>xs.map(x=>tr([esc(taiStamp(x.punched_at)),esc(kind(x.kind)),esc(wfPunchSourceLabel(x.source))]));
  const requestRows=xs=>xs.map(x=>{
