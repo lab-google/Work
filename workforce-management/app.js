@@ -1315,15 +1315,28 @@ async function wfWithdrawHistoricRequest(id){
   await action('withdraw',{id});
  }finally{if(wfHistoricWithdrawals.get(key)===flight)wfHistoricWithdrawals.delete(key);}
 }
+function wfHistoryKindButtons(type,counts){
+ return '<div class="request-filters" role="group" aria-label="篩選申請項目">'+wfHistoryKinds.map(([k,label])=>
+  '<button type="button" data-action="filterRequests" data-kind="'+k+'" aria-pressed="'+(type===k)+'" class="request-filter '+(type===k?'active':'')+'">'+
+  label+(counts&&Object.hasOwn(counts,k)?' <span>'+counts[k]+'</span>':'')+'</button>').join('')+'</div>';
+}
+function wfTrialOwnRequests(rows,tenant,member){
+ if(!tenant||!member)return [];
+ return (rows||[]).filter(row=>row.tenant_id===tenant&&row.member_id===member).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
+}
+function wfTrialRequestHistory(own,type){
+ const selected=wfHistoryKinds.some(([key])=>key===type)?type:'all';
+ const counts=Object.fromEntries(wfHistoryKinds.map(([key])=>[key,0]));
+ counts.all=own.length;
+ for(const row of own)if(wfConcreteHistoryKinds.includes(row.kind))counts[row.kind]++;
+ return {counts,selected,rows:selected==='all'?own:own.filter(row=>row.kind===selected)};
+}
 function wfHistoryFiltersMarkup(info){
  const {from,to,type}=wfHistoryCriteria(),busy=info?.status==='loading';
  return '<div class="toolbar"><div class="field"><label for="wfHistoryFrom">送出起日（台灣）</label><input type="date" id="wfHistoryFrom" value="'+esc(from)+'"></div>'+
   '<div class="field"><label for="wfHistoryTo">送出迄日（台灣）</label><input type="date" id="wfHistoryTo" value="'+esc(to)+'"></div>'+
   '<button type="button" class="btn" data-extra="queryRequestHistory" '+(busy?'disabled':'')+'>'+ (busy?'查詢中…':'查詢申請')+'</button></div>'+
-  '<div class="request-filters" role="group" aria-label="篩選申請項目">'+wfHistoryKinds.map(([k,label])=>
-   '<button type="button" data-action="filterRequests" data-kind="'+k+'" aria-pressed="'+(type===k)+'" class="request-filter '+(type===k?'active':'')+'">'+
-   label+(info?.status==='ready'?' <span>'+info.counts[k]+'</span>':'')+'</button>').join('')+'</div>'+
-  '';
+  wfHistoryKindButtons(type,info?.status==='ready'?info.counts:null);
 }
 function wfHistoryFooter(info){
  if(info?.status==='error')return '<div class="toolbar"><p class="muted" role="status">無法確認第 '+(info.cursors.length+1)+
@@ -2038,7 +2051,11 @@ document.addEventListener('click',async e=>{
  if(a==='gotoSchedule')setTab('schedule');else if(a==='gotoApprovals')setTab('approvals');
   else if(a==='filterRequests'){
    if(!wfHistoryKinds.some(x=>x[0]===b.dataset.kind))return;
-   if(app.mode==='demo'){app.requestFilter=b.dataset.kind;render();}
+   if(app.mode==='demo'){
+    const hadFocus=b===document.activeElement;
+    app.requestFilter=b.dataset.kind;render();
+    if(hadFocus)$('appContent').querySelector('[data-action="filterRequests"][aria-pressed="true"]')?.focus({preventScroll:true});
+   }
    else{wfChangeHistoryCriteria({type:b.dataset.kind});await wfLoadRequestHistory();}
   }
  else if(a==='newShift')showShift();else if(a==='newLeaveRequest')showRequest('leave');else if(a==='newOvertimeRequest')showRequest('overtime');else if(a==='newCorrectionRequest')showRequest('correction');else if(a==='newEmployee')showEmployee();else if(a==='newBranch')showBranch();
@@ -9422,7 +9439,7 @@ function wfTrialOwnBranchSupportPanel(data,member,day){
 function wfEmployeeTrialRender(){
  const me=wfTrialEmployee(),main=$('appContent');heading();
  if(!me){main.innerHTML=panel('沒有示範主管','<p>請切換企業試用版確認示範主管仍在職。</p>');return;}
- const id=me.id,ownShifts=(app.data.shifts||[]).filter(x=>x.member_id===id&&x.status==='published'),ownRequests=(app.data.requests||[]).filter(x=>x.tenant_id===app.tenantId&&x.member_id===id).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)),events=(app.data.punches||[]).filter(x=>x.member_id===id).sort((a,b)=>Date.parse(b.punched_at)-Date.parse(a.punched_at));
+ const id=me.id,ownShifts=(app.data.shifts||[]).filter(x=>x.member_id===id&&x.status==='published'),ownRequests=wfTrialOwnRequests(app.data.requests,app.tenantId,id),events=(app.data.punches||[]).filter(x=>x.member_id===id).sort((a,b)=>Date.parse(b.punched_at)-Date.parse(a.punched_at));
  const shiftRows=(xs,weekStart=null)=>xs.map(x=>{
   const startDay=taiDay(x.starts_at),endDay=taiDay(x.ends_at);
   const time=taiTime(x.starts_at)+'–'+taiTime(x.ends_at)+(endDay===startDay?'':'（'+endDay+'）');
@@ -9450,7 +9467,9 @@ function wfEmployeeTrialRender(){
  }else if(app.tab==='requests'){
   $('pageActions').innerHTML=requestShortcutButtons();
   const balances=app.data.leaveBalances?.[id]||[];
-  main.innerHTML=panel('我的申請紀錄',wfResponsiveRecordTable('我的申請紀錄',wfTrialApplicantFields,requestRows(ownRequests)))+panel('我的假期額度',table(['假別','核定時數','待審占用','剩餘時數'],balances.map(b=>tr([esc(b.label),esc(b.granted_hours)+' 小時',esc(b.pending_hours)+' 小時',esc(b.remaining_hours)+' 小時']))));
+  const history=wfTrialRequestHistory(ownRequests,app.requestFilter);
+  main.innerHTML=panel('我的申請紀錄',wfHistoryKindButtons(history.selected,history.counts)+
+   wfResponsiveRecordTable('我的申請紀錄',wfTrialApplicantFields,requestRows(history.rows)))+panel('我的假期額度',table(['假別','核定時數','待審占用','剩餘時數'],balances.map(b=>tr([esc(b.label),esc(b.granted_hours)+' 小時',esc(b.pending_hours)+' 小時',esc(b.remaining_hours)+' 小時']))));
  main.insertAdjacentHTML('beforeend',wfTrialSwapConsentPanel(id));
  }else if(app.tab==='approvals'){wfTrialReviewQueue();
  }else if(app.tab==='inbox'){
@@ -9465,7 +9484,7 @@ function wfEmployeeTrialRender(){
 document.addEventListener('change',e=>{
  if(!wfIsEmployeeTrial()||e.target.id!=='wfTrialRole'||app.busy)return;
  const code=e.target.value;if(!wfTrialActor(app.data,code))return;
- app.trialEmployeeCode=code;app.focusMember='';wfWeeklyReport=null;wfWeeklyRequest=null;wfTrialWeeklyAttempt=null;wfSharedScheduleResult=null;wfEmployeeScheduleChoice=null;closeModal();setTab('overview');banner('已切換試用員工身分');
+ app.trialEmployeeCode=code;app.focusMember='';app.requestFilter='all';wfWeeklyReport=null;wfWeeklyRequest=null;wfTrialWeeklyAttempt=null;wfSharedScheduleResult=null;wfEmployeeScheduleChoice=null;closeModal();setTab('overview');banner('已切換試用員工身分');
 });
 document.addEventListener('click',e=>{
  if(!wfIsEmployeeTrial())return;

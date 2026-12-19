@@ -425,6 +425,26 @@ test('swap filter retrieves only the permitted worker swaps and reports its sepa
  assert.equal(f.countCalls.length,5);
 });
 
+test('trial history counts and filters only the current employee and tenant, retaining approved notes',()=>{
+ const {ctx}=timelineFixture();
+ const sample=(kind,extra={})=>({kind,tenant_id:'T',member_id:'M',created_at:'2026-12-10T03:00:00Z',...extra});
+ const mine=ctx.wfTrialOwnRequests([
+  sample('leave'),sample('overtime',{created_at:'2026-12-12T03:00:00Z'}),
+  sample('correction',{status:'approved',decision_note:'保留審核說明'}),
+  sample('correction',{member_id:'OTHER'}),sample('swap',{tenant_id:'OTHER'})
+ ],'T','M');
+ assert.equal(ctx.wfTrialOwnRequests(mine,'T','').length,0);
+ const {rows,selected,counts}=ctx.wfTrialRequestHistory(mine,'correction');
+ assert.equal(selected,'correction');
+ assert.deepEqual({...counts},{all:3,leave:1,overtime:1,correction:1,swap:0});
+ assert.equal(rows.length,1);assert.equal(rows[0].decision_note,'保留審核說明');
+ assert.equal(ctx.wfTrialRequestHistory(mine,'swap').rows.length,0);
+ assert.equal(ctx.wfTrialRequestHistory(mine,'invalid').rows[0].kind,'overtime');
+ const bar=ctx.wfHistoryKindButtons(selected,counts);
+ assert.match(bar,/data-kind="correction" aria-pressed="true"[^>]*>補卡 <span>1<\/span>/);
+ assert.match(bar,/data-kind="swap" aria-pressed="false"[^>]*>換班 <span>0<\/span>/);
+});
+
 test('history explanation retries the exact selected application, suppresses double reads, and ignores late results',async()=>{
  let reads=0,release;
  const f=timelineFixture({read:(_table,_q,row)=>{
