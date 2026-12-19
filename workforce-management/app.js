@@ -5038,10 +5038,15 @@ function wfTrialShiftTemplateSnapshot(data,id,shift){
  const matches=(data.templates||[]).filter(t=>tenant&&t.tenant_id===tenant&&t.id===id);
  const [template]=matches;
  const snapshot=template&&{id:template.id,name:typeof template.name==='string'?template.name.trim():'',
-  starts_local:template.starts_local,ends_local:template.ends_local};
+  starts_local:template.starts_local,ends_local:template.ends_local,...(Number.isInteger(template.break_minutes)?{break_minutes:template.break_minutes}:{})};
  if(matches.length!==1||!wfTrialMatchingShiftTemplate(shift,snapshot))
   throw Error('班型與目前時間不符，請重新套用範本或選「自訂」。');
  return snapshot;
+}
+function wfTrialPlannedBreakMinutes(shift){
+ const value=shift.trial_template?.break_minutes;
+ return Number.isInteger(value)&&value>=0&&value<=240&&wfTrialMatchingShiftTemplate(shift)&&
+  value*60000<Date.parse(shift.ends_at)-Date.parse(shift.starts_at)?value:null;
 }
 function wfTrialClearMismatchedShiftTemplate(shift){
  if(shift.trial_template&&!wfTrialMatchingShiftTemplate(shift))delete shift.trial_template;
@@ -6661,7 +6666,7 @@ function wfReportDetailExport(format){
  a.href=url;a.download='workforce-'+(data.mode==='events'?'punch-events':data.mode==='leave'?'approved-leave':data.mode==='compare'?'schedule-attendance-comparison':'attendance')+'-'+data.from+'-'+data.to+(isExcel?'.xlsx':'.csv');
  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
 }
-function attendanceRows(events,from,to,findMember=person,malformedStarts=null){
+function attendanceRows(events,from,to,findMember=person,malformedStarts=null,includeBreaks=false){
  const rows=[];
  const byMember=new Map();
  for(const p of events){
@@ -6671,7 +6676,7 @@ function attendanceRows(events,from,to,findMember=person,malformedStarts=null){
  for(const [memberId,items] of byMember){
   const member=findMember(memberId);if(!member)continue;
   items.sort((a,b)=>Date.parse(a.punched_at)-Date.parse(b.punched_at));
-  let started=null,segment=null,minutes=0;
+  let started=null,segment=null,minutes=0,breakStart=null,breakMs=0,breakPairs=0;
   const finish=(last,incomplete)=>{
    if(!started)return;
    if(malformedStarts?.has(memberId+'|'+Date.parse(started)))incomplete=true;
@@ -6683,9 +6688,10 @@ function attendanceRows(events,from,to,findMember=person,malformedStarts=null){
     member_id:memberId,code:member.employee_code,name:member.display_name,jobTitle:member.job_title||'',
     branch_id:member.branch_id,department_id:member.department_id,
     day,inAt:taiStamp(started),outAt:last?taiStamp(last):'',
-    workMinutes:incomplete?(malformedStarts===null?0:null):Math.round(minutes),incomplete
+    workMinutes:incomplete?(malformedStarts===null?0:null):Math.round(minutes),incomplete,
+    ...(includeBreaks?{breakMs:!incomplete&&breakPairs>0?breakMs:null}:{})
    });
-   started=null;segment=null;minutes=0;
+   started=null;segment=null;minutes=0;breakStart=null;breakMs=0;breakPairs=0;
   };
   for(const p of items){
    if(p.kind==='IN'){
@@ -6693,9 +6699,11 @@ function attendanceRows(events,from,to,findMember=person,malformedStarts=null){
     started=p.punched_at;segment=p.punched_at;minutes=0;
    }else if(p.kind==='BREAK_START'&&started&&segment){
     minutes+=Math.max(0,(Date.parse(p.punched_at)-Date.parse(segment))/60000);
-    segment=null;
+    segment=null;breakStart=Date.parse(p.punched_at);
    }else if(p.kind==='BREAK_END'&&started&&!segment){
     segment=p.punched_at;
+    if(breakStart!==null&&Date.parse(segment)>breakStart){breakMs+=Date.parse(segment)-breakStart;breakPairs++;}
+    breakStart=null;
    }else if(p.kind==='OUT'&&started){
     finish(p.punched_at,false);
    }
@@ -6746,7 +6754,7 @@ function wfAdminPairedPunchRows(events,from,to,permitted){
  const {list,malformedStarts}=wfInspectAttendanceEvents(events);
  return attendanceRows(list,from,to,id=>permitted.get(id),malformedStarts);
 }
-function wfCompareReportRows(events,shifts,from,to,permitted){
+function wfCompareReportRows(events,shifts,from,to,permitted,trialBreakReview=false){
  const key=(id,day)=>id+'|'+day;
  const daily=new Map();
  const get=(id,day)=>{
@@ -6755,14 +6763,15 @@ function wfCompareReportRows(events,shifts,from,to,permitted){
   if(!m)throw Error('出勤對照的人員不符合查詢範圍');
   const k=key(id,day);
   if(!daily.has(k))daily.set(k,{day,code:m.employee_code,name:m.display_name,jobTitle:m.job_title||'',
-   planned:[],observed:[],unpaired:false});
+   planned:[],observed:[],unpaired:false,...(trialBreakReview?{breakPlan:[],breakActual:[]}:{})});
   return daily.get(k);
  };
  const planned=shifts.map(s=>{
   const start=Date.parse(s.starts_at),end=Date.parse(s.ends_at);
   if(s.status!=='published'||!Number.isFinite(start)||!Number.isFinite(end)||end<=start)
    throw Error('已發布班次時間無法確認，未產生對照');
-  return {member:s.member_id,start,end,day:taiDay(new Date(start).toISOString())};
+  return {member:s.member_id,start,end,day:taiDay(new Date(start).toISOString()),
+   ...(trialBreakReview?{breakMinutes:wfTrialPlannedBreakMinutes(s)}:{})};
  }).sort((a,b)=>a.start-b.start||a.end-b.end);
  const lastPlan=new Map();
  for(const span of planned){
@@ -6770,7 +6779,9 @@ function wfCompareReportRows(events,shifts,from,to,permitted){
   if(prior&&prior.day!==span.day&&prior.end>span.start)
    throw Error('同一員工的跨日已發布班次互相重疊，未產生對照');
   lastPlan.set(span.member,{day:span.day,end:prior?Math.max(prior.end,span.end):span.end});
-  get(span.member,span.day)?.planned.push([span.start,span.end]);
+  const row=get(span.member,span.day);
+  row?.planned.push([span.start,span.end]);
+  if(row&&trialBreakReview)row.breakPlan.push({value:span.breakMinutes,overlap:!!prior&&prior.end>span.start});
  }
  const {list,problems}=wfInspectAttendanceEvents(events);
  // A damaged session or orphan event must also invalidate the corresponding day's comparison.
@@ -6778,9 +6789,13 @@ function wfCompareReportRows(events,shifts,from,to,permitted){
   const day=get(member,taiDay(new Date(time).toISOString()));
   if(day)day.unpaired=true;
  }
- for(const parsed of attendanceRows(list,from,to,id=>permitted.get(id))){
+ for(const parsed of attendanceRows(list,from,to,id=>permitted.get(id),null,trialBreakReview)){
   const row=get(parsed.member_id,parsed.day);
-  if(parsed.incomplete)row.unpaired=true;else row.observed.push(parsed.workMinutes);
+  if(parsed.incomplete)row.unpaired=true;
+  else{
+   row.observed.push(parsed.workMinutes);
+   if(trialBreakReview&&parsed.breakMs!==null)row.breakActual.push(parsed.breakMs);
+  }
  }
  const unionMinutes=spans=>{
   if(!spans.length)return null;
@@ -6796,7 +6811,12 @@ function wfCompareReportRows(events,shifts,from,to,permitted){
   const plannedMinutes=unionMinutes(d.planned);
   const observedMinutes=!d.unpaired&&d.observed.length?d.observed.reduce((sum,m)=>sum+m,0):null;
   const comparable=plannedMinutes!==null&&observedMinutes!==null;
+  const plannedBreak=trialBreakReview&&d.breakPlan.length&&d.breakPlan.every(x=>x.value!==null&&!x.overlap)?
+   d.breakPlan.reduce((sum,x)=>sum+x.value,0):null;
+  const recordedBreak=trialBreakReview&&!d.unpaired&&d.breakActual.length?
+   Math.round(d.breakActual.reduce((sum,n)=>sum+n,0)/60000):null;
   return {code:d.code,name:d.name,jobTitle:d.jobTitle,day:d.day,plannedMinutes,observedMinutes,
+   ...(trialBreakReview?{plannedBreak,recordedBreak,breakIncomplete:d.unpaired}:{}),
    deltaMinutes:comparable?observedMinutes-plannedMinutes:null,
    comparisonStatus:d.unpaired?'原始打卡不完整':comparable?'已配對可比較':plannedMinutes===null?'無已發布排班':'無原始打卡'};
  }).sort((a,b)=>a.day.localeCompare(b.day)||a.code.localeCompare(b.code));
@@ -6962,7 +6982,7 @@ async function wfRunAttendanceQuery(weekly=null){
   const overlapMinutes=Math.round((Math.min(Date.parse(r.ends_at),endMs)-Math.max(Date.parse(r.starts_at),startMs))/60000);
   return {code:m.employee_code,name:m.display_name,jobTitle:m.job_title||'',leaveLabel:leaveLabels.get(r.leave_policy_id)||wfLeaveRecordLabel(r),
    inAt:taiStamp(r.starts_at),outAt:taiStamp(r.ends_at),overlapMinutes};
- }):isRaw?wfRawPunchRows(entries,permitted):extended?wfCompareReportRows(entries,published,from,to,permitted):
+ }):isRaw?wfRawPunchRows(entries,permitted):extended?wfCompareReportRows(entries,published,from,to,permitted,mode==='demo'&&compare):
   mode==='real'&&wfAdminMode?wfAdminPairedPunchRows(entries,from,to,permitted):attendanceRows(entries,from,to,id=>permitted.get(id));
  assertScope();assertCriteria();
  if(weekly)return {people,entries,rows};
@@ -6971,6 +6991,17 @@ async function wfRunAttendanceQuery(weekly=null){
   ...(isRaw?{rawRole,rawSnapshot:previewData}:{})};
  app.attendanceDetailDraft=null;
  render();
+}
+function wfTrialBreakReviewPreview(rows){
+ const fields=[['name','員工'],['date','台灣班次起日'],['plan','班型預排休息'],['actual','打卡配對休息'],['status','核對提示']];
+ const duration=min=>min===null?'—':min+' 分鐘';
+ return panel('休息核對（公開試用）',
+  '<p class="muted">預排只取已發布時保留的班型分鐘；實際只計同一班段內可配對的休息打卡。缺資料不視為 0，不回填打卡或判定休息法規／薪資。</p>'+
+  wfResponsiveRecordTable('休息核對（公開試用）',fields,rows.map(r=>[
+   esc(r.name),esc(r.day),esc(duration(r.plannedBreak)),esc(duration(r.recordedBreak)),
+   r.breakIncomplete?'原始打卡不完整':r.plannedBreak===null?'沒有可確認的預排休息':r.recordedBreak===null?'沒有可配對的休息打卡':
+   r.recordedBreak<r.plannedBreak?'打卡休息少於預排，請核對':r.recordedBreak>r.plannedBreak?'打卡休息多於預排，請核對':'打卡休息分鐘與預排一致'
+  ])));
 }
 const beforeAttendanceReport=reports;
 reports=function(){
@@ -7015,7 +7046,8 @@ reports=function(){
    esc(d?countLabel:'請先查詢目前篩選條件，再查看或下載明細。')+'</p>'+
   '<div id="detailResultRows">'+wfDetailPreviewTable(d?.mode??saved?.mode,rows)+'</div>'+
   '<p class="muted">'+(isRaw?'分店／部門依員工歸屬篩選，不表示打卡地點。正式員工僅可查詢與下載本人資料。':
-   '跨日班依實際上班打卡日期歸類；跨店打卡的分店須另與班表核對。員工只能下載自己的資料。')+'</p>'));
+   '跨日班依實際上班打卡日期歸類；跨店打卡的分店須另與班表核對。員工只能下載自己的資料。')+'</p>')+
+  (d&&compare&&app.mode==='demo'?wfTrialBreakReviewPreview(rows):''));
 };
 for(const event of ['input','change'])$('appContent').addEventListener(event,e=>{
  if(!['detailFrom','detailTo','detailBranch','detailDepartment','detailMember','detailJobTitle','detailMode','detailLeaveKind'].includes(e.target.id))return;

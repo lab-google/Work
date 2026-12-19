@@ -1371,3 +1371,39 @@ test('trial leave rejects another pending or approved overlap before double-rese
  assert.throws(()=>verify(d,member,second),expected('已核准'));
  assert.doesNotThrow(()=>verify(d,{id:'N',tenant_id},second));
 });
+
+test('trial breaks reconcile only the published snapshot and valid punch pairs without changing reported work',()=>{
+ const chunk=(x,y)=>{const a=src.indexOf(x),b=src.indexOf(y,a+x.length);assert.ok(a>0&&b>a);return src.slice(a,b);};
+ const dayAdd=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
+ const taiDay=s=>new Date(Date.parse(s)+8*3600000).toISOString().slice(0,10);
+ const tzIso=s=>new Date(s+':00+08:00').toISOString();
+ const {snapshot,compare,scan}=new Function('dayAdd','taiDay','tzIso','taiStamp',
+  chunk('function wfShiftTemplateWallRange(','const baseShiftForm=showShift;')+
+  chunk('function attendanceRows(','async function wfReadCompletePunchReport(')+
+  ';return {snapshot:wfTrialShiftTemplateSnapshot,compare:wfCompareReportRows,scan:wfInspectAttendanceEvents};')(dayAdd,taiDay,tzIso,String);
+ const day='2026-12-19',local=clock=>day+'T'+clock+':00+08:00';
+ const start=local('15:00'),end=local('17:00');
+ const t={id:'a',name:'未改變的範本',tenant_id:'T',starts_local:'15:00',ends_local:'17:00',break_minutes:30};
+ const shift={member_id:'W',starts_at:start,ends_at:end,status:'published'};
+ const snap=snapshot({tenant:{id:'T'},templates:[t]},'a',shift);
+ assert.equal(snap.break_minutes,30);t.break_minutes=55;assert.equal(snap.break_minutes,30);
+ const published={...shift,trial_template:snap},people=new Map([['W',{employee_code:'W',display_name:'員工試用'}]]);
+ const event=(key,at,id)=>({id,kind:key,member_id:'W',punched_at:local(at)});
+ const punches=[event('IN','15:00','1'),event('BREAK_START','15:30','2'),event('BREAK_END','15:45','3'),event('OUT','17:00','4')];
+ const [row]=compare(punches,[published],day,day,people,true),[ordinary]=compare(punches,[published],day,day,people);
+ assert.equal(row.plannedBreak,30);assert.equal(row.recordedBreak,15);
+ assert.equal(row.observedMinutes,105);assert.equal(row.plannedMinutes,120);assert.equal(row.deltaMinutes,-15);
+ for(const [field,value] of Object.entries(ordinary))assert.equal(row[field],value,field);
+ assert.equal(Object.hasOwn(ordinary,'plannedBreak'),false);assert.equal(Object.hasOwn(ordinary,'recordedBreak'),false);
+ assert.equal(compare(punches,[shift],day,day,people,true)[0].plannedBreak,null);
+ const zero={...shift,trial_template:{...snap,break_minutes:0}};
+ assert.equal(compare(punches,[zero],day,day,people,true)[0].plannedBreak,0);
+ const broken=compare(punches.filter(x=>x.kind!=='BREAK_END'),[published],day,day,people,true)[0];
+ assert.equal(broken.recordedBreak,null);assert.equal(broken.breakIncomplete,true);
+ assert.equal(broken.observedMinutes,null);assert.equal(broken.plannedBreak,30);
+ const none=compare(punches.filter(x=>!x.kind.startsWith('BREAK')), [published],day,day,people,true)[0];
+ assert.equal(none.recordedBreak,null);assert.equal(none.breakIncomplete,false);assert.equal(none.observedMinutes,120);
+ assert.equal(compare(punches,[{...published,ends_at:local('17:10')}],day,day,people,true)[0].plannedBreak,null);
+ assert.equal(compare(punches,[published,{...published}],day,day,people,true)[0].plannedBreak,null);
+ assert.equal(scan(punches).problems.length,0);
+});
