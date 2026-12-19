@@ -1407,3 +1407,35 @@ test('trial breaks reconcile only the published snapshot and valid punch pairs w
  assert.equal(compare(punches,[published,{...published}],day,day,people,true)[0].plannedBreak,null);
  assert.equal(scan(punches).problems.length,0);
 });
+
+test('trial correction preserves the source shift location and expected time, never the present home branch',()=>{
+ const a=src.indexOf('function wfTrialAnomalyOrigin('),b=src.indexOf('function wfTrialCorrectionDateHint(',a);
+ assert.ok(a>0&&b>a);
+ const {origin,receipt,label}=new Function('wfMissingPunchTypes',src.slice(a,b)+
+  ';return {origin:wfTrialAnomalyOrigin,receipt:wfTrialCorrectionOrigin,label:wfTrialAnomalyBranchLabel};')({missing_in:'漏上班卡',missing_out:'漏下班卡'});
+ const tenant_id='T',member_id='M',id='case',expected_at='2026-12-19T14:30:00+08:00';
+ const row={id,tenant_id,member_id,expected_at,shift_id:'shift',created_at:'2026-12-19T17:00:00+08:00',kind:'missing_in'};
+ const shift={id:row.shift_id,tenant_id,member_id,branch_id:'B',status:'published',starts_at:expected_at,
+  ends_at:'2026-12-19T16:00:00+08:00',updated_at:'2026-12-19T13:40:00+08:00'};
+ const data={tenant:{id:tenant_id},members:[{id:member_id,branch_id:'A',tenant_id}],
+  shifts:[shift],attendanceCases:[row],branches:[{id:'A',name:'台北總店',tenant_id},{id:'B',name:'信義分店',tenant_id}]};
+ const ref=origin(data,row), request={kind:'correction',tenant_id,member_id,trial_anomaly_id:id,
+  starts_at:'2026-12-19T14:37:00+08:00',trial_anomaly_origin:ref};
+ assert.equal(label(data,ref),'信義分店');
+ assert.equal(ref.expected_at,expected_at);
+ assert.notEqual(request.starts_at,ref.expected_at);
+ assert.equal(label(data,{...ref,tenant_id:'X'}),'無法確認原班次門市');
+ for(const invalid of [{tenant_id:'X'},{member_id:'N'},{status:'cancelled'},{starts_at:shift.ends_at},{updated_at:'2026-12-19T18:00:00+08:00'}]){
+  const changed={...data,shifts:[{...shift,...invalid}]};
+  assert.equal(label(changed,origin(changed,row)),'無法確認原班次門市');
+  assert.equal(label(changed,receipt(changed,request)),'信義分店','the receipt remains the submitted evidence');
+ }
+ const oldRequest={...request,trial_anomaly_origin:null};
+ assert.equal(label(data,receipt(data,oldRequest)),'信義分店');
+ assert.equal(label({...data,shifts:[]},receipt({...data,shifts:[]},oldRequest)),'無法確認原班次門市');
+ assert.equal(receipt(data,{...request,member_id:'N'}),null);
+ assert.equal(receipt(data,{...request,tenant_id:'OTHER'}),null);
+ assert.equal(receipt(data,{...oldRequest,trial_anomaly_id:undefined}),null);
+ assert.match(src,/trial_anomaly_origin:ignoredOrigin/);
+ assert.match(src,/\.\.\.\(origin\?\{trial_anomaly_origin:origin\}:\{\}\)/);
+});

@@ -659,10 +659,10 @@ async function demo(action='snapshot',data={}){
   if(trialEmployee&&!reviewer)throw Object.assign(
    Error('這筆'+kind(data.kind)+'尚未送出。直屬主管目前沒有此類申請的審核權限，請人資確認後再送。'),
    {code:'trial_request_reviewer_unavailable'});
-  if(data.trial_anomaly_id)wfValidateTrialMissingCorrection(d,applicant,data,trialEmployee);
+  const origin=data.trial_anomaly_id?wfValidateTrialMissingCorrection(d,applicant,data,trialEmployee):null;
   if(trialEmployee&&data.kind==='leave')wfTrialCheckLeaveQuota(d,applicant,data);
-  const {trial_correction_type:checkedType,...record}=data;
-  add('requests',{...record,reviewer_member_id:reviewer?.id||null,status:'pending',created_at:now});
+  const {trial_correction_type:checkedType,trial_anomaly_origin:ignoredOrigin,...record}=data;
+  add('requests',{...record,...(origin?{trial_anomaly_origin:origin}:{}),reviewer_member_id:reviewer?.id||null,status:'pending',created_at:now});
   if(reviewer)add('notifications',{recipient_member_id:reviewer.id,title:'新的待審申請',body:applicant.display_name+' 提出'+kind(data.kind)+'申請。',created_at:now,read_at:null});
   break;
  }
@@ -1761,7 +1761,8 @@ function showRequest(requestKind='leave',missing=null){
  const body='<form data-form="request" data-request-kind="'+esc(requestKind)+'"><input type="hidden" name="kind" value="'+esc(requestKind)+'">'+
   (context?'<p class="request-hint">異常日期（台灣）：<time datetime="'+esc(context.day)+'">'+esc(context.day)+
    '</time>。這不是實際打卡時間；請自行填寫真實出勤區間與原因。</p>'+
-   (trialAnomalyId?'<p class="request-hint">'+esc(wfTrialCorrectionDateHint(context.type==='漏上班卡'?'missing_in':'missing_out'))+'</p>':''):'')+
+   (trialAnomalyId?wfTrialCorrectionOriginHtml(context.trialOrigin)+
+    '<p class="request-hint">'+esc(wfTrialCorrectionDateHint(context.type==='漏上班卡'?'missing_in':'missing_out'))+'</p>':''):'')+
   '<div class="form-grid">'+formFields(fields)+'</div>'+tip+
   '<p id="wfRequestReceiptNotice" class="notice" role="status" hidden></p>'+
   (wfIsEmployeeTrial()?'<p id="wfTrialRequestRouteNotice" class="notice" role="alert" tabindex="-1" hidden></p>':'')+
@@ -4524,6 +4525,44 @@ function wfTrialMissingCorrectionState(data,member,row){
  }
  return state;
 }
+// The scheduled site is case evidence, not the employee's home branch or the GPS punch location.
+function wfTrialAnomalyOrigin(data,row){
+ const tenant=data?.tenant?.id;
+ const expected=Date.parse(row?.expected_at),created=Date.parse(row?.created_at);
+ if(!tenant||row?.tenant_id!==tenant||!row.member_id||!row.id||!Number.isFinite(expected)||
+    !['missing_in','missing_out','late','early'].includes(row.kind))return null;
+ const result={tenant_id:tenant,member_id:row.member_id,case_id:row.id,expected_at:row.expected_at,branch_id:null};
+ const matches=(data.shifts||[]).filter(s=>s.tenant_id===tenant&&s.id===row.shift_id);
+ if(matches.length!==1)return result;
+ const shift=matches[0],edge=['missing_in','late'].includes(row.kind)?shift.starts_at:shift.ends_at;
+ const version=Date.parse(shift.updated_at);
+ if(shift.member_id!==row.member_id||shift.status!=='published'||Date.parse(edge)!==expected||
+   !Number.isFinite(created)||!Number.isFinite(version)||version>created)return result;
+ const sites=(data.branches||[]).filter(b=>b.tenant_id===tenant&&b.id===shift.branch_id);
+ if(sites.length===1)result.branch_id=sites[0].id;
+ return result;
+}
+function wfTrialCorrectionOrigin(data,request){
+ if(request?.kind!=='correction'||!request.trial_anomaly_id||!request.member_id||
+    !data?.tenant?.id||request.tenant_id!==data.tenant.id)return null;
+ const prior=request.trial_anomaly_origin;
+ if(prior&&prior.tenant_id===request.tenant_id&&prior.member_id===request.member_id&&
+    prior.case_id===request.trial_anomaly_id&&Number.isFinite(Date.parse(prior.expected_at)))return prior;
+ const rows=(data.attendanceCases||[]).filter(x=>x.id===request.trial_anomaly_id&&
+  x.tenant_id===request.tenant_id&&x.member_id===request.member_id&&Object.hasOwn(wfMissingPunchTypes,x.kind));
+ return rows.length===1?wfTrialAnomalyOrigin(data,rows[0]):null;
+}
+function wfTrialAnomalyBranchLabel(data,origin){
+ const tenant=data?.tenant?.id;
+ if(!tenant||origin?.tenant_id!==tenant||!origin.branch_id)return '無法確認原班次門市';
+ const sites=(data.branches||[]).filter(b=>origin.branch_id===b.id&&b.tenant_id===tenant);
+ return sites.length===1&&typeof sites[0].name==='string'&&sites[0].name.trim()?sites[0].name:'無法確認原班次門市';
+}
+function wfTrialCorrectionOriginHtml(origin,data=app.data){
+ if(!origin)return '';
+ return '<div class="muted" data-wf-correction-origin><strong>原異常班次門市：</strong>'+esc(wfTrialAnomalyBranchLabel(data,origin))+
+  '｜<strong>原應打卡：</strong>'+esc(taiStamp(origin.expected_at))+'（台灣）</div>';
+}
 function wfTrialCorrectionDateHint(kind){
  return kind==='missing_in'?'出勤開始日期須為異常日期（台灣），時間仍可照實填寫。':
   '出勤結束日期須為異常日期（台灣）；跨夜班可從前一天開始。';
@@ -4540,6 +4579,7 @@ function wfValidateTrialMissingCorrection(data,applicant,payload,trialEmployee){
  const edge=caseRow.kind==='missing_in'?payload.starts_at:payload.ends_at;
  if(!Number.isFinite(Date.parse(edge))||!Number.isFinite(Date.parse(caseRow.expected_at))||
     taiDay(edge)!==taiDay(caseRow.expected_at))throw error(wfTrialCorrectionDateHint(caseRow.kind)+'補卡未送出。');
+ return wfTrialAnomalyOrigin(data,caseRow);
 }
 
 let wfMissingCorrectionPending=null;
@@ -4701,7 +4741,8 @@ async function wfOpenOwnMissingCorrection(id){
   const x=wfOwnOpenAnomaly(id);
   if(!x||!Object.hasOwn(wfMissingPunchTypes,x.kind))throw Error('只能從本人的待確認缺卡開啟補卡');
   if(wfTrialMissingCorrectionState(app.data,wfTrialEmployee(),x))throw Error('這個缺卡案件已有補卡紀錄，請先查看進度。');
-  showRequest('correction',{member:x.member_id,type:wfMissingPunchTypes[x.kind],day:taiDay(x.expected_at),trialAnomalyId:x.id});return;
+  showRequest('correction',{member:x.member_id,type:wfMissingPunchTypes[x.kind],day:taiDay(x.expected_at),trialAnomalyId:x.id,
+   trialOrigin:wfTrialAnomalyOrigin(app.data,x)});return;
  }
  const cached=wfOwnMissingAnomaly(id);
  if(!cached)throw Error('只能從本人的待確認缺卡開啟補卡');
@@ -4767,7 +4808,8 @@ function renderAttendanceCases(){
    (x.status==='open'&&manager()&&!wfIsEmployeeTrial()?'<button type="button" class="btn small" data-extra="anomalyResolve" data-id="'+esc(x.id)+'">結案</button>':'');
   const state=x.status==='open'?'<span class="chip pending">'+(x.employee_note?'待主管處理':'待確認')+'</span>':'<span class="chip approved">已結案</span>';
   const field=(label,value)=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>';
-  return '<article class="wf-anomaly-card" data-anomaly-id="'+esc(x.id)+'"><div class="wf-anomaly-top"><div><strong>'+esc(anomalyTitles[x.kind]||'其他出勤異常')+'</strong><small>'+ (manager()?personLabel(x.member_id)+' · ':'')+esc(branch(app.mode==='real'?x.shift?.branch_id:person(x.member_id)?.branch_id)?.name||'—')+'</small></div>'+state+'</div>'+
+  return '<article class="wf-anomaly-card" data-anomaly-id="'+esc(x.id)+'"><div class="wf-anomaly-top"><div><strong>'+esc(anomalyTitles[x.kind]||'其他出勤異常')+'</strong><small>'+ (manager()?personLabel(x.member_id)+' · ':'')+esc(app.mode==='real'?branch(x.shift?.branch_id)?.name||'—':
+    wfTrialAnomalyBranchLabel(app.data,wfTrialAnomalyOrigin(app.data,x)))+'</small></div>'+state+'</div>'+
    '<dl class="wf-anomaly-facts">'+field('應打卡',esc(taiStamp(x.expected_at)))+field('實際打卡',x.observed_at?esc(taiStamp(x.observed_at)):'未打卡')+(x.deviation_minutes?field('偏差',esc(x.deviation_minutes)+' 分鐘'):'')+'</dl>'+
    (correction?'<div class="wf-anomaly-note"><b>'+(
     correction==='approved'?'補卡已核准':'補卡待審核')+
@@ -9750,7 +9792,7 @@ function wfTrialReviewQueue(){
   const cover=r.kind==='cover',coverBlocked=cover&&(!wfTrialCoverState(app.data,r)?'班次、權限或時段已變更':!r.target_accepted_at?'等待代班人同意':'');
   const blocked=cover?coverBlocked:!swap?'':!wfTrialSwapPair(app.data,r)?'班次已變更或已開始':!r.target_accepted_at?'等待對方同意':!canReviewBoth?'無雙方審核權限':'';
   const approve=blocked?'<span class="muted">'+blocked+'</span>':'<button class="btn small primary" data-action="approve" data-id="'+esc(r.id)+'">核准</button>';
-  return [personLabel(r.member_id),esc(wfRequestTypeLabel(r)),wfRequestPeriodCell(r),esc(r.reason||'—')+(cover?'<p class="muted">代班人：'+personLabel(r.target_member_id)+'｜'+esc(branch(r.cover_offer?.branch_id)?.name||'—')+'</p>':''),cover?wfTrialCoverStatus(r):status(r.status),r.status==='pending'?'<div class="flex">'+approve+'<button class="btn small danger" data-action="reject" data-id="'+esc(r.id)+'">駁回</button></div>':esc(r.decision_note||'已處理')];
+  return [personLabel(r.member_id),esc(wfRequestTypeLabel(r)),wfRequestPeriodCell(r),esc(r.reason||'—')+wfTrialCorrectionOriginHtml(wfTrialCorrectionOrigin(app.data,r))+(cover?'<p class="muted">代班人：'+personLabel(r.target_member_id)+'｜'+esc(branch(r.cover_offer?.branch_id)?.name||'—')+'</p>':''),cover?wfTrialCoverStatus(r):status(r.status),r.status==='pending'?'<div class="flex">'+approve+'<button class="btn small danger" data-action="reject" data-id="'+esc(r.id)+'">駁回</button></div>':esc(r.decision_note||'已處理')];
  });
  const chooser='<div class="request-filters" role="group" aria-label="簽核清單篩選">'+
   Object.entries(wfTrialReviewViewNames).map(([key,label])=>'<button type="button" class="request-filter '+
@@ -9914,7 +9956,7 @@ function wfEmployeeTrialRender(){
   const unrouted=x.status==='pending'&&wfTrialRoutedRequestKind(x.kind)&&!wfTrialRequestReviewer(app.data,me,x.kind,reviewerId);
   const route=unrouted?'<p class="muted">此筆目前沒有可審核的主管，請聯絡人資。</p>':'';
   const cover=x.kind==='cover';
-  return [esc(wfRequestTypeLabel(x)),wfRequestPeriodCell(x),wfTrialApplicantReason(x)+(cover?'<p class="muted">代班人：'+personLabel(x.target_member_id)+'</p>':''),personLabel(reviewerId)+route,cover?wfTrialCoverStatus(x):status(x.status),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':'—'];
+  return [esc(wfRequestTypeLabel(x)),wfRequestPeriodCell(x),wfTrialApplicantReason(x)+wfTrialCorrectionOriginHtml(wfTrialCorrectionOrigin(app.data,x))+(cover?'<p class="muted">代班人：'+personLabel(x.target_member_id)+'</p>':''),personLabel(reviewerId)+route,cover?wfTrialCoverStatus(x):status(x.status),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':'—'];
  });
  const shortcut=(tab,label)=>'<button type="button" class="btn" data-employee-trial-tab="'+tab+'">'+label+'</button>';
  if(app.tab==='overview'){
