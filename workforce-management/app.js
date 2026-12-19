@@ -120,7 +120,11 @@ function personLabel(id){return esc(person(id)?.display_name||app.data?.orgRevie
 function options(items,labelFn,selected=''){return items.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selected?'selected':'')+'>'+esc(labelFn(x))+'</option>').join('');}
 function role(){if(wfIsEmployeeTrial())return wfTrialEmployee()?.role||'employee';if(app.mode==='demo')return 'owner';return (app.data?.members||[]).find(x=>x.tenant_id===app.tenantId&&x.user_id===app.user?.id)?.role||'employee';}
 function manager(){return ['owner','hr','manager'].includes(role());}
-function banner(m,err=false){$('toast').insertAdjacentHTML('beforeend','<div class="toast '+(err?'error':'')+'">'+esc(err?wfUserError(m):m)+'</div>');setTimeout(()=>{const e=$('toast').firstElementChild;if(e)e.remove();},4800);}
+function banner(m,err=false){
+ const box=$('toast');
+ box.insertAdjacentHTML('beforeend','<div class="toast '+(err?'error':'')+'">'+esc(err?wfUserError(m):m)+'</div>');
+ const notice=box.lastElementChild;setTimeout(()=>notice?.remove(),4800);return notice;
+}
 let wfAuthGeneration=0;
 let wfWorkspaceGeneration=0;
 function wfWorkspaceScope(){
@@ -296,10 +300,29 @@ function wfTrialBalances(data){
  const on=today(),policies=wfTrialLeavePolicies(data,on);data.leaveBalances={};
  for(const m of data.members||[])data.leaveBalances[m.id]=policies.map(p=>wfTrialLeaveBalance(data,m,p,on)).filter(Boolean);
 }
+// Compare real half-open intervals across all leave kinds, not just the balance ledger's current policy.
+function wfTrialOverlappingLeave(data,member,request,excludeId=null){
+ const tenant=data.tenant?.id,start=Date.parse(request.starts_at),end=Date.parse(request.ends_at);
+ if(!tenant||member?.tenant_id!==tenant||!member.id||!Number.isFinite(start)||!(end>start))return null;
+ return (data.requests||[]).find(row=>{
+  if(row.tenant_id!==tenant||row.member_id!==member.id||row.kind!=='leave'||
+    row.id===excludeId||!['pending','approved'].includes(row.status))return false;
+  const from=Date.parse(row.starts_at),to=Date.parse(row.ends_at);
+  return Number.isFinite(from)&&to>from&&from<end&&to>start;
+ })||null;
+}
 function wfTrialCheckLeaveQuota(data,member,request,approving=false){
  const error=message=>Object.assign(Error(message),{code:'trial_leave_quota'});
  const start=Date.parse(request.starts_at),end=Date.parse(request.ends_at);
  if(!(end>start)||end-start>31*86400000)throw error('請確認有效的請假時段。');
+ const conflict=wfTrialOverlappingLeave(data,member,request,approving?request.id:null);
+ if(conflict){
+  const tai=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const period=tai.format(new Date(conflict.starts_at))+' ～ '+tai.format(new Date(conflict.ends_at))+'（台灣）';
+  const existing=conflict.status==='approved'?'已核准':'待審';
+  throw Object.assign(Error(approving?'核准前發現同一員工已有重疊的'+existing+'請假：'+period+'。本單仍為待審；請先處理重疊申請。':
+   '與你'+existing+'的請假時段重疊：'+period+'。本單未送出，請調整時段。'),{code:'trial_leave_overlap'});
+ }
  let on=taiDay(request.starts_at),at=start;
  const policyFor=day=>wfTrialLeavePolicies(data,day).find(p=>p.leave_kind===request.leave_kind);
  const initial=policyFor(on);
@@ -885,7 +908,9 @@ async function action(name,data,form){
    else if(name==='availability')result=await call('/rest/v1/wm_availability','POST',{tenant_id,member_id:data.member_id,starts_at:data.starts_at,ends_at:data.ends_at,available:data.available,note:data.note||''},app.token);
    else throw Error('尚未支援此操作');
   }
-  closeModal();app.busy=false;await reload(true);banner(name==='request'?'申請已送出，等待審核':name==='clock'?'打卡已完成':'操作已完成');
+  closeModal();app.busy=false;await reload(true);
+  const notice=banner(name==='request'?'申請已送出，等待審核':name==='clock'?'打卡已完成':'操作已完成');
+  if(name==='request'&&data.kind==='leave'&&wfIsEmployeeTrial())wfTrialLeaveReceipt=notice;
   return result;
  }catch(e){app.busy=false;if(!wfTrialInlineRequestNotice(form,e))banner(e.message,true);throw e;}
 }
@@ -1650,8 +1675,9 @@ const REQUEST_KINDS={
 };
 const wfBuiltinLeaveChoices=[['annual','特休'],['sick','病假'],['personal','事假'],['other','其他假']];
 const wfRequestFormScopes=new WeakMap(),wfTrialMissingCorrectionForms=new WeakMap();
+let wfTrialLeaveReceipt=null;
 function wfTrialInlineRequestNotice(form,error){
- if(!['trial_request_reviewer_unavailable','trial_leave_quota','trial_missing_correction'].includes(error?.code))return null;
+ if(!['trial_request_reviewer_unavailable','trial_leave_quota','trial_leave_overlap','trial_missing_correction'].includes(error?.code))return null;
  return form?.querySelector('#wfTrialRequestRouteNotice')||null;
 }
 function wfLeaveStartDay(local){
@@ -1706,6 +1732,8 @@ function wfCheckLeavePolicyChoice(form,local,selected){
 }
 function showRequest(requestKind='leave',missing=null){
  if(!REQUEST_KINDS[requestKind])throw Error('不支援的申請項目');
+ // Opening the next trial leave should not show the previous application's success.
+ if(requestKind==='leave'&&wfIsEmployeeTrial()){wfTrialLeaveReceipt?.remove();wfTrialLeaveReceipt=null;}
  const context=requestKind==='correction'?missing:null;
  const config=REQUEST_KINDS[requestKind],day=wfIsEmployeeTrial()&&requestKind==='overtime'?dayAdd(today(),1):today();
  const leaveOptions=requestKind==='leave'?wfLeavePolicyOptions(day):[];

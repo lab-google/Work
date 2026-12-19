@@ -543,7 +543,7 @@ test('local trial uses durable isolated data and default attendance settings can
  const stale=await vm.runInContext("demo()",context);context.stale=stale;
  await assert.rejects(vm.runInContext("demo('request',{member_id:app.data.members.find(m=>m.employee_code==='W006').id,kind:'leave',leave_kind:'personal',starts_at:'2026-12-10T01:00:00Z',ends_at:'2026-12-10T03:00:00Z',reason:'不可送給沒有試用審核入口的負責人'})",context),/沒有此類申請的審核權限/);
  vm.runInContext("app.trialEmployeeCode='W003'",context);
- await vm.runInContext("demo('request',{member_id:app.data.members.find(m=>m.employee_code==='W003').id,kind:'leave',leave_kind:'personal',starts_at:'2026-12-10T01:00:00Z',ends_at:'2026-12-10T03:00:00Z',reason:'跨分頁更新'})",context);
+ await vm.runInContext("demo('request',{member_id:app.data.members.find(m=>m.employee_code==='W003').id,kind:'leave',leave_kind:'personal',starts_at:'2026-12-10T04:00:00Z',ends_at:'2026-12-10T05:00:00Z',reason:'跨分頁更新'})",context);
  assert.throws(()=>vm.runInContext("wfTrialPersist(stale)",context),/其他分頁已更新/);
  assert.doesNotMatch(src,/\/rpc\/wm_demo_/);
 });
@@ -1332,4 +1332,42 @@ test('employee trial one-way cover needs exact eligible scope and both approvals
  assert.equal(entry.member_id,to.id);assert.equal(sibling.member_id,to.id);assert.equal(original.status,'approved');
  assert.throws(()=>exec('review',yes,supervisor),/待處理/);
  assert.deepEqual(d.notifications.slice(-2).map(n=>n.recipient_member_id),[from.id,to.id]);
+});
+
+test('trial leave rejects another pending or approved overlap before double-reserving, even across kinds or midnight',()=>{
+ const a=src.indexOf('function wfTrialOverlappingLeave('),b=src.indexOf('function wfTrialMonth(',a);
+ assert.ok(a>0&&b>a);
+ const {overlap,verify}=new Function('taiDay','wfTrialLeavePolicies','wfTrialLeaveBalance',
+  src.slice(a,b)+';return {overlap:wfTrialOverlappingLeave,verify:wfTrialCheckLeaveQuota};'
+ )(
+  stamp=>new Date(Date.parse(stamp)+8*3600000).toISOString().slice(0,10),
+  ()=>[{leave_kind:'annual',balance_required:true},{leave_kind:'other',balance_required:false}],
+  ()=>({available:80,ends_before:'2027-01-01'})
+ );
+ const tenant_id='T',member={id:'M',tenant_id},d={tenant:{id:tenant_id},requests:[]};
+ const first={id:'first',tenant_id,kind:'leave',leave_kind:'annual',member_id:member.id,status:'pending',
+  starts_at:'2026-12-20T22:30+08:00',ends_at:'2026-12-21T00:30+08:00'};
+ const second={...first,id:'second',leave_kind:'other',starts_at:'2026-12-20T15:30:00Z',ends_at:'2026-12-20T17:30:00Z'};
+ const adjacent={...second,starts_at:'2026-12-21T00:30+08:00'};
+ const expected=state=>error=>error.code==='trial_leave_overlap'&&error.message.includes(state)&&error.message.includes('台灣');
+ d.requests=[first];
+ assert.throws(()=>verify(d,member,second),expected('待審'));
+ assert.doesNotThrow(()=>verify(d,member,adjacent));
+ assert.doesNotThrow(()=>verify(d,member,first,true),'a pending application is excluded from its own approval check');
+ const beforeApproval=JSON.stringify(d);
+ d.requests.push(second);
+ const two=JSON.stringify(d);
+ assert.throws(()=>verify(d,member,first,true),expected('核准前'));
+ assert.equal(JSON.stringify(d),two,'checking the old duplicate cannot mutate either request');
+ d.requests.pop();
+ assert.equal(JSON.stringify(d),beforeApproval);
+ for(const changed of [{status:'rejected'},{status:'withdrawn'},{status:'cancelled'},{kind:'overtime'},
+                      {tenant_id:'U'},{member_id:'OTHER'},{ends_at:first.starts_at}]){
+  d.requests=[{...first,...changed}];
+  assert.equal(overlap(d,member,second),null);
+  assert.doesNotThrow(()=>verify(d,member,second));
+ }
+ d.requests=[{...first,status:'approved'}];
+ assert.throws(()=>verify(d,member,second),expected('已核准'));
+ assert.doesNotThrow(()=>verify(d,{id:'N',tenant_id},second));
 });

@@ -493,7 +493,7 @@ test('trial leave uses the same scoped period ledger to display, hold and approv
  const member={id:'A',tenant_id:'T',hired_on:'2020-07-15'};
  const policy={tenant_id:'T',leave_kind:'annual',label:'特別休假',is_active:true,effective_from:'2026-01-01',yearly_basis:'calendar',balance_required:true};
  const row=(year,hours,extra={})=>({tenant_id:'T',member_id:'A',leave_kind:'annual',year,hours,...extra});
- const request=(from,to,extra={})=>({tenant_id:'T',member_id:'A',kind:'leave',leave_kind:'annual',status:'pending',starts_at:from+'+08:00',ends_at:to+'+08:00',...extra});
+ const request=(from,to,extra={})=>({id:'ledger-'+from,tenant_id:'T',member_id:'A',kind:'leave',leave_kind:'annual',status:'pending',starts_at:from+'+08:00',ends_at:to+'+08:00',...extra});
  const data={tenant:{id:'T'},members:[member],leavePolicies:[policy],entitlements:[row(2026,4),row(2027,2),row(2026,99,{tenant_id:'U'})],requests:[]};
  const six=request('2026-12-31T10:00','2026-12-31T16:00');
  assert.throws(()=>guard(data,member,six),/需要 6 小時，可用 4 小時/);
