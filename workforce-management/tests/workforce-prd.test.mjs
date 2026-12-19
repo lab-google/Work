@@ -1621,3 +1621,42 @@ test('trial cover notice routes only the exact current authorized role and origi
  assert.equal(reference.read_at,null);
  assert.equal(target({...data,requests:[req,second,{...second}]},recipient,reference),null);
 });
+
+test('trial correction receipt is versioned separately and report admits only the same authorized approved case',()=>{
+ const slice=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i);assert.ok(i>0&&j>i);return src.slice(i,j);};
+ const core=slice('const wfTrialCorrectionTypes=','// Only a request started from this exact trial case');
+ const compare=slice('function wfTrialCorrectionAuditRows(','function wfTrialCorrectionAuditPanel(');
+ const {write,report}=new Function('wfTrialCanReview','wfTrialCorrectionOrigin',core+compare+
+  ';return {write:wfTrialApprovedCorrectionVersion,report:wfTrialCorrectionAuditRows};')(
+   (_,r,m)=>m.role==='manager'&&r.reviewer_member_id===m.id&&r.member_id!==m.id,(_,r)=>r.trial_anomaly_origin);
+ const tenant='T',tenant_id=tenant,member={id:'W',tenant_id,status:'active',display_name:'本人'},
+  authorized={id:'A',tenant_id,status:'active',role:'manager',display_name:'主管'};
+ const start='2026-12-21T23:15:00+08:00',end='2026-12-22T01:15:00+08:00',now='2026-12-23T00:00:00Z';
+ const r={id:'rq',kind:'correction',tenant_id,member_id:'W',reviewer_member_id:'A',status:'pending',
+  starts_at:start,ends_at:end,trial_anomaly_id:'anomaly',trial_anomaly_origin:{case_id:'anomaly',branch_id:'X'},
+  reason:'【漏下班卡】personal details not for the report'};
+ const data={tenant:{id:tenant,is_demo:true},members:[member,authorized],branches:[{id:'X',tenant_id,name:'工作地點'}],
+  requests:[r],punches:[{id:'raw-punch',punched_at:start}],corrections:[]};
+ const asBlueprint=JSON.stringify(data);
+ assert.throws(()=>write(data,r,{...authorized,tenant_id:'else'},now),/未建立/);
+ assert.throws(()=>write(data,{...r,member_id:'A'},authorized,now),/未建立/);
+ assert.throws(()=>write(data,{...r,reason:'bad'},authorized,now),/未建立/);
+ const v=write(data,r,authorized,now);assert.deepEqual([v.version,v.approved_by,v.original_case_id,v.scheduled_branch_id],[1,'A','anomaly','X']);
+ assert.equal(JSON.stringify(data),asBlueprint,'the version constructor must not edit a punch or request');
+ data.corrections.push({id:'version',tenant_id,...v});
+ assert.throws(()=>write(data,r,authorized,now),/未建立/,'prevent a duplicate version');
+ const own=new Map([[member.id,member]]),day=Date.parse('2026-12-22T00:00:00+08:00');
+ const show=(d=data,allow=own,left=day,right=day+86400000,site='')=>report(d,tenant,allow,left,right,site);
+ assert.deepEqual(show(),[],'receipt without completed decision is not evidence');
+ Object.assign(r,{status:'approved',decided_at:now,decided_by:authorized.id});
+ assert.deepEqual(show().map(x=>[x.requestId,x.version,x.from,x.to,x.reviewer,x.site]),[['rq',1,start,end,'主管','工作地點']]);
+ assert.ok(!JSON.stringify(show()).includes('personal details'));
+ assert.deepEqual(show(data,new Map()),[]);
+ assert.deepEqual(show(data,own,day,day+86400000,'unrelated'),[]);
+ assert.deepEqual(show(data,own,Date.parse(end),Date.parse(end)+86400000),[],'touching midnight or query boundary alone is not overlap');
+ const corrupted=structuredClone(data);corrupted.corrections[0].approved_by='W';
+ assert.deepEqual(show(corrupted),[]);
+ assert.deepEqual(show({...data,requests:[r,{...r}]}),[]);
+ assert.deepEqual(show({...data,corrections:[...data.corrections,{...data.corrections[0]}]}),[]);
+ assert.deepEqual(data.punches,[{id:'raw-punch',punched_at:start}]);
+});

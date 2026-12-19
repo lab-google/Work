@@ -728,7 +728,11 @@ async function demo(action='snapshot',data={}){
   const origin=data.trial_anomaly_id?wfValidateTrialMissingCorrection(d,applicant,data,trialEmployee):null;
   if(trialEmployee&&data.kind==='leave')wfTrialCheckLeaveQuota(d,applicant,data);
   const {trial_correction_type:checkedType,trial_anomaly_origin:ignoredOrigin,...record}=data;
-  add('requests',{...record,...(origin?{trial_anomaly_origin:origin}:{}),reviewer_member_id:reviewer?.id||null,status:'pending',created_at:now});
+  if(trialEmployee&&record.kind==='correction'&&!wfTrialCorrectionTypes.has(checkedType))
+   throw Error('無法確認補卡類型，未送出。');
+  add('requests',{...record,...(origin?{trial_anomaly_origin:origin}:{}),
+   ...(trialEmployee&&record.kind==='correction'?{trial_correction_type:checkedType}:{}),
+   reviewer_member_id:reviewer?.id||null,status:'pending',created_at:now});
   if(reviewer)add('notifications',{recipient_member_id:reviewer.id,title:'新的待審申請',body:applicant.display_name+' 提出'+kind(data.kind)+'申請。',created_at:now,read_at:null});
   break;
  }
@@ -770,6 +774,11 @@ async function demo(action='snapshot',data={}){
   if(wfIsEmployeeTrial()&&data.status==='approved'&&request.kind==='leave'){
    wfTrialRequireLeaveApprovalReview(d,request,actor,data.trialLeaveReview);
    wfTrialCheckLeaveQuota(d,find('members',request.member_id),request,true);
+  }
+  // Append the independently scoped review version, never backfill a raw punch or recompute payroll.
+  if(wfIsEmployeeTrial()&&request.kind==='correction'&&data.status==='approved'){
+   const version=wfTrialApprovedCorrectionVersion(d,request,actor,now);
+   d.corrections||=[];add('corrections',version);
   }
   Object.assign(request,{status:data.status,decision_note:data.note,decided_at:now,decided_by:wfIsEmployeeTrial()?actor.id:null});
   add('notifications',{recipient_member_id:request.member_id,request_id:request.id,request_decision:request.status,title:'申請審核結果',
@@ -2369,8 +2378,8 @@ $('overlay').addEventListener('submit',async e=>{
      if(kindValue==='correction'){
       if(!['漏上班卡','漏下班卡','上下班皆漏卡','出勤時間更正'].includes(f.correction_type))throw Error('請選擇補卡類型');
       const anomaly=wfTrialMissingCorrectionForms.get(form);
-      if(anomaly&&app.mode==='demo'&&wfIsEmployeeTrial()){
-       f.trial_anomaly_id=anomaly;
+      if(app.mode==='demo'&&wfIsEmployeeTrial()){
+       if(anomaly)f.trial_anomaly_id=anomaly;
        f.trial_correction_type=f.correction_type;
       }
       f.reason='【'+f.correction_type+'】'+f.reason;
@@ -4686,6 +4695,27 @@ app.anomalyFrom=dayAdd(today(),-7);
 app.anomalyThrough=today();
 const anomalyTitles={missing_in:'缺上班卡',missing_out:'缺下班卡',late:'遲到',early:'早退'};
 const wfMissingPunchTypes={missing_in:'漏上班卡',missing_out:'漏下班卡'};
+const wfTrialCorrectionTypes=new Set(['漏上班卡','漏下班卡','上下班皆漏卡','出勤時間更正']);
+function wfTrialStoredCorrectionType(request){
+ // Older pending browser trials store the structured choice in this exact prefix.
+ const old=/^【([^】]+)】/.exec(request?.reason||'')?.[1];
+ const type=request?.trial_correction_type||old;
+ return wfTrialCorrectionTypes.has(type)?type:null;
+}
+function wfTrialApprovedCorrectionVersion(data,request,actor,now){
+ const tenant=data?.tenant?.id,type=wfTrialStoredCorrectionType(request);
+ const m=(data?.members||[]).find(row=>row.id===request?.member_id&&row.tenant_id===tenant&&row.status==='active');
+ if(!data?.tenant?.is_demo||!tenant||request?.tenant_id!==tenant||request.kind!=='correction'||
+    request.status!=='pending'||!request.id||!m||!type||!(Date.parse(request.starts_at)<Date.parse(request.ends_at))||
+    !Number.isFinite(Date.parse(now))||actor?.tenant_id!==tenant||actor.status!=='active'||
+    !wfTrialCanReview(data,request,actor)||(data.corrections||[]).some(r=>r.tenant_id===tenant&&r.request_id===request.id))
+  throw Error('無法確認這筆待審補卡的來源、類型或簽核權限，未建立補卡紀錄。');
+ // Only an explicit originating anomaly may attribute a scheduled site.
+ const origin=wfTrialCorrectionOrigin(data,request);
+ return {trial_revision:true,request_id:request.id,member_id:request.member_id,version:1,type,
+  starts_at:request.starts_at,ends_at:request.ends_at,approved_at:now,approved_by:actor.id,
+  original_case_id:origin?.case_id||null,scheduled_branch_id:origin?.branch_id||null};
+}
 // Only a request started from this exact trial case is linked; never guess from a date or reason.
 function wfTrialMissingCorrectionState(data,member,row){
  const tenant=data?.tenant?.id;
@@ -7302,8 +7332,11 @@ async function wfRunAttendanceQuery(weekly=null){
  const trialReportPlan=trialMember?{member:trialMember.id,days:Object.fromEntries(rows.map(row=>[
   row.day,wfTrialReportPlanSlots({...previewData,shifts:published},trialMember,row.day)
  ]).filter(([,slots])=>slots.length))}:null;
+ const trialCorrectionAudit=mode==='demo'&&compare&&(wfIsEmployeeTrial()||wfAdminMode)?
+  wfTrialCorrectionAuditRows(previewData,tenant,permitted,startMs,endMs,branchId):null;
  app.attendanceDetail={...criteria,scope,criteriaKey,rows,eventCount:isLeave?entries.length:entries.filter(inRawRange).length,generation,
-  ...(isRaw?{rawRole,rawSnapshot:previewData}:{}),...(trialReportPlan?{trialReportPlan}:{})};
+  ...(isRaw?{rawRole,rawSnapshot:previewData}:{}),...(trialReportPlan?{trialReportPlan}:{}),
+  ...(trialCorrectionAudit?{trialCorrectionAudit}:{})};
  app.attendanceDetailDraft=null;
  render();
 }
@@ -7351,6 +7384,44 @@ function wfTrialOpenReportPlan(day,jump=false){
   '<p class="muted">這是工作排定，不是實際打卡或補卡紀錄。</p>'+wfResponsiveRecordTable('本人已發布班次',fields,rows)+
   '<div class="modal-actions"><button type="button" class="btn" data-action="closeModal">回到出勤明細</button>'+
   '<button type="button" class="btn primary" data-wf-trial-report-plan-jump="'+esc(day)+'">開啟該週我的班表</button></div>');
+}
+function wfTrialCorrectionAuditRows(data,tenant,permitted,begin,end,branchId){
+ if(!tenant||data?.tenant?.id!==tenant||!data.tenant.is_demo||!(begin<end))return [];
+ const requests=new Map(),audits=new Map();
+ const unique=(map,id,value)=>map.set(id,map.has(id)?null:value);
+ for(const r of data.requests||[])
+  if(r.tenant_id===tenant&&r.kind==='correction'&&r.id)unique(requests,r.id,r);
+ for(const a of data.corrections||[])
+  if(a.tenant_id===tenant&&a.trial_revision===true&&a.request_id)unique(audits,a.request_id,a);
+ const members=new Map((data.members||[]).filter(m=>m.tenant_id===tenant).map(m=>[m.id,m]));
+ const branches=new Map((data.branches||[]).filter(b=>b.tenant_id===tenant).map(b=>[b.id,b.name]));
+ return [...audits.values()].filter(a=>{
+  if(!a?.id||a.version!==1||!wfTrialCorrectionTypes.has(a.type))return false;
+  const r=requests.get(a.request_id),m=permitted.get(a.member_id),reviewer=members.get(a.approved_by);
+  const starts=Date.parse(a.starts_at),ends=Date.parse(a.ends_at);
+  const origin=r?.trial_anomaly_origin;
+  if(!m||m.tenant_id!==tenant||!reviewer||!r||r.status!=='approved'||r.member_id!==a.member_id||
+     r.decided_by!==a.approved_by||r.decided_at!==a.approved_at||!Number.isFinite(Date.parse(a.approved_at))||
+     r.starts_at!==a.starts_at||r.ends_at!==a.ends_at||wfTrialStoredCorrectionType(r)!==a.type||
+     a.original_case_id&&(a.original_case_id!==r.trial_anomaly_id||origin&&origin.case_id!==a.original_case_id)||
+     a.scheduled_branch_id&&(!a.original_case_id||!branches.has(a.scheduled_branch_id)||origin&&origin.branch_id!==a.scheduled_branch_id))return false;
+  return starts<ends&&starts<end&&ends>begin&&(!branchId||a.scheduled_branch_id===branchId);
+ }).sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at)||a.id.localeCompare(b.id)).map(a=>({
+    id:a.id,requestId:a.request_id,type:a.type,member:permitted.get(a.member_id).display_name,
+    reviewer:members.get(a.approved_by).display_name,site:branches.get(a.scheduled_branch_id)||'未確認原班次門市',
+    from:a.starts_at,to:a.ends_at,approvedAt:a.approved_at,version:a.version
+ }));
+}
+function wfTrialCorrectionAuditPanel(detail){
+ const rows=detail?.trialCorrectionAudit;
+ if(!rows?.length)return '';
+ const title='已核准補卡的獨立紀錄（試用）';
+ return '<section class="notice" data-wf-trial-correction-audit aria-label="'+title+'"><h3>'+title+'</h3>'+
+  '<p>依補卡時段與所選台灣日期的重疊列出。這裡只有獨立簽核紀錄，不補寫原始打卡、不改工時或月結；門市是原異常班次，不表示實際打卡地點。</p>'+
+  wfResponsiveRecordTable(title,[['member','員工'],['type','補卡類型'],['period','申請時段（台灣）'],['site','原班次門市'],
+   ['approved','核准時間（台灣）'],['reviewer','核准主管'],['version','版本']],rows.map(row=>[
+   esc(row.member),esc(row.type),wfRequestPeriodCell({starts_at:row.from,ends_at:row.to}),esc(row.site),
+   esc(taiStamp(row.approvedAt)),esc(row.reviewer),'第 '+esc(row.version)+' 版']))+'</section>';
 }
 function wfTrialAttendanceLeaveOverlapPreview(rows){
  const conflicts=rows.flatMap(row=>(row.trialLeaveOverlap||[]).map(x=>[row,x]));
@@ -7413,7 +7484,7 @@ reports=function(){
   panel('出勤明細',dates+
   '<p class="muted" id="detailResultStatus" role="status">'+
    esc(d?countLabel:'請先查詢目前篩選條件，再查看或下載明細。')+'</p>'+
-  '<div id="detailResultRows">'+(d&&compare&&app.mode==='demo'?wfTrialAttendanceLeaveOverlapPreview(rows):'')+
+  '<div id="detailResultRows">'+(d&&compare&&app.mode==='demo'?wfTrialCorrectionAuditPanel(d)+wfTrialAttendanceLeaveOverlapPreview(rows):'')+
   wfDetailPreviewTable(d?.mode??saved?.mode,rows)+(compare&&wfIsEmployeeTrial()?wfTrialReportPlanPanel(d):'')+'</div>'+
   '<p class="muted">'+(isRaw?'分店／部門依員工歸屬篩選，不表示打卡地點。正式員工僅可查詢與下載本人資料。':
    '跨日班依實際上班打卡日期歸類；跨店打卡的分店須另與班表核對。員工只能下載自己的資料。')+'</p>')+
