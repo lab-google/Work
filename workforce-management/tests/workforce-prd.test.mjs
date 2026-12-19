@@ -1536,3 +1536,47 @@ test('trial published cancellation only expires related unfinished handoffs and 
  assert.equal(JSON.stringify([own,cancelled,other,approved,wrongCompany,wrongMember]),before);
  const after=JSON.stringify(data);resolve(data,cancelled);assert.equal(JSON.stringify(data),after);
 });
+
+function trialOverlapReportFixture(){
+ const a=src.indexOf('function attendanceRows('),b=src.indexOf('async function wfReadCompletePunchReport(',a);
+ const ctx=vm.createContext({taiDay:stamp=>new Date(Date.parse(stamp)+8*3600000).toISOString().slice(0,10),
+  taiStamp:String,wfTrialPlannedBreakMinutes:()=>null,wfValidWeeklyDate:day=>['2026-12-29','2026-12-30'].includes(day)});
+ new vm.Script(src.slice(a,b)).runInContext(ctx);
+ const day='2026-12-29',next='2026-12-30',tenant='trial-tenant';
+ const clock=(d,t)=>d+'T'+t+':00+08:00';
+ const people=new Map([['own',{id:'own',tenant_id:tenant,employee_code:'W005',display_name:'試用成員'}]]);
+ const request=(d,a,b,extra={})=>({member_id:'own',tenant_id:tenant,kind:'leave',status:'approved',
+  starts_at:clock(d,a),ends_at:clock(d,b),reason:'不要出現在報表',...extra});
+ const punch=(d,t,kind,extra={})=>({id:kind+t,tenant_id:tenant,member_id:'own',kind,punched_at:clock(d,t),...extra});
+ const compare=(events,requests,from=day,to=day)=>{
+  const byMember=ctx.wfTrialApprovedLeaveForComparison({tenant:{id:tenant},requests},tenant,people);
+  return ctx.wfCompareReportRows(events,[],from,to,people,false,{tenant,byMember});
+ };
+ const preview=(row)=>Array.from(row?.trialLeaveOverlap||[],({start,end})=>[start,end]);
+ return {day,next,clock,request,punch,compare,preview};
+}
+test('trial report flags only worked segments overlapping approved, scoped leave, not breaks, adjacency or pending',()=>{
+ const {day,clock,request,punch,compare,preview}=trialOverlapReportFixture(), ms=t=>Date.parse(clock(day,t));
+ const events=[punch(day,'14:00','IN'),punch(day,'15:00','BREAK_START'),punch(day,'15:15','BREAK_END'),punch(day,'16:20','OUT')];
+ const ordinary=compare(events,[request(day,'14:30','15:30'),request(day,'15:03','15:10'),
+  request(day,'16:20','16:30'),request(day,'15:45','16:00',{status:'pending'}),
+  request(day,'15:45','16:00',{status:'rejected'}),request(day,'15:45','16:00',{member_id:'other'}),
+  request(day,'15:45','16:00',{tenant_id:'elsewhere'}),request(day,'15:45','16:00',{kind:'correction'}),
+  request(day,'15:45','16:00',{starts_at:'2026-12-29'}),request(day,'16:00','15:45')])[0];
+ assert.deepEqual(preview(ordinary),[[ms('14:30'),ms('15:00')],[ms('15:15'),ms('15:30')]]);
+ assert.equal(ordinary.observedMinutes,125);
+ assert.equal(ordinary.plannedMinutes,null);
+ assert.doesNotMatch(JSON.stringify(ordinary),/不要出現在報表/);
+});
+test('trial overlap survives Taipei midnight attribution but never treats an incomplete session as work',()=>{
+ const {day,next,clock,request,punch,compare,preview}=trialOverlapReportFixture();
+ const leave=[request(next,'00:05','00:30')];
+ const [normal]=compare([punch(day,'23:55','IN'),punch(next,'01:15','OUT')],leave);
+ assert.equal(normal.day,day);
+ assert.deepEqual(preview(normal),[[Date.parse(clock(next,'00:05')),Date.parse(clock(next,'00:30'))]]);
+ const [incomplete]=compare([punch(day,'23:55','IN'),punch(next,'00:03','BREAK_START'),punch(next,'01:15','OUT')],leave);
+ assert.equal(incomplete.comparisonStatus,'原始打卡不完整');
+ assert.deepEqual(preview(incomplete),[]);
+ const [different]=compare([punch(day,'23:55','IN',{tenant_id:'foreign'}),punch(next,'01:15','OUT')],leave);
+ assert.deepEqual(preview(different),[]);
+});
