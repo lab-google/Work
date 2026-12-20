@@ -653,7 +653,10 @@ async function demo(action='snapshot',data={}){
  case 'leave_grant':find('members',data.member_id);upsert('entitlements',x=>x.member_id===data.member_id&&x.leave_kind===data.leave_kind&&x.year===Number(data.year),{member_id:data.member_id,leave_kind:data.leave_kind,year:Number(data.year),hours:Number(data.hours)});break;
  case 'assign_branch':upsert('memberBranches',x=>x.member_id===data.member_id&&x.branch_id===data.branch_id&&x.active_from===data.active_from,{member_id:data.member_id,branch_id:data.branch_id,active_from:data.active_from,active_until:data.active_until||null});break;
  case 'assign_department':find('members',data.member_id).department_id=data.department_id||null;break;
- case 'employee_status':find('members',data.member_id).status=data.status;break;
+ case 'employee_status':{
+  if(!wfTrialEmploymentAllowed(d))throw Error('只有企業試用管理者可以調整試用員工。');
+  result=wfApplyTrialEmployment(d,data,now);break;
+ }
  case 'month_report':return wfTrialMonth(d,data.year,data.month);
  case 'month_close':{if(d.closures.some(x=>x.year===data.year&&x.month===data.month))throw Error('此月份已鎖定');if(data.year+'-'+String(data.month).padStart(2,'0')>=today().slice(0,7))throw Error('該月份尚未結束');add('closures',{year:data.year,month:data.month,closed_at:now,snapshot:wfTrialMonth(d,data.year,data.month)});break;}
  case 'period_adjustment':find('closures',data.closure_id);find('members',data.member_id);add('adjustments',{closure_id:data.closure_id,member_id:data.member_id,minutes_delta:Number(data.minutes_delta),reason:data.reason,created_at:now});break;
@@ -8010,7 +8013,13 @@ function wfManageButton(label,op,id='',extra=''){return '<button type="button" c
 function wfManageCanEditMember(m){return wfOrgCanEdit()&&m.role!=='owner'&&(role()==='owner'||m.role!=='hr');}
 function wfManageMemberActions(m){
  if(!wfManageCanEditMember(m))return '';
- return '<div class="wf-org-actions">'+wfManageButton('編輯','edit',m.id)+(app.mode==='real'?'<button type="button" class="btn small '+(m.status==='active'?'danger':'')+'" data-wf-lifecycle="employment" data-id="'+esc(m.id)+'" data-status="'+(m.status==='active'?'inactive':'active')+'">'+(m.status==='active'?'停用／離職':'恢復在職')+'</button>':'')+(app.mode==='real'&&role()==='owner'&&!m.user_id?'<button type="button" class="btn small" data-action="inviteMember" data-id="'+esc(m.id)+'">產生邀請</button>':'')+'</div>';
+ const active=m.status==='active',trial=wfTrialEmploymentAllowed()&&!m.user_id&&['active','inactive'].includes(m.status);
+ return '<div class="wf-org-actions">'+wfManageButton('編輯','edit',m.id)+(app.mode==='real'||trial?
+  '<button type="button" class="btn small '+(active?'danger':'')+'" data-wf-lifecycle="employment" data-id="'+esc(m.id)+'" data-status="'+(active?'inactive':'active')+'">'+
+   (trial?(active?'停用試用身分':'恢復試用身分'):(active?'停用／離職':'恢復在職'))+'</button>':'')+
+  (trial&&(app.data?.trialEmploymentHistory||[]).some(e=>e.tenant_id===app.tenantId&&e.member_id===m.id)?
+   '<button type="button" class="btn small" data-wf-lifecycle="trialEmploymentHistory" data-id="'+esc(m.id)+'">查看異動歷程</button>':'')+
+  (app.mode==='real'&&role()==='owner'&&!m.user_id?'<button type="button" class="btn small" data-action="inviteMember" data-id="'+esc(m.id)+'">產生邀請</button>':'')+'</div>';
 }
 function wfManageUnitTable(){
  const units=app.data?.departments||[],edit=wfOrgCanEdit();
@@ -8971,6 +8980,79 @@ function wfOpenLeaveCancelDecision(id,approve){
    {name:'p_approve',label:'審核決定',wide:true,html:'<input name="p_approve" type="hidden" value="'+String(approve)+'"><p>'+(approve?'同意取消原請假':'維持原已核准請假')+'</p>'}
   ],approve?'確認同意取消':'確認駁回'));
 }
+// ORG-10/15 employment lifecycle rehearsal; identity and original records are never replaced.
+function wfTrialEmploymentAllowed(data=app.data){
+ return wfAdminMode&&app.mode==='demo'&&['employees','org'].includes(app.tab)&&data?.tenant?.is_demo===true&&data.tenant.id===app.tenantId;
+}
+function wfTrialEmploymentSnapshot(data,id,to,at){
+ const tenant=data?.tenant?.is_demo===true&&data.tenant.id;
+ const owners=(data?.members||[]).filter(m=>m.tenant_id===tenant&&m.role==='owner'&&m.status==='active'&&!m.user_id);
+ const matching=(data?.members||[]).filter(m=>m.id===id&&m.tenant_id===tenant&&!m.user_id&&m.role!=='owner');
+ const m=matching[0],now=Date.parse(at);
+ if(!tenant||owners.length!==1||matching.length!==1||!Number.isFinite(now)||!['active','inactive'].includes(m?.status)||
+    !['active','inactive'].includes(to)||m.status===to)return null;
+ const blocks=[];
+ if(to==='inactive'){
+  const mine=row=>row.tenant_id===tenant;
+  if(data.members.some(x=>mine(x)&&x.reports_to===id&&x.status==='active'))
+   blocks.push('仍有在職直屬員工，請先調整主管關係。');
+  if((data.shifts||[]).some(s=>mine(s)&&s.member_id===id&&s.status==='published'&&!(Date.parse(s.ends_at)<=now)))
+   blocks.push('尚有未完成的已發布班次，請先取消或完成交接。');
+  if(['requests','leaveCancellations','leaveAmendments','availability'].some(table=>(data[table]||[]).some(r=>
+   mine(r)&&r.status==='pending'&&[r.member_id,r.target_member_id,r.reviewer_member_id].includes(id))))
+   blocks.push('仍有尚未處理的申請，請先完成審核、交接或撤回。');
+  const latest=wfTrialLatestPunch(data,id),stamp=Date.parse(latest?.punched_at);
+  if(['IN','BREAK_START','BREAK_END'].includes(latest?.kind)&&stamp<=now&&stamp>now-36*3600000)
+   blocks.push('原始打卡仍在上班或休息中，請先完成下班。');
+ }
+ return {id,tenant,actor:owners[0].id,from:m.status,to,revision:m.trial_employment_revision||null,
+  name:m.display_name,leftOn:m.left_on||null,blocks};
+}
+function wfApplyTrialEmployment(data,payload,now){
+ const current=wfTrialEmploymentSnapshot(data,payload.member_id,payload.status,now),original=payload.trialReview;
+ if(!current||!original||['id','tenant','actor','from','to','revision','name','leftOn'].some(k=>current[k]!==original[k]))
+  throw Error('員工狀態或資料已變更，請重新查看後操作。');
+ if(current.blocks.length)throw Error(current.blocks.join(' '));
+ const note=String(payload.reason||'').trim();
+ if([...note].length<5||[...note].length>500)throw Error('請填寫 5～500 字人員異動原因。');
+ const member=data.members.find(m=>m.tenant_id===current.tenant&&m.id===current.id),revision=crypto.randomUUID();
+ Object.assign(member,{status:current.to,left_on:current.to==='inactive'?taiDay(now):null,trial_employment_revision:revision});
+ (data.trialEmploymentHistory||=[]).push({id:revision,tenant_id:current.tenant,member_id:current.id,
+  actor_id:current.actor,from:current.from,to:current.to,at:now,reason:note});
+ return {member_id:current.id,status:current.to,history_preserved:true};
+}
+function wfOpenTrialEmploymentHistory(opener){
+ if(!wfTrialEmploymentAllowed()||app.busy||!opener.isConnected)return;
+ const live=wfTrialRead(),id=opener.dataset.id;
+ const m=(live.members||[]).find(x=>x.id===id&&x.tenant_id===app.tenantId&&!x.user_id&&x.role!=='owner');
+ if(!m||!wfTrialEmploymentAllowed(live))throw Error('無法確認這位試用員工。');
+ const events=(live.trialEmploymentHistory||[]).filter(e=>e.member_id===id&&e.tenant_id===m.tenant_id)
+  .sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+ openModal('試用人員異動歷程','<div id="wfTrialEmploymentHistory"><p><strong>'+esc(m.display_name)+'</strong> · '+
+  esc(m.employee_code)+' '+status(m.status)+'</p>'+
+  wfResponsiveRecordTable('試用人員異動歷程',[['time','時間（台灣）'],['changes','狀態異動'],['actor','操作人'],['reason','原因']],
+   events.map(e=>[esc(taiStamp(e.at)),status(e.from)+' → '+status(e.to),
+    esc((live.members||[]).find(x=>x.id===e.actor_id&&x.tenant_id===m.tenant_id)?.display_name||'企業試用管理者'),esc(e.reason)]))+
+  '<p class="muted">只顯示本瀏覽器的管理者試用紀錄，既有班表及原始出勤並未刪除。</p></div>');
+ const dialog=$('overlay').firstElementChild,close=dialog.querySelector('[data-action="closeModal"]');
+ wfModalOpener.set(dialog,opener);close.focus();
+ dialog.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeModal();}else if(e.key==='Tab')e.preventDefault();});
+}
+async function wfSubmitTrialEmployment(form,submit){
+ const source=wfEmploymentForms.get(form),current=()=>form.isConnected&&wfTrialEmploymentAllowed()&&source?.scope===wfWorkspaceScope()&&source.tab===app.tab;
+ const error=$('wfTrialEmploymentProblem');
+ if(!current()||!source?.trial||app.busy||submit.disabled)return;
+ const fields=new FormData(form);
+ if(fields.get('p_member')!==source.id||fields.get('p_status')!==source.status)return;
+ submit.disabled=true;app.busy=true;
+ let result;
+ try{result=await demo('employee_status',{member_id:source.id,status:source.status,trialReview:source.trial,reason:fields.get('p_reason')});}
+ catch(e){if(current()&&error){error.textContent=e.message;error.hidden=false;error.focus();}return;}
+ finally{app.busy=false;if(current())submit.disabled=false;}
+ if(!current()||result?.member_id!==source.id||result.status!==source.status)return;
+ closeModal();await reload(true);
+ banner('試用身分已'+(result.status==='inactive'?'停用':'恢復')+'，原始紀錄已保留。');
+}
 const wfEmploymentForms=new WeakMap(),wfEmploymentWrites=new WeakSet();
 const wfEmploymentUnknown='無法確認在職狀態是否已變更，請先重新載入核對原員工，不要直接重送。';
 function wfEmploymentTarget(id,targetStatus){
@@ -9038,15 +9120,26 @@ async function wfSubmitEmploymentStatus(form,submit){
 function wfOpenEmploymentChange(id,targetStatus){
  const m=wfEmploymentTarget(id,targetStatus);
  if(!m)throw Error('沒有權限調整員工在職狀態，或員工狀態已變更');
- openModal(targetStatus==='inactive'?'停用／離職員工':'恢復員工在職',
+ const isTrial=wfTrialEmploymentAllowed(),trial=isTrial?wfTrialEmploymentSnapshot(wfTrialRead(),id,targetStatus,new Date().toISOString()):null;
+ if(isTrial&&!trial)throw Error('無法核對試用員工，請重新查看。');
+ openModal(isTrial?(targetStatus==='inactive'?'停用試用身分':'恢復試用身分'):(targetStatus==='inactive'?'停用／離職員工':'恢復員工在職'),
   modalForm('wf_employment_status',[
-  {name:'p_member',label:'對象',wide:true,html:'<input name="p_member" type="hidden" value="'+esc(id)+'"><p>'+esc(m.display_name)+'</p>'},
+  {name:'p_member',label:'對象',wide:true,html:'<input name="p_member" type="hidden" value="'+esc(id)+'"><p>'+esc(trial?.name||m.display_name)+'</p>'},
   {name:'p_status',label:'目標狀態',wide:true,html:'<input name="p_status" type="hidden" value="'+esc(targetStatus)+'"><p>'+(targetStatus==='inactive'?'停用（保留歷史紀錄）':'恢復在職')+'</p>'},
   {name:'p_reason',label:'人員異動原因（至少 5 字）',wide:true,html:'<textarea name="p_reason" required minlength="5" maxlength="500" rows="3"></textarea>'}
   ],targetStatus==='inactive'?'確認停用':'確認恢復')+
-  '<p class="muted">如有未來已發布班表或待審申請，請先安排交接再停用。</p>');
+  '<p class="muted">如有未來已發布班表或待審申請，請先安排交接再停用。</p>'+
+  (trial?'<p class="muted">只練習本機試用身分，不會停用真實帳號。</p>':''));
  const form=$('overlay').querySelector('form[data-form="wf_employment_status"]');
- if(form)wfEmploymentForms.set(form,{scope:wfWorkspaceScope(),tab:app.tab,id,status:targetStatus,prior:m.status});
+ if(form){
+  wfEmploymentForms.set(form,{scope:wfWorkspaceScope(),tab:app.tab,id,status:targetStatus,prior:m.status,trial});
+  if(trial){
+   const notice=trial.blocks.join(' ');
+   form.querySelector('.modal-actions').insertAdjacentHTML('beforebegin',
+    '<p class="notice warning" id="wfTrialEmploymentProblem" role="alert" tabindex="-1" '+(notice?'':'hidden')+'>'+esc(notice)+'</p>');
+   if(trial.blocks.length)form.querySelector('button[type="submit"]').disabled=true;
+  }
+ }
 }
 document.addEventListener('click',event=>{
  const btn=event.target.closest('[data-wf-lifecycle]');
@@ -9058,14 +9151,16 @@ document.addEventListener('click',event=>{
    wfOpenLeaveCancelDecision(btn.dataset.id,btn.dataset.ok==='true');
   else if(btn.dataset.wfLifecycle==='employment')
    wfOpenEmploymentChange(btn.dataset.id,btn.dataset.status);
+  else if(btn.dataset.wfLifecycle==='trialEmploymentHistory')wfOpenTrialEmploymentHistory(btn);
  }catch(err){banner(err.message,true);}
 });
 $('overlay').addEventListener('submit',async event=>{
  const form=event.target;
  if(!['wf_leave_cancel','wf_leave_cancel_decision','wf_employment_status'].includes(form?.dataset?.form))return;
  event.preventDefault();event.stopImmediatePropagation();
- if(app.mode!=='real'||!app.token){banner('請先登入企業帳號',true);return;}
  const submit=form.querySelector('[type="submit"]');
+ if(form.dataset.form==='wf_employment_status'&&wfTrialEmploymentAllowed())return await wfSubmitTrialEmployment(form,submit);
+ if(app.mode!=='real'||!app.token){banner('請先登入企業帳號',true);return;}
  if(form.dataset.form==='wf_employment_status')return await wfSubmitEmploymentStatus(form,submit);
  if(form.dataset.leaveCancelWrite)return;
  if(submit)submit.disabled=true;
@@ -10852,7 +10947,13 @@ function wfDownloadTrialOwnWeek(button){
 }
 function wfEmployeeTrialRender(){
  const me=wfTrialEmployee(),main=$('appContent');heading();
- if(!me){main.innerHTML=panel('沒有示範主管','<p>請切換企業試用版確認示範主管仍在職。</p>');return;}
+ if(!me){
+  const selected=(app.data.members||[]).find(m=>m.tenant_id===app.tenantId&&m.employee_code===app.trialEmployeeCode);
+  if(selected?.status==='inactive'&&!$('overlay').hidden)closeModal();
+  main.innerHTML=selected?.status==='inactive'?panel('此試用員工已停用','<p>原始資料仍保留，這個頁面不會自動切換成其他員工。請等待企業試用管理者恢復，或回到員工入口自行選擇。</p><a class="btn" href="./?view=trial">返回試用員工入口</a>'):
+   panel('沒有示範主管','<p>請切換企業試用版確認示範主管仍在職。</p>');
+  return;
+ }
  const id=me.id,ownShifts=(app.data.shifts||[]).filter(x=>x.member_id===id&&x.status==='published'),ownRequests=wfTrialOwnRequests(app.data.requests,app.tenantId,id).map(r=>wfTrialHandoffView(app.data,r)),events=(app.data.punches||[]).filter(x=>x.member_id===id).sort((a,b)=>Date.parse(b.punched_at)-Date.parse(a.punched_at));
  const shiftRows=(xs,weekStart=null)=>xs.map(x=>{
   const startDay=taiDay(x.starts_at),endDay=taiDay(x.ends_at);

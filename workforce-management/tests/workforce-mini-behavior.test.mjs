@@ -965,3 +965,57 @@ test('Trial publication detail only addresses original authorized recipient and 
  assert.deepEqual(view(data,a,data.notifications[1]).map(r=>r.status),['cancelled']);
  assert.equal(view(data,b,data.notifications[1]),null);
 });
+
+function trialEmploymentTestFunctions(){
+ const section=(a,b)=>{
+  const l=source.indexOf(a),r=source.indexOf(b,l+a.length);assert.ok(l>=0&&r>l);
+  return source.slice(l,r);
+ };
+ let times=0;
+ return new Function('crypto',
+  section('function taiDay(','function tzIso(')+
+  section('function wfTrialLatestPunch(','// Do not turn an already closed trial session')+
+  section('function wfTrialEmploymentSnapshot(','function wfOpenTrialEmploymentHistory(')+
+  ';return {snapshot:wfTrialEmploymentSnapshot,apply:wfApplyTrialEmployment};'
+ )({randomUUID:()=>String(++times)});
+}
+function trialEmploymentTestData(){
+ const tenant_id='trial';
+ const make=(id,role='employee',extra={})=>({id,tenant_id,display_name:id,role,status:'active',user_id:null,...extra});
+ const [owner,member,staff]=[make('owner','owner'),make('trial-person'),make('ordinary')];
+ const at='2026-12-20T02:00:00.000Z',earlier='2026-12-20T00:00:00.000Z';
+ return {at,earlier,owner,member,staff,tenant_id,data:{tenant:{id:tenant_id,is_demo:true},members:[owner,member,staff],
+  shifts:[],punches:[],requests:[],leaveCancellations:[],leaveAmendments:[],availability:[]}};
+}
+test('Trial employee lifecycle requires a local authorized identity and lists the current commitments before changing status',()=>{
+ const {snapshot,apply}=trialEmploymentTestFunctions(),{data,member,owner,staff,tenant_id,at,earlier}=trialEmploymentTestData();
+ const id=member.id,look=()=>snapshot(data,id,'inactive',at);
+ assert.equal(snapshot(data,owner.id,'inactive',at),null);
+ assert.equal(snapshot({...data,tenant:{...data.tenant,is_demo:false}},id,'inactive',at),null);
+ assert.equal(snapshot(data,id,'active',at),null);
+ assert.equal(snapshot(data,id,'unknown',at),null);
+ member.user_id='live-identity';assert.equal(look(),null);member.user_id=null;
+ const first=look();assert.deepEqual(first.blocks,[]);
+ staff.reports_to=id;
+ data.shifts.push({id:'approved-shift',tenant_id,member_id:id,status:'published',ends_at:'2027-01-20T01:00:00Z'});
+ data.availability.push({id:'unhandled',tenant_id,reviewer_member_id:id,status:'pending'});
+ data.punches.push({id:'recent',tenant_id,member_id:id,kind:'IN',punched_at:earlier});
+ assert.equal(look().blocks.length,4);
+ assert.throws(()=>apply(data,{member_id:id,status:'inactive',reason:'example reason',trialReview:first},at),/直屬員工.*已發布班次.*尚未處理.*打卡/);
+ assert.equal(member.status,'active');
+ assert.equal(data.trialEmploymentHistory,undefined);
+ staff.reports_to=owner.id;
+ data.shifts[0].status='cancelled';data.availability[0].status='rejected';
+ data.punches.push({id:'out',tenant_id,member_id:id,kind:'OUT',punched_at:at});
+ const sources=JSON.stringify([data.shifts,data.availability,data.punches]);
+ const confirm=look();assert.deepEqual(confirm.blocks,[]);
+ assert.throws(()=>apply(data,{member_id:id,status:'inactive',reason:'short'.slice(0,4),trialReview:confirm},at),/異動原因/);
+ const paused=apply(data,{member_id:id,status:'inactive',reason:'example archive',trialReview:confirm},at);
+ assert.equal(paused.history_preserved,true);assert.equal(member.left_on,'2026-12-20');
+ const restore=snapshot(data,id,'active',at);
+ apply(data,{member_id:id,status:'active',reason:'example restore',trialReview:restore},at);
+ assert.equal(member.left_on,null);
+ assert.deepEqual(data.trialEmploymentHistory.map(r=>[r.member_id,r.to,r.actor_id]),[[id,'inactive',owner.id],[id,'active',owner.id]]);
+ assert.throws(()=>apply(data,{member_id:id,status:'inactive',reason:'stale third action',trialReview:first},at),/已變更/);
+ assert.equal(JSON.stringify([data.shifts,data.availability,data.punches]),sources);
+});
