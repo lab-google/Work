@@ -8364,6 +8364,38 @@ function wfOrgTrialCapture(d){
  const snapshot=wfOrgSnapshotLocal(d),history=d.orgHistory||(d.orgHistory=[]);
  if(JSON.stringify(history[history.length-1]?.snapshot)!==JSON.stringify(snapshot))history.push({at:new Date().toISOString(),snapshot});
 }
+// Preserve already-assigned trial work; a changed organization does not automatically transfer an approval.
+function wfOrgTrialLostReviewCounts(before,after){
+ const tenant=before?.tenant?.id;
+ const lost=new Map();
+ if(!tenant||before.tenant.is_demo!==true||after?.tenant?.id!==tenant||after.tenant.is_demo!==true)return lost;
+ const active=data=>new Map((data.members||[]).filter(m=>m.tenant_id===tenant&&m.status==='active').map(m=>[m.id,m]));
+ const priorMembers=active(before),nextMembers=active(after);
+ for(const request of before.requests||[]){
+  if(request.tenant_id!==tenant||request.status!=='pending'||!request.id||!request.reviewer_member_id||
+     !wfTrialRoutedRequestKind(request.kind))continue;
+  if(!wfTrialRequestReviewer(before,priorMembers.get(request.member_id),request.kind,request.reviewer_member_id))continue;
+  if(wfTrialRequestReviewer(after,nextMembers.get(request.member_id),request.kind,request.reviewer_member_id))continue;
+  lost.set(request.kind,(lost.get(request.kind)||0)+1);
+ }
+ return lost;
+}
+function wfOrgAssertTrialReviewContinuity(before,after){
+ const lost=wfOrgTrialLostReviewCounts(before,after);
+ if(!lost.size)return;
+ const total=[...lost.values()].reduce((sum,n)=>sum+n,0),types=[...lost].map(([k,n])=>kind(k)+' '+n+' 筆').join('、');
+ throw Object.assign(Error('這次異動會讓 '+total+' 筆待審申請失去原審核主管（'+types+'）。請先讓原主管處理，或由本人撤回後，再儲存異動。'),
+  {code:'trial_org_open_reviews'});
+}
+function wfShowTrialOrgReviewBlock(form,message){
+ let note=form.querySelector('[data-wf-trial-org-review-block]');
+ if(!note){
+  note=document.createElement('p');note.className='notice warning';note.setAttribute('role','alert');note.tabIndex=-1;
+  note.dataset.wfTrialOrgReviewBlock='';
+  (form.querySelector('.modal-actions')||form.lastElementChild)?.before(note);
+ }
+ note.textContent=message;note.focus({preventScroll:true});note.scrollIntoView({block:'nearest',behavior:'instant'});
+}
 function wfOrgTrialMerge(d,payload){
  if(payload?.format!=='work-org-v1'||payload.tenant_id!==d.tenant.id)throw Error('匯入格式或企業不符');
  const units=payload.units??[],members=payload.members??[];
@@ -8377,6 +8409,7 @@ function wfOrgTrialMerge(d,payload){
  const keys=['role','reports_to','job_title','department_id','org_managed_unit_ids','org_review_enabled','org_secondary_unit_ids','org_review_kinds','org_schedule_write_enabled'];
  for(const row of members){const m=next.members.find(x=>x.id===row.id);if(!m)throw Error('找不到本企業員工');if(m.role==='owner')continue;for(const key of keys)if(Object.hasOwn(row,key))m[key]=structuredClone(row[key]);if(!['employee','manager','hr'].includes(m.role))throw Error('角色無效');if(m.role!=='manager'){m.org_managed_unit_ids=null;m.org_review_enabled=true;m.org_schedule_write_enabled=true;}if(m.org_schedule_write_enabled!==undefined&&typeof m.org_schedule_write_enabled!=='boolean')throw Error('排班權限格式無效');const sec=m.org_secondary_unit_ids||[];if(!Array.isArray(sec)||[m.department_id,...sec].filter(Boolean).some(id=>!lookup.has(id)||(!lookup.get(id).cross_location&&lookup.get(id).branch_id!==m.branch_id)))throw Error('組織歸屬無效');m.org_secondary_unit_ids=[...new Set(sec.filter(id=>id!==m.department_id))];if(m.org_managed_unit_ids!==null&&m.org_managed_unit_ids!==undefined&&(!Array.isArray(m.org_managed_unit_ids)||m.org_managed_unit_ids.some(id=>!lookup.has(id))))throw Error('管理範圍無效');if(m.org_review_kinds&&(!Array.isArray(m.org_review_kinds)||m.org_review_kinds.some(k=>!wfOrgReviewKinds().some(([v])=>v===k))))throw Error('審核類型無效');}
  for(const m of next.members){const seen=new Set([m.id]);let id=m.reports_to;while(id){const parent=next.members.find(x=>x.id===id);if(!parent||seen.has(id)||!['owner','manager','hr'].includes(parent.role)||parent.status!=='active')throw Error('主管關係無效或循環');seen.add(id);id=parent.reports_to;}if([m.department_id,...(m.org_secondary_unit_ids||[])].filter(Boolean).some(id=>!lookup.has(id)||(!lookup.get(id).cross_location&&lookup.get(id).branch_id!==m.branch_id)))throw Error('仍有不相容的組織歸屬');}
+ wfOrgAssertTrialReviewContinuity(d,next);
  return {data:next,result:{units:units.length,members:members.length}};
 }
 function wfOrgTrialApplyDue(d){
@@ -8945,8 +8978,10 @@ $('overlay').addEventListener('submit',async event=>{
     if(app.mode!=='demo'){await action('org_delete_unit',{unit:f.p_unit});return;}
     const d=wfTrialRead(),id=f.p_unit,target=f.target||null,unit=d.departments.find(u=>u.id===id);if(!unit||target&&(!d.departments.some(u=>u.id===target)||wfOrgChain(target,d.departments).some(u=>u.id===id)))throw Error('無效的移動目標');
     const dest=d.departments.find(u=>u.id===target);if(dest&&!dest.cross_location&&d.members.some(m=>m.department_id===id&&m.branch_id!==dest.branch_id))throw Error('目標單位仍限制據點，請選擇其他單位或未分配');
+    const before=structuredClone(d);
     d.departments=d.departments.filter(u=>u.id!==id).map(u=>u.parent_department_id===id?{...u,parent_department_id:target}:u);
     for(const m of d.members){if(m.department_id===id)m.department_id=target;if(Array.isArray(m.org_managed_unit_ids))m.org_managed_unit_ids=m.org_managed_unit_ids.filter(x=>x!==id);if(Array.isArray(m.org_secondary_unit_ids))m.org_secondary_unit_ids=m.org_secondary_unit_ids.filter(x=>x!==id&&x!==m.department_id);}
+    wfOrgAssertTrialReviewContinuity(before,d);
     wfTrialPersist(d);closeModal();await reload(true);if(target)wfOrgSelect(target);wfOrgView();banner('已刪除單位，員工帳號及歷史資料保留');return;
    }
    if(await wfOrgAdvancedSubmit(form,f,grants))return;
@@ -8956,13 +8991,17 @@ $('overlay').addEventListener('submit',async event=>{
   if(form.dataset.form==='wf_org_grant_unit'){
    const member=person(f.p_member),unit=(app.data.departments||[]).find(x=>x.id===f.p_unit);if(!member||!unit||!['employee','manager'].includes(member.role)||member.status!=='active')throw Error('請選擇有效主管及單位');
    const units=[...new Set([...(member.org_managed_unit_ids||[]),unit.id])],review=form.elements.namedItem('p_review').checked,write=form.elements.namedItem('p_schedule_write').checked;
-   if(app.mode==='demo'){wfTrialSetup.orgMembers.set(member.id,{...wfTrialSetup.orgMembers.get(member.id),role:'manager',org_managed_unit_ids:units,org_review_enabled:review,org_schedule_write_enabled:write});wfTrialApply(app.data);wfTrialPersist(app.data);closeModal();render();banner('已指定主管');return;}
+   if(app.mode==='demo'){
+    await wfOrgCommit(wfOrgPayload([],[{id:member.id,role:'manager',org_managed_unit_ids:units,org_review_enabled:review,org_schedule_write_enabled:write}]));return;
+   }
    await call('/rest/v1/rpc/wm_org_set_member_v2','POST',{p_member:member.id,p_role:'manager',p_reports_to:member.reports_to||null,p_job_title:member.job_title||'',p_department:member.department_id||null,p_units:units,p_review:review,p_secondary:member.org_secondary_unit_ids||[],p_kinds:member.org_review_kinds??wfOrgReviewKinds().map(([k])=>k),p_schedule_write:write},app.token);closeModal();await reload(true);return;
   }
   if(form.dataset.form==='wf_org_assign_unit'){
    const member=person(f.p_member),unit=(app.data.departments||[]).find(x=>x.id===f.p_unit);
    if(!member||!unit||!wfMemberDepartments(member).some(x=>x.id===unit.id))throw Error('請選擇有效員工與單位');
-   if(app.mode==='demo'){wfTrialSetup.orgMembers.set(member.id,{...wfTrialSetup.orgMembers.get(member.id),department_id:unit.id});wfTrialApply(app.data);wfTrialPersist(app.data);closeModal();render();banner('已調整人員歸屬');return;}
+   if(app.mode==='demo'){
+    await wfOrgCommit(wfOrgPayload([],[{id:member.id,department_id:unit.id,org_secondary_unit_ids:(member.org_secondary_unit_ids||[]).filter(x=>x!==unit.id)}]));return;
+   }
    await call('/rest/v1/rpc/wm_org_set_member_v2','POST',{p_member:member.id,p_role:member.role,p_reports_to:member.reports_to||null,p_job_title:member.job_title||'',p_department:unit.id,p_units:member.org_managed_unit_ids??null,p_review:member.org_review_enabled!==false,p_secondary:(member.org_secondary_unit_ids||[]).filter(x=>x!==unit.id),p_kinds:member.org_review_kinds??wfOrgReviewKinds().map(([k])=>k),p_schedule_write:member.org_schedule_write_enabled!==false},app.token);closeModal();await reload(true);return;
   }
   if(app.mode==='demo'){
@@ -9033,7 +9072,11 @@ $('overlay').addEventListener('submit',async event=>{
     name:f.name,tenant_id:app.tenantId,branch_id:f.branch_id},app.token);
    closeModal();await reload(true);banner('部門已建立');
   }
- }catch(error){banner(error.message||'操作失敗',true);if(submit)submit.disabled=false;}
+ }catch(error){
+  if(error.code==='trial_org_open_reviews'&&form.isConnected&&app.mode==='demo')wfShowTrialOrgReviewBlock(form,error.message);
+  else banner(error.message||'操作失敗',true);
+  if(submit)submit.disabled=false;
+ }
 },true);
 
 const wfPreviousRender=render;

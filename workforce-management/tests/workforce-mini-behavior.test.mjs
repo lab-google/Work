@@ -1141,3 +1141,30 @@ test('Trial prior-period adjustment evidence uses the original immutable roster,
  assert.equal(search({...data,closures:[{...closure,snapshot:{...closure.snapshot,rows:[legacy]}}]}).people,null);
  assert.equal(member({...data,members:[{id:member_id,employee_code:'changed',tenant_id}]},row),false);
 });
+
+test('trial organization preserves currently actionable explicit approvals without moving old requests',()=>{
+ const a=source.indexOf('function wfOrgTrialLostReviewCounts('),b=source.indexOf('function wfShowTrialOrgReviewBlock(',a);
+ const c=source.indexOf('function wfTrialRoutedRequestKind('),d=source.indexOf('// Both trial leave decisions',c);
+ const {counts,assertSafe}=new Function('kind','wfOrgChain',source.slice(a,b)+source.slice(c,d)+
+  ';return {counts:wfOrgTrialLostReviewCounts,assertSafe:wfOrgAssertTrialReviewContinuity};')(
+  String,(id,departments)=>{const chain=[];for(let u=departments.find(r=>r.id===id);u;u=departments.find(r=>r.id===u.parent_department_id))chain.push(u);return chain;});
+ const tenant={id:'trial',is_demo:true};
+ const worker={id:'W',tenant_id:'trial',status:'active',role:'employee',department_id:'child',reports_to:'old'};
+ const reviewer={id:'old',tenant_id:'trial',status:'active',role:'manager',org_managed_unit_ids:['child']};
+ const newLead={id:'new',tenant_id:'trial',status:'active',role:'manager',org_managed_unit_ids:['parent']};
+ const open={tenant_id:'trial',id:'r1',kind:'overtime',member_id:'W',reviewer_member_id:'old',status:'pending',reason:'not part of alert'};
+ const data={tenant,members:[worker,reviewer,newLead],departments:[{id:'parent'},{id:'child',parent_department_id:'parent'}],
+  requests:[open,{...open,id:'r2',status:'approved'},{...open,id:'r3',tenant_id:'outside'},{...open,id:'r4',reviewer_member_id:null}]};
+ const proposed={...data,members:[{...worker,department_id:'parent',reports_to:'new'},reviewer,newLead]};
+ const before=structuredClone(data);
+ assert.deepEqual([...counts(data,proposed)],[['overtime',1]]);
+ assert.throws(()=>assertSafe(data,proposed),error=>error.code==='trial_org_open_reviews'&&!error.message.includes('not part of alert'));
+ assert.deepEqual(data,before);
+ assert.equal(counts(data,{...data,members:[{...worker,reports_to:'new'},reviewer,newLead]}).size,0);
+ assert.deepEqual([...counts(data,{...data,members:[worker,{...reviewer,org_review_kinds:['leave']},newLead]})],[['overtime',1]]);
+ assert.equal(counts({...data,requests:[]},proposed).size,0);
+ assert.equal(counts({...data,tenant:{...tenant,is_demo:false}},proposed).size,0);
+ assert.equal(counts(data,{...proposed,tenant:{id:'other',is_demo:true}}).size,0);
+ assert.match(source,/wfOrgAssertTrialReviewContinuity\(d,next\);/);
+ assert.match(source,/wfOrgTrialMerge\(d,p.payload\).data/);
+});
