@@ -1681,3 +1681,45 @@ test('public trial work instructions are not management notes and are limited to
  assert.throws(()=>save('例'.repeat(161),'A'),/160 字/);
  assert.throws(()=>save(text,''),/確認員工/);
 });
+
+test('browser trial approved leave cancellation only affects one exact original after scoped decision',()=>{
+ const code=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i);assert.ok(i>0&&j>i);return src.slice(i,j);};
+ const {snapshot,apply,closed}=new Function('wfTrialReviewScope',
+  code('function wfHasPendingLeaveChange(','function wfAssertOwnLeaveChange(')+
+  code('function wfTrialLeaveCancelReviewer(','function wfTrialOwnLeaveCancelControl(')+
+  ';return {snapshot:wfTrialLeaveCancelSnapshot,apply:wfTrialLeaveCancelApply,closed:wfTrialLeaveCancelClosed};')(
+   (_,member,kind,m)=>m.role==='manager'&&kind==='leave_cancellation'&&m.id===member.reports_to&&m.id!==member.id&&m.enabled!==false);
+ const tenant_id='T',now='2026-12-20T01:40:00Z',stamp=Date.parse(now);
+ const member=(id,role,reports_to=null)=>({id,role,reports_to,tenant_id,status:'active'});
+ const employee=member('E','employee','M'),manager=member('M','manager'),other=member('S','manager');
+ const leave=(id,day)=>({id,kind:'leave',status:'approved',tenant_id,member_id:'E',leave_kind:'annual',
+  starts_at:day+'T23:00:00+08:00',ends_at:day+'T23:50:00+08:00',decided_at:'2026-12-19T02:00:00Z',decided_by:'M'});
+ const a=leave('a','2026-12-22'),b=leave('b','2026-12-23');
+ const data={tenant:{id:tenant_id,is_demo:true},members:[employee,manager,other],requests:[a,b],
+  leaveAmendments:[],leaveCancellations:[],closures:[],shifts:[{id:'original-published'}]};
+ const add=(table,row)=>{const saved={id:'cancel-'+row.request_id,tenant_id,...row};data[table].push(saved);return saved;};
+ const go=(actor,id,decision,preview=snapshot(data,actor,id,decision,stamp),note='test note')=>
+  apply(data,actor,{id,decision,snapshot:preview,note},now,add);
+ assert.equal(snapshot(data,manager,a.id,'submit',stamp),null);
+ assert.equal(snapshot({...data,tenant:{is_demo:false,id:'T'}},employee,a.id,'submit',stamp),null);
+ assert.equal(snapshot(data,employee,a.id,'submit',Date.parse(a.ends_at)),null,'ending instant does not allow cancellation');
+ go(employee,a.id,'submit');go(employee,b.id,'submit');
+ assert.equal(a.status,'approved');assert.equal(b.status,'approved');
+ assert.equal(snapshot(data,employee,a.id,'submit',stamp),null);
+ for(const who of [employee,other,{...manager,tenant_id:'F'},{...manager,enabled:false}])
+  assert.equal(snapshot(data,who,'cancel-a','approved',stamp),null);
+ const stale=snapshot(data,manager,'cancel-a','approved',stamp);
+ a.ends_at='2026-12-22T23:55:00+08:00';
+ assert.throws(()=>go(manager,'cancel-a','approved',stale),/沒有更動/);
+ a.ends_at='2026-12-22T23:50:00+08:00';
+ data.closures.push({tenant_id,year:2026,month:12});
+ assert.throws(()=>go(manager,'cancel-a','approved',stale),/沒有更動/);
+ assert.equal(closed(data,{starts_at:'2027-01-01T00:00:00+08:00',ends_at:'2027-01-01T01:00:00+08:00'}),false);
+ data.closures=[];
+ go(manager,'cancel-b','rejected');assert.equal(b.status,'approved');
+ go(manager,'cancel-a','approved',stale,'');
+ assert.deepEqual([a.status,b.status,a.trial_cancelled_by_request],['cancelled','approved','cancel-a']);
+ assert.equal(a.decided_at,'2026-12-19T02:00:00Z');assert.equal(a.decided_by,'M');
+ assert.throws(()=>go(manager,'cancel-a','approved',stale),/沒有更動/);
+ assert.deepEqual(data.shifts,[{id:'original-published'}]);
+});

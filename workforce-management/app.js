@@ -685,6 +685,11 @@ async function demo(action='snapshot',data={}){
   }
   add('availability',{...data,available:data.available===true||data.available==='true',status:'approved'});break;
  }
+ case 'trial_leave_cancel':{
+  if(!wfIsEmployeeTrial()||(data.decision==='submit'?app.tab!=='requests':app.tab!=='approvals'))
+   throw Error('目前沒有操作試用請假取消的權限。');
+  wfTrialLeaveCancelApply(d,wfTrialActor(d),data,now,add);break;
+ }
  case 'trial_availability_decide':{
   if(!wfIsEmployeeTrial()||!(data.decision==='withdrawn'?app.tab==='schedule':app.tab==='approvals'))
    throw Error('這筆時段已處理或不在目前授權範圍，未變更資料。');
@@ -2963,7 +2968,7 @@ function showPeriods(){
 }
 const extraNames=new Set(['department','template','requirement','availability','branch_gps',
  'assign_department','employee_status','withdraw','notify_read','month_report',
- 'month_close','period_adjustment','copy_week','trial_availability_decide']);
+ 'month_close','period_adjustment','copy_week','trial_availability_decide','trial_leave_cancel']);
 function wfAvailabilityReceipt(result,tenant,payload){
  const row=Array.isArray(result)&&result.length===1?result[0]:null;
  return !(!row||!(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id||''))||
@@ -2988,7 +2993,7 @@ function wfAssertPeriodAdjustmentReceipt(result,closure){
 const baseAction=action;
 action=async function(name,data,submitForm=null){
  if(!extraNames.has(name))return baseAction(name,data,submitForm);
- if((name.startsWith('trial_cover_')||name==='trial_availability_decide')&&!wfIsEmployeeTrial())
+ if((name.startsWith('trial_cover_')||['trial_availability_decide','trial_leave_cancel'].includes(name))&&!wfIsEmployeeTrial())
   throw Error('此功能僅在公開員工試用版提供。');
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
  if(name==='requirement'&&app.mode==='real')return wfSubmitStaffingRequirement(data,submitForm);
@@ -3177,7 +3182,7 @@ action=async function(name,data,submitForm=null){
    if(app.reloadQueued)await resumeWorkspace();
    else if(app.tab==='periods')render();
    if(!current)return;
-  }else if(!['shift_move','trial_availability_decide'].includes(name))banner(e.message,true);
+  }else if(!['shift_move','trial_availability_decide','trial_leave_cancel'].includes(name))banner(e.message,true);
   throw e;
  }
 };
@@ -10307,8 +10312,124 @@ function wfTrialReviewQueue(){
   '<p role="status">'+(wfTrialReviewView==='pending'?'目前沒有待你審核的申請。':'目前無已處理申請。')+'</p>';
  $('appContent').innerHTML=panel('我的簽核工作清單',chooser+results+
   '<p class="muted">僅顯示指派給你的在職下屬申請。已核准、駁回或撤回的申請可在處理紀錄核對。</p>')+
-  wfTrialAvailabilityPanel(app.data,actor,true);
+  wfTrialAvailabilityPanel(app.data,actor,true)+wfTrialLeaveCancelPanel(app.data,actor,true);
 }
+// E2E-12: separate decision on the cancellation; leave stays effective while pending or denied.
+function wfTrialLeaveCancelReviewer(data,member){
+ const tenant=data?.tenant?.id;
+ const reviewer=(data?.members||[]).find(x=>x.id===member?.reports_to&&x.tenant_id===tenant&&x.status==='active');
+ return member?.tenant_id===tenant&&reviewer&&wfTrialReviewScope(data,member,'leave_cancellation',reviewer)?reviewer:null;
+}
+function wfTrialLeaveCancelClosed(data,row){
+ const from=Date.parse(row.starts_at),to=Date.parse(row.ends_at),tenant=data.tenant.id;
+ return (data.closures||[]).some(c=>{
+  if(c.tenant_id!==tenant)return false;
+  const year=Number(c.year),month=Number(c.month);
+  if(!Number.isInteger(year)||year<2000||year>2150||!Number.isInteger(month)||month<1||month>12)return true;
+  const label=(y,m)=>y+'-'+String(m).padStart(2,'0')+'-01T00:00:00+08:00';
+  return from<Date.parse(label(year+(month===12?1:0),month===12?1:month+1))&&to>Date.parse(label(year,month));
+ });
+}
+function wfTrialLeaveCancelSnapshot(data,actor,id,decision,at=Date.now()){
+ const tenant=data?.tenant?.id,own=decision==='submit';
+ if(!['submit','approved','rejected'].includes(decision)||!data?.tenant?.is_demo||!tenant||
+    actor?.tenant_id!==tenant||actor.status!=='active')return null;
+ const c=own?null:(data.leaveCancellations||[]).find(x=>x.id===id&&x.tenant_id===tenant&&x.status==='pending');
+ const r=(data.requests||[]).find(x=>x.id===(own?id:c?.request_id)&&x.tenant_id===tenant);
+ if(!r||r.kind!=='leave'||r.status!=='approved'||!r.id||!(Date.parse(r.starts_at)<Date.parse(r.ends_at)))return null;
+ const member=(data.members||[]).find(x=>x.id===r.member_id&&x.tenant_id===tenant&&x.status==='active');
+ const approver=wfTrialLeaveCancelReviewer(data,member);
+ if(!member||!approver)return null;
+ const pending=[data.leaveCancellations,data.leaveAmendments].some(items=>(items||[]).some(x=>
+  x.tenant_id===tenant&&x.member_id===member.id&&x.request_id===r.id&&x.status==='pending'));
+ if(own?(member.id!==actor.id||pending):
+  (approver.id!==actor.id||!wfTrialReviewScope(data,member,'leave_cancellation',actor)||
+   c.member_id!==member.id||c.reviewer_member_id!==actor.id||c.leave_kind!==r.leave_kind||
+   c.starts_at!==r.starts_at||c.ends_at!==r.ends_at||c.original_decided_at!==(r.decided_at||null)))return null;
+ if(decision!=='rejected'&&(!wfEligibleOwnLeaveChange(r,member.id,'cancel',at)||wfTrialLeaveCancelClosed(data,r)))return null;
+ return {tenant,actor:actor.id,request:r.id,cancellation:c?.id||null,member:member.id,reviewer:approver.id,leave:r.leave_kind,
+  starts:r.starts_at,ends:r.ends_at,decided:r.decided_at||null,created:c?.created_at||null};
+}
+function wfTrialLeaveCancelApply(data,actor,payload,now,add){
+ const latest=wfTrialLeaveCancelSnapshot(data,actor,payload.id,payload.decision,Date.parse(now));
+ if(!latest||JSON.stringify(latest)!==JSON.stringify(payload.snapshot))
+  throw Object.assign(Error('假單、月結狀態或審核範圍已變更，這次沒有更動。'),{code:'trial_leave_cancel_stale'});
+ const note=String(payload.note||'').trim(),length=Array.from(note).length;
+ if(length>500||payload.decision!=='approved'&&length<3)throw Error('請填寫 3 至 500 字的說明。');
+ if(payload.decision==='submit'){
+  data.leaveCancellations||=[];
+  add('leaveCancellations',{member_id:latest.member,request_id:latest.request,reviewer_member_id:latest.reviewer,
+   status:'pending',starts_at:latest.starts,ends_at:latest.ends,leave_kind:latest.leave,reason:note,
+   original_decided_at:latest.decided,created_at:now});return;
+ }
+ const c=data.leaveCancellations.find(x=>x.id===latest.cancellation&&x.tenant_id===latest.tenant);
+ Object.assign(c,{status:payload.decision,decided_at:now,decided_by:actor.id,decision_note:note});
+ if(payload.decision==='approved'){
+  const r=data.requests.find(x=>x.id===latest.request&&x.tenant_id===latest.tenant);
+  r.status='cancelled';r.trial_cancelled_by_request=c.id;
+ }
+}
+function wfTrialOwnLeaveCancelControl(data,actor,row){
+ const pending=(data.leaveCancellations||[]).some(c=>c.tenant_id===data.tenant?.id&&c.member_id===actor.id&&
+  c.request_id===row.id&&c.status==='pending');
+ if(pending&&row.status==='approved')return '<span class="chip pending">取消待審，原請假有效</span>';
+ return row.status==='approved'&&wfTrialLeaveCancelSnapshot(data,actor,row.id,'submit')?
+  '<button type="button" class="btn small" data-wf-trial-leave-cancel="submit" data-id="'+esc(row.id)+'">申請取消</button>':'—';
+}
+function wfTrialLeaveCancelPanel(data,actor,review){
+ const tenant=data.tenant?.id,view=review&&wfTrialReviewView==='pending';
+ const rows=(data.leaveCancellations||[]).filter(c=>{
+  if(!actor||c.tenant_id!==tenant||actor.tenant_id!==tenant)return false;
+  if(!review)return c.member_id===actor.id;
+  const member=(data.members||[]).find(m=>m.id===c.member_id&&m.tenant_id===tenant&&m.status==='active');
+  return c.reviewer_member_id===actor.id&&wfTrialLeaveCancelReviewer(data,member)?.id===actor.id&&
+   (view?c.status==='pending':['approved','rejected'].includes(c.status));
+ });
+ if(!rows.length)return '';
+ const title=review?(view?'待審核：取消已核准請假':'請假取消處理紀錄'):'我的請假取消申請歷史';
+ const button=(c,decision,label,css)=>'<button type="button" class="btn small '+css+
+  '" data-wf-trial-leave-cancel="'+decision+'" data-id="'+esc(c.id)+'">'+label+'</button>';
+ return panel(title,'<p class="muted">只有主管同意取消才釋放原核准時數；不改動已發布班表。</p>'+
+  wfResponsiveRecordTable(title,[...(review?[['member','員工']]:[]),['type','假別'],['period','原假期（台灣）'],
+   ['note','取消原因'],['status','結果'],['actions','處理或審核說明']],rows.map(c=>[
+   ...(review?[personLabel(c.member_id)]:[]),esc(wfLeaveRecordLabel(c)),wfRequestPeriodCell(c),esc(c.reason),
+   c.status==='approved'?'<span class="chip approved">已同意取消</span>':c.status==='rejected'?'<span class="chip rejected">取消遭駁回</span>':
+    '<span class="chip pending">待主管決定</span>',
+   view?'<div class="flex">'+
+    (wfTrialLeaveCancelSnapshot(data,actor,c.id,'approved')?button(c,'approved','同意取消','primary'):'<span class="muted">原假期目前不可取消</span>')+
+    button(c,'rejected','駁回取消','danger')+'</div>':esc(c.decision_note||'—')
+  ])));
+}
+document.addEventListener('click',e=>{
+ const btn=e.target.closest('[data-wf-trial-leave-cancel]');
+ if(!btn||!wfIsEmployeeTrial()||app.busy)return;
+ const decision=btn.dataset.wfTrialLeaveCancel,id=btn.dataset.id,tab=decision==='submit'?'requests':'approvals';
+ if(app.tab!==tab)return;
+ const data=wfTrialRead(),actor=wfTrialActor(data),scope=wfWorkspaceScope();
+ const snapshot=wfTrialLeaveCancelSnapshot(data,actor,id,decision);
+ if(!snapshot){banner('假單、月結狀態或審核範圍已變更，這次沒有更動。',true);void reload(true);return;}
+ const text={submit:['申請取消已核准請假','送出取消申請','取消原因'],approved:['同意取消原請假','確認同意取消','審核說明（選填）'],
+  rejected:['駁回取消申請','確認駁回取消','駁回原因']}[decision];
+ openModal(text[0],'<form id="wfTrialLeaveCancelForm"><p>'+esc(wfLeaveRecordLabel({leave_kind:snapshot.leave,starts_at:snapshot.starts}))+' · '+
+  esc(taiStamp(snapshot.starts))+' ～ '+esc(taiStamp(snapshot.ends))+'</p>'+
+  '<p class="notice">'+(decision==='approved'?'本次同意後才釋放原核准時數；不變動已發班次。':'原請假仍為已核准。')+'</p>'+
+  '<div class="field"><label for="wfTrialLeaveCancelNote">'+text[2]+'</label><textarea id="wfTrialLeaveCancelNote" name="note" maxlength="500" '+
+  (decision!=='approved'?'minlength="3" required':'')+'></textarea></div>'+
+  '<div class="modal-actions"><button class="btn" type="button" data-action="closeModal">關閉</button><button class="btn primary" type="submit">'+text[1]+'</button></div></form>');
+ const form=$('wfTrialLeaveCancelForm'),submit=form.querySelector('button[type="submit"]');
+ wfModalOpener.set($('overlay').firstElementChild,btn);
+ form.addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  if(app.busy||submit.disabled||scope!==wfWorkspaceScope()||app.tab!==tab||!form.isConnected)return;
+  submit.disabled=true;
+  try{await action('trial_leave_cancel',{id,decision,snapshot,note:form.elements.note.value});}
+  catch(err){
+   if(!form.isConnected||scope!==wfWorkspaceScope())return;
+   if(err.code==='trial_leave_cancel_stale'){closeModal();await reload(true);}
+   banner(err.message,true);
+  }finally{if(submit.isConnected)submit.disabled=false;}
+ });
+});
 // HR-SCH-03: the public trial has its own scoped approval state, no signed-in RPC.
 function wfTrialAvailabilityReviewer(data,member){
  const tenant=data?.tenant?.id;
@@ -10564,7 +10685,8 @@ function wfEmployeeTrialRender(){
   const unrouted=x.status==='pending'&&wfTrialRoutedRequestKind(x.kind)&&!wfTrialRequestReviewer(app.data,me,x.kind,reviewerId);
   const route=unrouted?'<p class="muted">此筆目前沒有可審核的主管，請聯絡人資。</p>':'';
   const cover=x.kind==='cover';
-  return [esc(wfRequestTypeLabel(x)),wfRequestPeriodCell(x),wfTrialApplicantReason(x)+wfTrialCorrectionOriginHtml(wfTrialCorrectionOrigin(app.data,x))+(cover?'<p class="muted">代班人：'+personLabel(x.target_member_id)+'</p>':''),personLabel(reviewerId)+route,cover?wfTrialCoverStatus(x):wfTrialHandoffStatus(x),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':'—'];
+  return [esc(wfRequestTypeLabel(x)),wfRequestPeriodCell(x),wfTrialApplicantReason(x)+wfTrialCorrectionOriginHtml(wfTrialCorrectionOrigin(app.data,x))+(cover?'<p class="muted">代班人：'+personLabel(x.target_member_id)+'</p>':''),personLabel(reviewerId)+route,cover?wfTrialCoverStatus(x):wfTrialHandoffStatus(x),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':
+   x.kind==='leave'?wfTrialOwnLeaveCancelControl(app.data,me,x):'—'];
  });
  const shortcut=(tab,label)=>'<button type="button" class="btn" data-employee-trial-tab="'+tab+'">'+label+'</button>';
  if(app.tab==='overview'){
@@ -10585,7 +10707,8 @@ function wfEmployeeTrialRender(){
   const balances=app.data.leaveBalances?.[id]||[];
   const history=wfTrialRequestHistory(ownRequests,app.requestFilter);
   main.innerHTML=panel('我的申請紀錄',wfHistoryKindButtons(history.selected,history.counts,true)+
-   wfResponsiveRecordTable('我的申請紀錄',wfTrialApplicantFields,requestRows(history.rows)))+panel('我的假期額度',wfTrialOwnLeaveBalanceTable(balances));
+   wfResponsiveRecordTable('我的申請紀錄',wfTrialApplicantFields,requestRows(history.rows)))+panel('我的假期額度',wfTrialOwnLeaveBalanceTable(balances))+
+   wfTrialLeaveCancelPanel(app.data,me,false);
  main.insertAdjacentHTML('beforeend',wfTrialSwapConsentPanel(id));
  }else if(app.tab==='approvals'){wfTrialReviewQueue();
  }else if(app.tab==='inbox'){
