@@ -832,3 +832,70 @@ test('trial OUT validity uses latest own confirmed raw session rather than a deb
  const write=source.slice(source.indexOf(" case 'clock':{"),source.indexOf(" case 'attendance_explain':"));
  assert.ok(write.indexOf('wfTrialClockOutError')>0&&write.indexOf('wfTrialClockOutError')<write.indexOf("add('punches'"));
 });
+
+function demoOvertimeEvidence(){
+ const section=(start,end)=>{
+  const a=source.indexOf(start),b=source.indexOf(end,a+start.length);
+  assert.ok(a>=0&&b>a,`Could not find ${start}`);
+  return source.slice(a,b);
+ };
+ return new Function(
+  section('function taiDay(','function tzIso(')+
+  section('function dayAdd(','\n')+
+  section('function wfValidWeeklyDate(','\n')+
+  section('function attendanceRows(','function wfAdminPairedPunchRows(')+
+  section('function wfTrialCanReview(','// Preview and commit')+
+  section('function wfTrialOvertimeEvidenceAccess(','function wfTrialOvertimeEvidenceButton(')+
+  ';return {lookup:wfTrialOvertimeEvidenceAccess,compare:wfTrialOvertimeEvidence};'
+ )();
+}
+function demoOvertimeInput(){
+ const tenant_id='trial',member_id='staff';
+ const member=(id,role='employee',extra={})=>({id,tenant_id,status:'active',role,employee_code:id,...extra});
+ const request={id:'request-a',tenant_id,member_id,reviewer_member_id:'lead',kind:'overtime',status:'pending',
+  starts_at:'2026-12-20T23:40:00+08:00',ends_at:'2026-12-21T00:20:00+08:00'};
+ const span=(kind,date,id,extra={})=>({kind,punched_at:date+'+08:00',id,tenant_id,member_id,...extra});
+ const punches=[span('IN','2026-12-20T23:50:00','in'),span('BREAK_START','2026-12-20T23:58:00','break'),
+  span('BREAK_END','2026-12-21T00:03:00','return'),span('OUT','2026-12-21T00:10:00','out'),
+  span('OUT','2026-12-20T23:56:00','outside',{tenant_id:'other'}),
+  span('IN','2026-12-20T23:52:00','coworker',{member_id:'other-staff'})];
+ const data={tenant:{id:tenant_id,is_demo:true},members:[member('staff','employee',{reports_to:'lead'}),
+  member('lead','manager'),member('wrong-lead','manager'),member('other-staff'),member('owner','owner')],requests:[request],punches};
+ return {data,request,span,time:Date.parse('2026-12-21T01:30:00+08:00')};
+}
+test('Trial overtime comparison permits only current trial applicant or assigned authorized manager',()=>{
+ const {lookup}=demoOvertimeEvidence(),{data,request}=demoOvertimeInput();
+ for(const [id,view] of [['staff','own'],['lead','review']])assert.equal(lookup(data,request.id,id,view)?.request,request);
+ for(const [id,view] of [['staff','review'],['lead','own'],['wrong-lead','review'],['other-staff','own'],['owner','review']])
+  assert.equal(lookup(data,request.id,id,view),null);
+ data.members[1].org_review_kinds=['correction'];
+ assert.equal(lookup(data,request.id,'lead','review'),null);
+ assert.equal(lookup(data,'other-request','staff','own'),null);
+ data.tenant.is_demo=false;
+ assert.equal(lookup(data,request.id,'staff','own'),null);
+});
+test('Trial overtime compares only half-open complete original punch minutes, retaining the request status separately',()=>{
+ const {lookup,compare}=demoOvertimeEvidence(),{data,request,span,time}=demoOvertimeInput();
+ // This earlier session crosses the 36-hour read boundary but is complete and does not overlap.
+ data.punches.push(span('IN','2026-12-19T10:00:00','prior-in'),span('OUT','2026-12-19T13:00:00','prior-out'));
+ const comparison=compare(data,lookup(data,request.id,'staff','own'),time);
+ assert.deepEqual([comparison.kind,comparison.minutes,comparison.overlap,comparison.spans.length],['compared',40,15,2]);
+ assert.deepEqual(comparison.spans.map(([a,b])=>[new Date(a).toISOString(),new Date(b).toISOString()]),[
+  ['2026-12-20T15:50:00.000Z','2026-12-20T15:58:00.000Z'],
+  ['2026-12-20T16:03:00.000Z','2026-12-20T16:10:00.000Z'],
+ ]);
+ request.starts_at='2026-12-21T00:10:00+08:00';
+ request.status='approved';
+ assert.deepEqual(compare(data,lookup(data,request.id,'lead','review'),time),
+  {kind:'compared',minutes:10,spans:[],overlap:0});
+ assert.equal(data.punches.length,8);
+});
+test('Trial overtime will not convert a future or missing punch into zero worked minutes',()=>{
+ const {lookup,compare}=demoOvertimeEvidence(),{data,request,time}=demoOvertimeInput();
+ const look=()=>lookup(data,request.id,'staff','own');
+ assert.deepEqual(compare(data,look(),Date.parse('2026-12-21T00:15:00+08:00')),{kind:'not-ended',minutes:40});
+ data.punches=data.punches.filter(r=>r.id!=='out');
+ assert.deepEqual(compare(data,look(),time),{kind:'incomplete',minutes:40});
+ request.starts_at='2026-02-30T23:40:00+08:00';
+ assert.deepEqual(compare(data,look(),time),{kind:'invalid'});
+});

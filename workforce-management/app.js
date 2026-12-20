@@ -2607,7 +2607,11 @@ document.addEventListener('click',async e=>{
   }
  }finally{if(b.isConnected&&b.dataset.unconfirmed!=='true'){b.disabled=false;input.disabled=false;}}
 });
-window.addEventListener('storage',e=>{if(e.key===wfTrialKey&&app.mode==='demo')void reload(true);});
+window.addEventListener('storage',e=>{
+ if(e.key!==wfTrialKey||app.mode!=='demo')return;
+ if($('wfTrialOvertimeEvidence')){closeModal();banner('試用資料已更新，請重新開啟打卡對照。');}
+ void reload(true);
+});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&app.mode==='real'&&app.tab==='punch'&&app.token&&!app.busy)void reload(true);});
 const wfInboxPageSize=30;
 let wfUnreadInbox=null,wfInboxMark=null;
@@ -10297,6 +10301,72 @@ function wfOpenTrialLeaveApprovalReview(id){
   }
  });
 }
+// HR-LVE-05: show recorded attendance separately from the decision, without deriving payable time.
+function wfTrialOvertimeEvidenceAccess(data,id,actorId,view){
+ const tenant=data?.tenant?.is_demo===true&&data.tenant.id;
+ if(!tenant||!id||!['own','review'].includes(view))return null;
+ const members=(data.members||[]).filter(m=>m.tenant_id===tenant&&m.status==='active');
+ const actor=members.find(m=>m.id===actorId&&m.role!=='owner');
+ const request=(data.requests||[]).find(r=>r.id===id&&r.tenant_id===tenant&&r.kind==='overtime');
+ const applicant=request&&members.find(m=>m.id===request.member_id);
+ if(!actor||!applicant||!['pending','approved','rejected','withdrawn'].includes(request.status))return null;
+ if(view==='own'?actor.id!==applicant.id:!wfTrialCanReview(data,request,actor))return null;
+ return {tenant,request,applicant};
+}
+function wfTrialOvertimeEvidence(data,access,at=Date.now()){
+ const {request,applicant,tenant}=access;
+ const stamp=value=>typeof value==='string'&&value.includes('T')&&wfValidWeeklyDate(value.slice(0,10))?Date.parse(value):NaN;
+ const from=stamp(request.starts_at),to=stamp(request.ends_at);
+ const minutes=(to-from)/60000;
+ if(!Number.isInteger(minutes)||minutes<=0||minutes>1440)return {kind:'invalid'};
+ if(to>at)return {kind:'not-ended',minutes};
+ const since=from-36*3600000;
+ try{
+  const events=(data.punches||[]).filter(e=>{
+   if(e.tenant_id!==tenant||e.member_id!==applicant.id)return false;
+   const time=Date.parse(e.punched_at);
+   if(!Number.isFinite(time))throw Error('invalid punch date');
+   // Keep earlier history so a closed session crossing our look-back limit
+   // cannot be misread as a lone OUT. Later events cannot change this interval.
+   return time<=Math.min(at,to+36*3600000);
+  });
+  const {list,problems,malformedStarts}=wfInspectAttendanceEvents(events);
+  if(problems.some(p=>p.time>=since&&p.time<to))return {kind:'incomplete',minutes};
+  const day=ms=>taiDay(new Date(ms).toISOString());
+  const spans=attendanceRows(list,day(since),day(to),id=>id===applicant.id?applicant:null,malformedStarts,false,true)
+   .flatMap(row=>row.workSpans.map(([a,b])=>[Math.max(a,from),Math.min(b,to)]))
+   .filter(([a,b])=>a<b).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  return {kind:'compared',minutes,spans,overlap:spans.reduce((n,[a,b])=>n+(b-a),0)/60000};
+ }catch{return {kind:'incomplete',minutes};}
+}
+function wfTrialOvertimeEvidenceButton(row){
+ return row.kind==='overtime'?'<button type="button" class="btn small" data-wf-overtime-evidence="'+
+  esc(row.id)+'">對照原始打卡</button>':'';
+}
+function wfOpenTrialOvertimeEvidence(id){
+ const view={requests:'own',approvals:'review'}[app.tab];
+ if(!view||!wfIsEmployeeTrial()||app.busy)return;
+ const data=wfTrialRead(),actor=wfTrialActor(data);
+ const access=wfTrialOvertimeEvidenceAccess(data,id,actor?.id,view);
+ if(!access||access.tenant!==app.tenantId)throw Error('無法確認目前身分有權查閱這筆加班。');
+ const proof=wfTrialOvertimeEvidence(data,access),request=access.request;
+ const label=ms=>taiStamp(new Date(ms).toISOString());
+ const minutes=n=>new Intl.NumberFormat('zh-TW',{maximumFractionDigits:2}).format(n)+' 分鐘';
+ const distinct=proof.kind==='compared'&&proof.spans.length>0;
+ const explanation=proof.kind==='invalid'?'申請時間無法確認，未產生打卡對照。':
+  proof.kind==='not-ended'?'申請時段尚未結束，現在不判定是否有出勤。':
+  proof.kind==='incomplete'?'鄰近有漏卡或無法確認的打卡，不能判定這段時數。':
+  '查無與申請區間重疊的完整原始打卡，不代表沒有工作。';
+ openModal('加班申請與原始打卡對照','<div id="wfTrialOvertimeEvidence"><p><strong>'+
+  esc(access.applicant.display_name)+'</strong> · '+esc(wfRequestTypeLabel(request))+' '+status(request.status)+'</p>'+
+  '<p><strong>申請區間'+(Number.isFinite(proof.minutes)?' '+esc(minutes(proof.minutes)):'')+'</strong></p>'+wfRequestPeriodCell(request)+
+  (distinct?'<p class="notice"><strong>原始打卡重疊 '+esc(minutes(proof.overlap))+'</strong></p>'+
+   wfResponsiveRecordTable('申請區間內的完整打卡片段',[['start','起（台灣）'],['end','迄（台灣）']],
+    proof.spans.map(([a,b])=>[esc(label(a)),esc(label(b))])):
+   '<p class="notice">'+esc(explanation)+'</p>')+
+  '<p class="muted">僅比對已配對的原始打卡與申請時段，已扣除有完整打卡的休息。核准申請不等於認列加班、補休或薪資，也不會更動原始打卡。</p>'+
+  '<div class="modal-actions"><button type="button" class="btn" data-action="closeModal">關閉</button></div></div>');
+}
 const wfTrialApplicantFields=[['type','類型'],['period','申請期間'],['reason','申請原因'],['reviewer','審核主管'],['status','狀態'],['actions','操作']];
 const wfTrialReviewFields=[['applicant','申請人'],['type','類型'],['period','期間'],['reason','原因'],['status','狀態'],['actions','操作']];
 function wfTrialApplicantReason(row){
@@ -10341,7 +10411,7 @@ function wfTrialReviewQueue(){
   const cover=r.kind==='cover',coverBlocked=cover&&(!wfTrialCoverState(app.data,r)?'班次、權限或時段已變更':!r.target_accepted_at?'等待代班人同意':'');
   const blocked=cover?coverBlocked:!swap?'':!wfTrialSwapPair(app.data,r)?'班次已變更或已開始':!r.target_accepted_at?'等待對方同意':!canReviewBoth?'無雙方審核權限':'';
   const approve=blocked?'<span class="muted">'+blocked+'</span>':'<button class="btn small primary" data-action="approve" data-id="'+esc(r.id)+'">核准</button>';
-  return [personLabel(r.member_id),esc(wfRequestTypeLabel(r)),wfRequestPeriodCell(r),esc(r.reason||'—')+wfTrialCorrectionOriginHtml(wfTrialCorrectionOrigin(app.data,r))+(cover?'<p class="muted">代班人：'+personLabel(r.target_member_id)+'｜'+esc(branch(r.cover_offer?.branch_id)?.name||'—')+'</p>':''),cover?wfTrialCoverStatus(r):wfTrialHandoffStatus(r),r.status==='pending'?'<div class="flex">'+approve+'<button class="btn small danger" data-action="reject" data-id="'+esc(r.id)+'">駁回</button></div>':esc(r.decision_note||'已處理')];
+  return [personLabel(r.member_id),esc(wfRequestTypeLabel(r)),wfRequestPeriodCell(r),esc(r.reason||'—')+wfTrialCorrectionOriginHtml(wfTrialCorrectionOrigin(app.data,r))+(cover?'<p class="muted">代班人：'+personLabel(r.target_member_id)+'｜'+esc(branch(r.cover_offer?.branch_id)?.name||'—')+'</p>':''),cover?wfTrialCoverStatus(r):wfTrialHandoffStatus(r),r.status==='pending'?'<div class="flex">'+approve+'<button class="btn small danger" data-action="reject" data-id="'+esc(r.id)+'">駁回</button>'+wfTrialOvertimeEvidenceButton(r)+'</div>':esc(r.decision_note||'已處理')+(r.kind==='overtime'?'<div class="flex">'+wfTrialOvertimeEvidenceButton(r)+'</div>':'')];
  });
  const chooser='<div class="request-filters" role="group" aria-label="簽核清單篩選">'+
   Object.entries(wfTrialReviewViewNames).map(([key,label])=>'<button type="button" class="request-filter '+
@@ -10724,8 +10794,10 @@ function wfEmployeeTrialRender(){
   const unrouted=x.status==='pending'&&wfTrialRoutedRequestKind(x.kind)&&!wfTrialRequestReviewer(app.data,me,x.kind,reviewerId);
   const route=unrouted?'<p class="muted">此筆目前沒有可審核的主管，請聯絡人資。</p>':'';
   const cover=x.kind==='cover';
-  return [esc(wfRequestTypeLabel(x)),wfRequestPeriodCell(x),wfTrialApplicantReason(x)+wfTrialCorrectionOriginHtml(wfTrialCorrectionOrigin(app.data,x))+(cover?'<p class="muted">代班人：'+personLabel(x.target_member_id)+'</p>':''),personLabel(reviewerId)+route,cover?wfTrialCoverStatus(x):wfTrialHandoffStatus(x),x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':
-   x.kind==='leave'?wfTrialOwnLeaveCancelControl(app.data,me,x):'—'];
+  const existing=x.status==='pending'?'<button class="btn small" data-action="withdrawReq" data-id="'+esc(x.id)+'">撤回</button>':
+   x.kind==='leave'?wfTrialOwnLeaveCancelControl(app.data,me,x):'—';
+  const actions=x.kind==='overtime'?'<div class="flex">'+(x.status==='pending'?existing:'')+wfTrialOvertimeEvidenceButton(x)+'</div>':existing;
+  return [esc(wfRequestTypeLabel(x)),wfRequestPeriodCell(x),wfTrialApplicantReason(x)+wfTrialCorrectionOriginHtml(wfTrialCorrectionOrigin(app.data,x))+(cover?'<p class="muted">代班人：'+personLabel(x.target_member_id)+'</p>':''),personLabel(reviewerId)+route,cover?wfTrialCoverStatus(x):wfTrialHandoffStatus(x),actions];
  });
  const shortcut=(tab,label)=>'<button type="button" class="btn" data-employee-trial-tab="'+tab+'">'+label+'</button>';
  if(app.tab==='overview'){
@@ -10766,6 +10838,12 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('click',e=>{
  if(!wfIsEmployeeTrial())return;
+ const overtimeEvidence=e.target.closest('#appContent [data-wf-overtime-evidence]');
+ if(overtimeEvidence){
+  try{wfOpenTrialOvertimeEvidence(overtimeEvidence.dataset.wfOvertimeEvidence);}
+  catch(error){banner(error.message,true);}
+  return;
+ }
  const openPlan=e.target.closest('#appContent [data-wf-trial-report-plan-day]');
  if(openPlan){wfTrialOpenReportPlan(openPlan.dataset.wfTrialReportPlanDay);return;}
  const jumpPlan=e.target.closest('#overlay [data-wf-trial-report-plan-jump]');
