@@ -630,6 +630,40 @@ function wfTrialShiftBranchPreview(data,selection){
  const member=(data.members||[]).find(m=>m.id===selection.member_id&&m.tenant_id===data.tenant?.id&&m.status==='active');
  return {eligible:true,reason:day+(member?.branch_id===selection.branch_id?'：這是該員工的所屬門市。':'：這一天具備所選門市的跨店支援資格。')};
 }
+// Warn only for actual adjacent assignments, including drafts selected together for publication.
+function wfTrialRestPlan(data,selected){
+ const rules=data?.scheduleRules,tenant=data?.tenant?.is_demo===true&&data.tenant.id;
+ const minimum=rules?.min_rest_minutes,effective=rules?.effective_from;
+ const planned=new Set(selected.map(s=>s.id)),groups=new Map(),cautions=[];
+ if(tenant&&Number.isSafeInteger(minimum)&&minimum>0&&minimum<=1440&&wfValidWeeklyDate(effective)){
+  const workers=new Set(selected.filter(s=>s.tenant_id===tenant&&s.status==='draft').map(s=>s.member_id));
+  const relevant=[...(data.shifts||[]).filter(s=>s.status==='published'&&!planned.has(s.id)),...selected];
+  for(const slot of relevant){
+   const start=Date.parse(slot.starts_at),end=Date.parse(slot.ends_at);
+   if(slot.tenant_id!==tenant||!workers.has(slot.member_id)||!slot.id||!(start<end))continue;
+   if(!groups.has(slot.member_id))groups.set(slot.member_id,[]);
+   groups.get(slot.member_id).push({slot,start,end});
+  }
+  for(const shifts of groups.values()){
+   shifts.sort((a,b)=>a.start-b.start||a.slot.id.localeCompare(b.slot.id));
+   for(let i=1;i<shifts.length;i++){
+    const a=shifts[i-1],b=shifts[i],gap=b.start-a.end;
+    if((!planned.has(a.slot.id)&&!planned.has(b.slot.id))||gap<0||gap>=minimum*60000||
+       taiDay(b.slot.starts_at)<effective)continue; // Equality meets the workplace rule; overlaps have their own guard.
+    cautions.push({left:a.slot.id,right:b.slot.id,end:a.slot.ends_at,start:b.slot.starts_at,gap,minimum});
+   }
+  }
+ }
+ cautions.sort((a,b)=>Date.parse(a.start)-Date.parse(b.start)||a.left.localeCompare(b.left)||a.right.localeCompare(b.right));
+ return {cautions,stamp:JSON.stringify(cautions)};
+}
+function wfTrialRestText(warning){
+ return '前班結束 '+taiStamp(warning.end)+'，下一班開始 '+taiStamp(warning.start)+'；班間休息 '+
+  Math.floor(warning.gap/60000)+' 分鐘，低於試用企業設定的 '+warning.minimum+' 分鐘。';
+}
+function wfTrialRestMarkup(cautions){
+ return cautions.map(w=>'<p data-wf-trial-rest-gap>'+esc(wfTrialRestText(w))+'</p>').join('');
+}
 function wfTrialAdminShiftTransition(data,source,change){
  const from=source.status,to=change.status;
  if(!data.tenant?.id||source.tenant_id!==data.tenant.id||from!==change.expected_status||
@@ -761,6 +795,8 @@ async function demo(action='snapshot',data={}){
   const source=find('shifts',data.id),previous=source.status,next={...source,status:data.status,updated_at:now};
   if(wfAdminMode){
    wfTrialAdminShiftTransition(d,source,data);
+   if(next.status==='published'&&(data.trialRestStamp??'[]')!==wfTrialRestPlan(d,[source]).stamp)
+    throw Error('班間休息提醒已變更。未發布，請重新整理班表再確認。');
    // Record the already visible shift, not the cancellation of an unpublished draft.
    if(source.status==='published'&&next.status==='cancelled')next.trial_cancelled_published_at=now;
   }
@@ -5986,11 +6022,13 @@ async function wfChangeVisibleShiftStatus(id,next,previous){
   calendarRows().find(s=>s.id===id&&s.status===prior&&(app.mode==='demo'||s.tenant_id===app.tenantId));
  const row=selected(),scope=wfWorkspaceScope(),snapshot=app.data,view=app.scheduleView,date=app.date;
  if(!row)throw Error('找不到目前檢視中可操作的班次');
- const version=row.updated_at;
- if(!confirm(next==='cancelled'&&prior==='draft'?'確認取消這筆未發布的排班草稿？原記錄會保留。':'確認更新班別狀態？'))return;
+ const version=row.updated_at,trialRest=next==='published'&&app.mode==='demo'&&wfAdminMode?wfTrialRestPlan(snapshot,[row]):null;
+ const prompt=trialRest?.cautions.length?'班間休息提醒（試用）\n'+trialRest.cautions.map(wfTrialRestText).join('\n')+'\n仍要發布這筆班次嗎？':
+  next==='cancelled'&&prior==='draft'?'確認取消這筆未發布的排班草稿？原記錄會保留。':'確認更新班別狀態？';
+ if(!confirm(prompt))return;
  if(scope!==wfWorkspaceScope()||snapshot!==app.data||view!==app.scheduleView||date!==app.date||selected()!==row||row.updated_at!==version)
   throw Error('班表或登入已變更，請重新檢視這筆班次');
- await action('shift_status',{id,status:next,expected_status:prior,expected_updated_at:version});
+ await action('shift_status',{id,status:next,expected_status:prior,expected_updated_at:version,...(trialRest?{trialRestStamp:trialRest.stamp}:{})});
 }
 async function wfPatchSingleShiftStatus(data,tenant){
  const prior=data.status==='published'?'draft':data.status==='cancelled'&&['draft','published'].includes(data.expected_status)?data.expected_status:null;
@@ -6074,7 +6112,7 @@ function wfApplyTrialBatchDrafts(data,reviewed,now){
  wfTrialRecordRosterNotices(data,pending,'draft',now);
  return {published:ids,unconfirmed:[]};
 }
-async function wfPublishSelectedDrafts(reviewed,expectedView){
+async function wfPublishSelectedDrafts(reviewed,expectedView,trialRestStamp){
  if(wfBatchDraftBusy||app.busy)throw Error('已有排班操作進行中');
  if(!wfCanBatchPublish()||wfBatchViewKey()!==expectedView)throw Error('排班範圍已變更，請重新檢視草稿');
  const byId=new Map(wfBatchDrafts().map(s=>[s.id,s.updated_at]));
@@ -6087,7 +6125,10 @@ async function wfPublishSelectedDrafts(reviewed,expectedView){
  wfBatchDraftBusy=true;
  try{
   if(app.mode==='demo'){
-   const trial=wfTrialRead(),result=wfApplyTrialBatchDrafts(trial,reviewed,new Date().toISOString());
+   const trial=wfTrialRead(),selectedShifts=(trial.shifts||[]).filter(s=>selected.has(s.id));
+   if((trialRestStamp??'[]')!==wfTrialRestPlan(trial,selectedShifts).stamp)
+    throw Error('班間休息提醒已變更。未發布，請重新開啟批次草稿再確認');
+   const result=wfApplyTrialBatchDrafts(trial,reviewed,new Date().toISOString());
    wfTrialPersist(trial);
    return result;
   }
@@ -6110,7 +6151,7 @@ async function wfPublishSelectedDrafts(reviewed,expectedView){
 }
 function wfOpenBatchPublishDrafts(){
  if(wfBatchDraftBusy||app.busy)throw Error('已有排班操作進行中');
- const candidates=wfBatchDrafts().map(s=>({...s})),view=wfBatchViewKey(),scope=wfWorkspaceScope();
+ const candidates=wfBatchDrafts().map(s=>({...s})),view=wfBatchViewKey(),scope=wfWorkspaceScope(),snapshot=app.mode==='demo'?app.data:null;
  if(!candidates.length)throw Error('目前排班檢視沒有可發布的草稿');
  const slots=candidates.map(s=>'<label class="bar-row"><span><input type="checkbox" name="wfBatchDraft" value="'+esc(s.id)+'"> '+
   personLabel(s.member_id)+' · '+esc(branch(s.branch_id)?.name||'—')+'</span><span>'+
@@ -6119,13 +6160,20 @@ function wfOpenBatchPublishDrafts(){
   '<p>只發布目前檢視中勾選的班次，每次最多 '+WF_BATCH_DRAFT_LIMIT+' 筆。未勾選的班次維持草稿；發布後員工才看得到。'+
   (app.mode==='demo'?'本次操作僅影響此瀏覽器的試用班表。':'未確認的班次不會算成發布成功。')+'</p>'+
   '<div id="wfBatchDraftList"'+(app.mode==='demo'?' class="wf-trial-batch-list"':'')+'>'+slots+'</div>'+
+  (snapshot?'<div id="wfBatchTrialRestWarnings" class="notice warning" role="status" hidden></div>':'')+
   '<div class="modal-actions"><span id="wfBatchDraftCount" aria-live="polite">已選 0 筆</span>'+
   '<button class="btn primary" type="button" id="wfBatchDraftSubmit" disabled>確認發布選取班次</button></div>');
  const list=$('wfBatchDraftList'),submit=$('wfBatchDraftSubmit'),count=$('wfBatchDraftCount');
  const checkboxes=[...list.querySelectorAll('input[name="wfBatchDraft"]')];
  const selections=()=>new Set(checkboxes.filter(el=>el.checked).map(el=>el.value));
+ let trialRest=null;
  const setControls=(busy=false)=>{
-  const size=selections().size;
+  const chosen=selections(),size=chosen.size,alert=$('wfBatchTrialRestWarnings');
+  if(alert){
+   trialRest=wfTrialRestPlan(snapshot,candidates.filter(s=>chosen.has(s.id)));
+   alert.hidden=!trialRest.cautions.length;
+   alert.innerHTML=trialRest.cautions.length?'<strong>已選班次的班間休息提醒（試用）</strong>'+wfTrialRestMarkup(trialRest.cautions):'';
+  }
   count.textContent='已選 '+size+' 筆';
   submit.disabled=busy||!size;
   checkboxes.forEach(el=>{el.disabled=busy||(!el.checked&&size>=WF_BATCH_DRAFT_LIMIT);});
@@ -6141,7 +6189,7 @@ function wfOpenBatchPublishDrafts(){
   try{
    let result,writeError;
    try{
-    result=await wfPublishSelectedDrafts(reviewed,view);
+    result=await wfPublishSelectedDrafts(reviewed,view,trialRest?.stamp);
     if(!result)return;
    }catch(err){
     writeError=err?.message||'無法確認發布結果';
@@ -10467,6 +10515,12 @@ function wfTrialRosterSection(main){
  section.querySelector('summary').addEventListener('click',()=>{wfTrialRosterDisclosure={scope,open:!section.open};});
  section.addEventListener('toggle',()=>{if(section.isConnected)wfTrialRosterDisclosure={scope,open:section.open};});
  section.append(calendar,rows);
+ for(const button of rows.querySelectorAll('[data-action="publishShift"]')){
+  const draft=(app.data.shifts||[]).find(s=>s.id===button.dataset.id&&s.status==='draft');
+  if(!draft)continue;
+  const {cautions}=wfTrialRestPlan(app.data,[draft]);
+  if(cautions.length)button.insertAdjacentHTML('afterend','<div class="notice warning" data-wf-trial-rest-warning="'+esc(draft.id)+'">'+wfTrialRestMarkup(cautions)+'</div>');
+ }
  // Reviewable button is available to unpublished drafts only. Never drag or edit a published trial shift.
  const drafts=new Set((app.data.shifts||[]).filter(s=>s.status==='draft'&&s.tenant_id===app.tenantId).map(s=>s.id));
  section.querySelectorAll('[data-extra="moveShift"]').forEach(b=>{if(!drafts.has(b.dataset.id))b.remove();});

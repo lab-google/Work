@@ -1168,3 +1168,26 @@ test('trial organization preserves currently actionable explicit approvals witho
  assert.match(source,/wfOrgAssertTrialReviewContinuity\(d,next\);/);
  assert.match(source,/wfOrgTrialMerge\(d,p.payload\).data/);
 });
+
+test('trial rest plans use configured half-open Taiwan start, actually selected shifts, and changed advice signatures',()=>{
+ const a=source.indexOf('function wfTrialRestPlan('),b=source.indexOf('function wfTrialAdminShiftTransition(',a);
+ const plan=new Function('wfValidWeeklyDate','taiDay',source.slice(a,b)+';return wfTrialRestPlan;')(
+  day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day),s=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei'}).format(new Date(s)));
+ const slot=(id,start,end,status='published',overrides={})=>({id,member_id:'staff',tenant_id:'demo',branch_id:'home',
+  starts_at:start+'+08:00',ends_at:end+'+08:00',status,...overrides});
+ const night=slot('night','2026-12-27T22:00:00','2026-12-28T05:00:00');
+ const soon=slot('soon','2026-12-28T10:00:00','2026-12-28T13:00:00','draft',{branch_id:'support'});
+ const edge=slot('edge','2026-12-28T16:00:00','2026-12-28T18:00:00','draft');
+ const later=slot('later','2026-12-29T00:00:00','2026-12-29T02:00:00','draft');
+ const unrelated={...night,id:'private',tenant_id:'other'};
+ const base={tenant:{id:'demo',is_demo:true},shifts:[night,soon,unrelated,later],scheduleRules:{effective_from:'2026-12-28',min_rest_minutes:660}};
+ assert.equal(plan(base,[soon]).cautions[0].gap/60000,300);
+ assert.equal(plan(base,[edge]).cautions.length,0);
+ assert.equal(plan(base,[later]).cautions.length,0);
+ assert.deepEqual(plan(base,[edge,later]).cautions.map(x=>x.gap/60000),[360]);
+ assert.equal(plan({...base,scheduleRules:{...base.scheduleRules,min_rest_minutes:0}},[soon]).cautions.length,0);
+ assert.equal(plan({...base,scheduleRules:{...base.scheduleRules,effective_from:'2026-12-29'}},[soon]).cautions.length,0);
+ const changed={...night,ends_at:'2026-12-28T05:15:00+08:00'};
+ assert.notEqual(plan({...base,shifts:[changed]},[soon]).stamp,plan(base,[soon]).stamp);
+ assert.equal(plan({...base,tenant:{id:'demo',is_demo:false}},[soon]).cautions.length,0);
+});
