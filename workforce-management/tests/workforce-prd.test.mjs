@@ -1917,3 +1917,29 @@ test('trial punctuality scan needs one scoped completed raw pair, respects stric
  data.punches.pop();assert.equal(plan().reviewed,0);
  data.tenant.is_demo=false;assert.throws(()=>plan(),/試用掃描範圍/);
 });
+
+test('trial weekly hours preserve valid same-day sessions, keep incompleteness and respect Taiwan start dates',()=>{
+ const a=src.indexOf('function attendanceRows('),b=src.indexOf('// This diagnostic uses only approved, visible trial requests.',a);
+ const taiDay=s=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei'}).format(new Date(s));
+ const pair=new Function('taiDay','taiStamp',src.slice(a,b)+';return wfTrialWeeklyPairedRows;')(taiDay,String);
+ const members=new Map(['a','b','c','d'].map(id=>[id,{employee_code:id}]));
+ let serial=0;
+ const event=(member_id,kind,iso)=>({id:String(++serial),member_id,kind,punched_at:iso+'+08:00'});
+ const day='2026-12-21',next='2026-12-22';
+ const fixtures=[
+  event('a','IN',day+'T08:50:00'),event('a','BREAK_START',day+'T09:20:00'),
+  event('a','BREAK_END',day+'T09:35:00'),event('a','OUT',day+'T10:20:00'),event('a','IN',day+'T14:00:00'),
+  event('b','OUT',day+'T10:04:00'),
+  event('c','IN',day+'T23:30:00'),event('c','OUT',next+'T00:30:00'),
+  event('d','IN',day+'T08:00:00'),event('d','BREAK_START',day+'T08:40:00'),event('d','OUT',day+'T10:00:00')
+ ];
+ const selected=pair(fixtures,day,day,members),observed=code=>selected.filter(r=>r.code===code&&r.observedMinutes!==null).map(r=>r.observedMinutes),
+  flagged=code=>selected.some(r=>r.code===code&&r.comparisonStatus==='原始打卡不完整');
+ assert.deepEqual(observed('a'),[75]);assert.equal(flagged('a'),true);
+ assert.deepEqual(observed('b'),[]);assert.equal(flagged('b'),true);
+ assert.deepEqual(observed('c'),[60]);assert.equal(flagged('c'),false);
+ assert.deepEqual(observed('d'),[]);assert.equal(flagged('d'),true);
+ assert.ok(!pair(fixtures,next,next,members).some(r=>r.code==='c'));
+ assert.ok(!pair(fixtures,day,day,new Map()).length);
+ assert.match(src,/weekly&&mode==='demo'\?wfTrialWeeklyPairedRows/);
+});

@@ -1890,7 +1890,7 @@ function reports(){
   (loaded?table(['員工','分店','打卡事件','已配對工時','未完成打卡'],rows.map(x=>tr([esc(x.name),esc(x.branch),
    String(x.count),x.minutes===null?'—':(x.minutes/60).toFixed(2)+' 小時',x.incomplete?'有':'—']))):
    '<p class="muted" role="status">'+(busy?'正在讀取所選期間的授權資料…':'尚未取得此期間資料，請查詢。')+'</p>')+
-  '<div class="notice warning">'+(app.mode==='demo'?'':'')+
+  '<div class="notice warning">'+(app.mode==='demo'?'試用週報依台灣開始日加總完整班段；同日有其他缺卡班段，仍會保留已配對的工時。':'')+
   '工時已扣除休息時間；缺少打卡的班次不計入，請先補卡，不可直接作為薪資依據。</div>');
 }
 function settings(){
@@ -7473,6 +7473,20 @@ function wfAdminPairedPunchRows(events,from,to,permitted){
  const {list,malformedStarts}=wfInspectAttendanceEvents(events);
  return attendanceRows(list,from,to,id=>permitted.get(id),malformedStarts);
 }
+// The public trial's weekly total is a sum of complete sessions, not of whole-day comparisons.
+function wfTrialWeeklyPairedRows(events,from,to,permitted){
+ const {list,problems,malformedStarts}=wfInspectAttendanceEvents(events);
+ const rows=attendanceRows(list,from,to,id=>permitted.get(id),malformedStarts).map(r=>({
+  code:r.code,observedMinutes:r.workMinutes,
+  comparisonStatus:r.incomplete?'原始打卡不完整':'已配對'
+ }));
+ // Also mark orphan events (such as a lone OUT) that cannot produce a paired row.
+ for(const {member,time} of problems){
+  const code=permitted.get(member)?.employee_code,day=taiDay(new Date(time).toISOString());
+  if(code&&day>=from&&day<=to)rows.push({code,observedMinutes:null,comparisonStatus:'原始打卡不完整'});
+ }
+ return rows;
+}
 // This diagnostic uses only approved, visible trial requests. Reasons and attachments never enter the report.
 function wfTrialApprovedLeaveForComparison(data,tenant,permitted){
  const byMember=new Map();
@@ -7733,7 +7747,8 @@ async function wfRunAttendanceQuery(weekly=null){
   const overlapMinutes=Math.round((Math.min(Date.parse(r.ends_at),endMs)-Math.max(Date.parse(r.starts_at),startMs))/60000);
   return {code:m.employee_code,name:m.display_name,jobTitle:m.job_title||'',leaveLabel:leaveLabels.get(r.leave_policy_id)||wfLeaveRecordLabel(r),
    inAt:taiStamp(r.starts_at),outAt:taiStamp(r.ends_at),overlapMinutes};
- }):isRaw?wfRawPunchRows(entries,permitted):extended?wfCompareReportRows(entries,published,from,to,permitted,mode==='demo'&&compare,trialLeave):
+ }):isRaw?wfRawPunchRows(entries,permitted):weekly&&mode==='demo'?wfTrialWeeklyPairedRows(entries,from,to,permitted):
+  extended?wfCompareReportRows(entries,published,from,to,permitted,mode==='demo'&&compare,trialLeave):
   mode==='real'&&wfAdminMode?wfAdminPairedPunchRows(entries,from,to,permitted):attendanceRows(entries,from,to,id=>permitted.get(id));
  assertScope();assertCriteria();
  if(weekly)return {people,entries,rows};
