@@ -10580,26 +10580,35 @@ function wfTrialCanReview(data,request,actor=wfTrialActor(data)){
 function wfTrialReviewScope(data,member,kind,actor){
  return !!actor&&actor.role==='manager'&&actor.org_review_enabled!==false&&!!member&&member.status==='active'&&member.id!==actor.id&&(!Array.isArray(actor.org_review_kinds)||actor.org_review_kinds.includes(kind))&&(Array.isArray(actor.org_managed_unit_ids)?[member.department_id,...(member.org_secondary_unit_ids||[])].some(id=>wfOrgChain(id,data.departments||[]).some(u=>actor.org_managed_unit_ids.includes(u.id))):member.reports_to===actor.id);
 }
-// Preview and commit read the same scoped roster impact. The preview never changes a shift.
-function wfTrialLeaveApprovalSnapshot(data,request,actor){
+// Both trial leave decisions use the same tenant/member and half-open published-shift intersection.
+function wfTrialLeaveStamp(value){
+ return typeof value==='string'&&value.includes('T')&&wfValidWeeklyDate(value.slice(0,10))?Date.parse(value):NaN;
+}
+function wfTrialPublishedLeaveOverlap(data,member,from,to){
  const tenant=data?.tenant?.id;
- if(!tenant||actor?.tenant_id!==tenant||request?.tenant_id!==tenant||request.kind!=='leave'||request.status!=='pending'||
-    !request.id||!wfTrialCanReview(data,request,actor))return null;
- const stamp=value=>typeof value==='string'&&value.includes('T')&&wfValidWeeklyDate(value.slice(0,10))?Date.parse(value):NaN;
- const from=stamp(request.starts_at),to=stamp(request.ends_at);
- if(!Number.isFinite(from)||!Number.isFinite(to)||from>=to)return null;
+ if(!tenant||!member||!Number.isFinite(from)||!Number.isFinite(to)||from>=to)return null;
  const siteById=new Map((data.branches||[]).filter(site=>site.tenant_id===tenant).map(site=>[site.id,site.name]));
- const shifts=[];
+ const shifts=[],ids=new Set();
  for(const shift of data.shifts||[]){
-  if(shift.tenant_id!==tenant||shift.member_id!==request.member_id||shift.status!=='published')continue;
-  const a=stamp(shift.starts_at),b=stamp(shift.ends_at);
-  if(!shift.id||!Number.isFinite(a)||!Number.isFinite(b)||!(a<b))return null;
+  if(shift.tenant_id!==tenant||shift.member_id!==member||shift.status!=='published')continue;
+  const a=wfTrialLeaveStamp(shift.starts_at),b=wfTrialLeaveStamp(shift.ends_at);
+  if(typeof shift.id!=='string'||!shift.id||ids.has(shift.id)||!Number.isFinite(a)||!Number.isFinite(b)||!(a<b))return null;
+  ids.add(shift.id);
   const left=Math.max(from,a),right=Math.min(to,b);
   if(left>=right)continue; // Adjoining shifts are not conflicts.
   shifts.push({id:shift.id,branch:shift.branch_id,site:siteById.get(shift.branch_id)||'門市未確認',
    from:a,to:b,left,right,version:shift.updated_at||null});
  }
- shifts.sort((a,b)=>a.from-b.from||a.to-b.to||String(a.id).localeCompare(String(b.id)));
+ return shifts.sort((a,b)=>a.from-b.from||a.to-b.to||String(a.id).localeCompare(String(b.id)));
+}
+// Preview and commit read the same scoped roster impact. The preview never changes a shift.
+function wfTrialLeaveApprovalSnapshot(data,request,actor){
+ const tenant=data?.tenant?.id;
+ if(!tenant||actor?.tenant_id!==tenant||request?.tenant_id!==tenant||request.kind!=='leave'||request.status!=='pending'||
+    !request.id||!wfTrialCanReview(data,request,actor))return null;
+ const from=wfTrialLeaveStamp(request.starts_at),to=wfTrialLeaveStamp(request.ends_at);
+ const shifts=wfTrialPublishedLeaveOverlap(data,request.member_id,from,to);
+ if(!shifts)return null;
  return {request:request.id,member:request.member_id,reviewer:actor.id,tenant,from,to,leaveKind:request.leave_kind||'',
   reason:request.reason||'',shifts};
 }
@@ -10986,6 +10995,49 @@ function wfTrialCheckLeaveAmendmentRange(data,right,proposed,at){
   throw Error(error.message.replace('與你','與同一員工').replace('本單未送出，請調整時段。','原核准期間不變。'));
  }
 }
+function wfTrialLeaveAmendmentRosterImpact(data,right){
+ const {row,item,proof}=right;
+ if(!item?.id||data.tenant?.id!==proof.tenant||row.tenant_id!==proof.tenant||
+    item.tenant_id!==proof.tenant||item.member_id!==proof.member||row.member_id!==proof.member||
+    item.request_id!==row.id||item.status!=='pending')return null;
+ const overlap=range=>wfTrialPublishedLeaveOverlap(data,proof.member,wfTrialLeaveStamp(range[0]),wfTrialLeaveStamp(range[1]));
+ const before=overlap([row.starts_at,row.ends_at]),after=overlap([item.proposed_starts_at,item.proposed_ends_at]);
+ if(!before||!after)return null;
+ const affected=new Map([...before,...after].map(shift=>[shift.id,shift]));
+ const existing=(data.requests||[]).filter(r=>r.tenant_id===proof.tenant&&r.member_id===proof.member&&
+  r.kind==='leave'&&r.status==='approved'&&r.id!==row.id);
+ // An incomplete approved absence must not be treated as "no conflict" or escape the confirmation dialog.
+ if(existing.some(r=>!(wfTrialLeaveStamp(r.ends_at)>wfTrialLeaveStamp(r.starts_at))))return null;
+ const oldLeaves=[...existing,row],newLeaves=[...existing,{...row,starts_at:item.proposed_starts_at,ends_at:item.proposed_ends_at}];
+ const shifts=[];
+ for(const {id,branch,site,from,to,version} of affected.values()){
+  const windows=[{start:from,end:to,needed:1}];
+  const published=[{member_id:proof.member,starts_at:new Date(from).toISOString(),ends_at:new Date(to).toISOString()}];
+  // Compare this person's contribution on this original shift using the actual staffing report's engine.
+  const [oldDay]=wfPublishedCoverageSlices(windows,published,oldLeaves),[newDay]=wfPublishedCoverageSlices(windows,published,newLeaves);
+  const boundaries=[...new Set([...oldDay.slices,...newDay.slices].flatMap(s=>[s.start,s.end]))].sort((a,b)=>a-b);
+  const restore=[],remove=[];
+  const covered=(segments,at)=>segments.find(s=>s.start<=at&&at<s.end)?.covered===1;
+  const push=(ranges,start,end)=>{
+   const tail=ranges.at(-1);
+   if(tail?.[1]===start)tail[1]=end;
+   else ranges.push([start,end]);
+  };
+  for(let i=0;i+1<boundaries.length;i++){
+   const start=boundaries[i],end=boundaries[i+1],beforeCovered=covered(oldDay.slices,start),afterCovered=covered(newDay.slices,start);
+   if(beforeCovered!==afterCovered)push(afterCovered?restore:remove,start,end);
+  }
+  if(restore.length||remove.length)shifts.push({id,branch,site,from,to,version,restore,remove});
+ }
+ shifts.sort((a,b)=>a.from-b.from||a.to-b.to||a.id.localeCompare(b.id));
+ return {tenant:proof.tenant,member:proof.member,reviewer:proof.reviewer,amendment:item.id,shifts};
+}
+function wfTrialRequireLeaveAmendmentRosterReview(data,right,review){
+ const latest=wfTrialLeaveAmendmentRosterImpact(data,right);
+ if(!latest||JSON.stringify(latest)!==JSON.stringify(review?.impact))
+  throw Object.assign(Error('已發布班次已變更或無法確認，未核准。請關閉後重新開啟核對。'),{code:'trial_amendment_roster_stale'});
+ if(latest.shifts.length&&review.acknowledged!==true)throw Error('請先確認改期對已發布班次的人力影響。');
+}
 function wfTrialApplyLeaveAmendment(data,actor,payload,now,add){
  const at=Date.parse(now),right=wfTrialLeaveAmendmentScope(data,actor,payload.id,payload.decision,at);
  if(!right||JSON.stringify(right.proof)!==JSON.stringify(payload.proof))
@@ -11001,6 +11053,7 @@ function wfTrialApplyLeaveAmendment(data,actor,payload,now,add){
    reason:note});return;
  }
  if(payload.decision==='approved'){
+  wfTrialRequireLeaveAmendmentRosterReview(data,right,payload.rosterReview);
   wfTrialCheckLeaveAmendmentRange(data,right,{starts_at:item.proposed_starts_at,ends_at:item.proposed_ends_at},at);
   // Keep the original decision and one request ID; copy only the approved dates and a monotonic version pointer.
   item.approved_version=proof.version+1;
@@ -11043,6 +11096,17 @@ function wfTrialLeaveAmendmentPanel(data,actor,review){
      (wfTrialLeaveAmendmentScope(data,actor,r.id,'rejected')?button(r,'rejected','駁回變更','danger'):'')+'</div>':esc(r.decision_note||'—')
    ])));
 }
+function wfTrialLeaveAmendmentImpactMarkup(impact){
+ if(!impact.shifts.length)return '<p role="status" class="notice">比較舊、新期間：沒有已發布班次的人力扣減變動。</p>';
+ const interval=(start,end)=>'<span class="wf-trial-leave-period">'+
+  '<span>'+esc(taiStamp(start))+' 起</span><span>'+esc(taiStamp(end))+' 迄</span></span>';
+ const segments=spans=>spans.length?spans.map(([a,b])=>interval(a,b)).join(''):'—';
+ return '<p class="notice warning" role="status">核准後，原假期不再影響的區段恢復計入，新假期重疊區段才扣減。原班不取消、不改派，仍須另行處理人力缺口。</p>'+
+  wfResponsiveRecordTable('請假改期對已發布班次的影響',
+   [['site','門市'],['shift','原班（台灣）'],['restore','恢復計入'],['remove','新增扣減']],
+   impact.shifts.map(s=>[esc(s.site),interval(s.from,s.to),segments(s.restore),segments(s.remove)]))+
+  '<p><label><input type="checkbox" name="amendmentImpactConfirmed" required> 我已核對原、新區段的人力變動</label></p>';
+}
 document.addEventListener('click',e=>{
  const btn=e.target.closest('[data-wf-trial-leave-amendment]');
  if(!btn||!btn.closest('#appContent')||app.busy)return;
@@ -11051,6 +11115,8 @@ document.addEventListener('click',e=>{
  const data=wfTrialRead(),scope=wfWorkspaceScope(),right=wfTrialLeaveAmendmentScope(data,wfTrialActor(data),id,decision);
  if(!right){banner('原假單或審核權限已變更，沒有異動。',true);void reload(true);return;}
  const {row,item}=right,interval=(from,to)=>esc(taiStamp(from))+' ～ '+esc(taiStamp(to));
+ const impact=decision==='approved'?wfTrialLeaveAmendmentRosterImpact(data,right):null;
+ if(decision==='approved'&&!impact){banner('無法確認已發布班次，現在不能核准。',true);return;}
  const copy={submit:['申請修改已核准請假日期','送出日期變更','變更原因'],
   approved:['同意請假日期變更','確認同意變更','審核說明（選填）'],
   rejected:['駁回請假日期變更','確認駁回變更','駁回原因']}[decision];
@@ -11060,23 +11126,30 @@ document.addEventListener('click',e=>{
   '<p><strong>新申請期間：</strong>'+interval(item.proposed_starts_at,item.proposed_ends_at)+'</p>';
  openModal(copy[0],'<form id="wfTrialLeaveAmendmentForm"><p><strong>原核准期間：</strong>'+interval(row.starts_at,row.ends_at)+'</p>'+
   dates+'<p class="notice">原期間在主管核准變更前繼續有效；駁回不改日期或額度。</p>'+
+  (impact?wfTrialLeaveAmendmentImpactMarkup(impact):'')+
   '<div class="field"><label for="wfTrialLeaveAmendmentNote">'+copy[2]+'</label><textarea id="wfTrialLeaveAmendmentNote" name="note" maxlength="500" '+
   (decision!=='approved'?'minlength="3" required':'')+'></textarea></div>'+
   '<p class="notice warning" role="alert" tabindex="-1" hidden></p><div class="modal-actions"><button class="btn" type="button" data-action="closeModal">關閉</button>'+
   '<button class="btn primary" type="submit">'+copy[1]+'</button></div></form>');
  const form=$('wfTrialLeaveAmendmentForm'),submit=form.querySelector('button[type="submit"]'),alert=form.querySelector('[role="alert"]');
+ const check=form.elements.namedItem('amendmentImpactConfirmed');
+ let stale=false,saving=false;
+ const state=()=>{submit.disabled=stale||saving||Boolean(check&&!check.checked);};
+ check?.addEventListener('change',state);state();
  wfModalOpener.set($('overlay').firstElementChild,btn);
+ if(impact)form.querySelector('[data-action="closeModal"]').focus();
  form.addEventListener('submit',async ev=>{
   ev.preventDefault();
   if(app.busy||submit.disabled||scope!==wfWorkspaceScope()||!wfCanTrialLeaveAmendment(decision)||!form.isConnected)return;
-  submit.disabled=true;alert.hidden=true;
+  saving=true;state();alert.hidden=true;
   try{await action('trial_leave_amendment',{id,decision,proof:right.proof,note:form.elements.note.value,
-   start:form.elements.p_start?.value,end:form.elements.p_end?.value});}
+   start:form.elements.p_start?.value,end:form.elements.p_end?.value,
+   rosterReview:impact?{impact,acknowledged:check?.checked===true}:null});}
   catch(err){
    if(!form.isConnected||scope!==wfWorkspaceScope())return;
    alert.textContent=err.message;alert.hidden=false;alert.focus();
-   if(err.code!=='trial_amendment_stale')submit.disabled=false;
-  }
+   stale=['trial_amendment_stale','trial_amendment_roster_stale'].includes(err.code);
+  }finally{saving=false;if(form.isConnected)state();}
  });
 });
 // HR-SCH-03: the public trial has its own scoped approval state, no signed-in RPC.

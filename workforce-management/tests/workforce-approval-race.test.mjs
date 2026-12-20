@@ -524,7 +524,7 @@ test('unknown HTTP outcome after decision dispatch locks retry even if refreshed
 });
 
 function trialLeaveReviewFixture(){
- const a=source.indexOf('function wfTrialLeaveApprovalSnapshot('),b=source.indexOf('function wfOpenTrialLeaveApprovalReview(',a);
+ const a=source.indexOf('function wfTrialLeaveStamp('),b=source.indexOf('function wfOpenTrialLeaveApprovalReview(',a);
  const ctx=vm.createContext({
   wfValidWeeklyDate:day=>['2026-12-29','2026-12-30','2026-12-31'].includes(day),
   wfTrialCanReview:(data,request,actor)=>actor.id===request.reviewer_member_id&&actor.id!==request.member_id
@@ -572,4 +572,42 @@ test('trial approval requires acknowledgement and refuses an outdated, incompati
  f.affected.starts_at='2026-12-29';
  assert.equal(f.ctx.wfTrialLeaveApprovalSnapshot(f.data,f.request,f.actor),null);
  assert.throws(()=>f.ctx.wfTrialRequireLeaveApprovalReview(f.data,f.request,f.actor,{snapshot:refreshed,acknowledged:false}),/尚未核准/);
+});
+
+test('trial leave amendment uses one half-open roster calculation for restoration, new deduction, and the current approval snapshot',()=>{
+ const f=trialLeaveReviewFixture(),{ctx,data,affected,iso,day,next}=f;
+ const a=source.indexOf('function wfTrialLeaveAmendmentRosterImpact('),b=source.indexOf('function wfTrialApplyLeaveAmendment(',a);
+ const c=source.indexOf('function wfPublishedCoverageSlices('),d=source.indexOf('async function wfReadTenantKeyset(',c);
+ vm.runInContext(source.slice(c,d)+source.slice(a,b),ctx);
+ const row={...f.request,status:'approved',starts_at:iso(day,'22:30'),ends_at:iso(next,'01:00')};
+ const item={id:'change',tenant_id:row.tenant_id,member_id:row.member_id,request_id:row.id,status:'pending',
+  proposed_starts_at:iso(next,'00:00'),proposed_ends_at:iso(next,'02:10')};
+ const right={row,item,proof:{tenant:row.tenant_id,member:row.member_id,reviewer:f.actor.id}};
+ const impact=ctx.wfTrialLeaveAmendmentRosterImpact(data,right);
+ assert.deepEqual(JSON.parse(JSON.stringify(impact.shifts.map(s=>s.id))),['night']);
+ assert.deepEqual(JSON.parse(JSON.stringify(impact.shifts[0].restore)),[[Date.parse(iso(day,'22:30')),Date.parse(iso(next,'00:00'))]]);
+ assert.deepEqual(JSON.parse(JSON.stringify(impact.shifts[0].remove)),[[Date.parse(iso(next,'01:00')),Date.parse(iso(next,'02:10'))]]);
+ assert.throws(()=>ctx.wfTrialRequireLeaveAmendmentRosterReview(data,right,{impact,acknowledged:false}),/先確認/);
+ const approved={impact,acknowledged:true};
+ assert.doesNotThrow(()=>ctx.wfTrialRequireLeaveAmendmentRosterReview(data,right,approved));
+ assert.equal(ctx.wfTrialLeaveAmendmentRosterImpact(data,{...right,item:{...item,tenant_id:'foreign'}}),null);
+ affected.updated_at='version-2';
+ assert.throws(()=>ctx.wfTrialRequireLeaveAmendmentRosterReview(data,right,approved),/已發布班次已變更/);
+ affected.updated_at='version-1';
+ data.shifts.push({...affected,id:'new-after-preview',starts_at:iso(next,'01:45'),ends_at:iso(next,'02:10'),status:'draft'});
+ assert.doesNotThrow(()=>ctx.wfTrialRequireLeaveAmendmentRosterReview(data,right,approved));
+ data.shifts.at(-1).status='published';
+ assert.throws(()=>ctx.wfTrialRequireLeaveAmendmentRosterReview(data,right,approved),/已發布班次已變更/);
+ data.shifts.pop();
+ const noChange={...right,item:{...item,proposed_starts_at:row.starts_at,proposed_ends_at:row.ends_at}};
+ const noImpact=ctx.wfTrialLeaveAmendmentRosterImpact(data,noChange);
+ assert.deepEqual(JSON.parse(JSON.stringify(noImpact.shifts)),[]);
+ assert.doesNotThrow(()=>ctx.wfTrialRequireLeaveAmendmentRosterReview(data,noChange,{impact:noImpact,acknowledged:false}));
+ // An existing approved absence on that member still keeps part of the old interval out of coverage.
+ data.requests=[{...row,id:'other-approved',starts_at:iso(day,'23:45'),ends_at:iso(next,'00:00')}];
+ const masked=ctx.wfTrialLeaveAmendmentRosterImpact(data,right);
+ assert.deepEqual(JSON.parse(JSON.stringify(masked.shifts[0].restore)),[[Date.parse(iso(day,'22:30')),Date.parse(iso(day,'23:45'))]]);
+ data.requests[0].starts_at='incomplete-date';
+ assert.equal(ctx.wfTrialLeaveAmendmentRosterImpact(data,right),null);
+ assert.throws(()=>ctx.wfTrialRequireLeaveAmendmentRosterReview(data,right,{impact:masked,acknowledged:true}),/無法確認/);
 });

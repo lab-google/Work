@@ -1046,6 +1046,8 @@ test('trial approved leave amendment only changes a future original after a scop
   take('function wfEligibleOwnLeaveChange','function wfAssertOwnLeaveChange')+
   take('function wfLeaveAmendPayload','function wfShowLeaveAmendment')+
   take('function wfTrialPeriodIsClosed','function wfTrialLeaveCancelSnapshot')+
+  take('function wfTrialLeaveStamp','function wfTrialLeaveApprovalSnapshot')+
+  take('function wfPublishedCoverageSlices','async function wfReadTenantKeyset')+
   take('function wfTrialLeaveAmendmentReviewer','function wfTrialOwnLeaveChangeControls')).runInContext(ctx);
  const scope=(who,id,what)=>ctx.wfTrialLeaveAmendmentScope(data,who,id,what,at);
  const submit=()=>ctx.wfTrialApplyLeaveAmendment(data,actor,{id:request.id,decision:'submit',proof:scope(actor,request.id,'submit').proof,
@@ -1064,7 +1066,9 @@ test('trial approved leave amendment only changes a future original after a scop
  assert.equal(scope(actor,request.id,'submit'),null);
  assert.equal(scope(actor,row.id,'approved'),null);
  assert.equal(scope(peer,row.id,'approved'),null);
- const approve={id:row.id,decision:'approved',proof:scope(manager,row.id,'approved').proof,note:''};
+ const open=scope(manager,row.id,'approved');
+ const approve={id:row.id,decision:'approved',proof:open.proof,note:'',
+  rosterReview:{impact:ctx.wfTrialLeaveAmendmentRosterImpact(data,open),acknowledged:false}};
  const reject={id:row.id,decision:'rejected',proof:scope(manager,row.id,'rejected').proof,note:'舊駁回視窗'};
  const act=()=>ctx.wfTrialApplyLeaveAmendment(data,manager,approve,new Date(at).toISOString(),add);
  data.requests.push({...request,id:'late',status:'pending',starts_at:stamp('2026-12-29','12:15'),ends_at:stamp('2026-12-29','12:30')});
