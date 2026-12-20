@@ -1022,6 +1022,73 @@ test('admin week copy guard refuses formal, employee, an authenticated or expire
  canEdit=false;assert.equal(ctx.wfCanTrialCopyWeek(),false);
 });
 
+test('trial approved leave amendment only changes a future original after a scoped review and one ledger recheck',()=>{
+ const take=(from,to)=>src.slice(src.indexOf(from),src.indexOf(to,src.indexOf(from)+from.length));
+ const tenant='trial',at=Date.parse('2026-12-20T08:00:00+08:00');
+ const stamp=(day,clock)=>day+'T'+clock+':00+08:00';
+ const dayAdd=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);
+ const taiDay=value=>new Date(Date.parse(value)+8*36e5).toISOString().slice(0,10);
+ const actor={id:'employee',tenant_id:tenant,reports_to:'boss',status:'active'};
+ const manager={id:'boss',tenant_id:tenant,status:'active',role:'manager'};
+ const peer={id:'peer',tenant_id:tenant,status:'active',role:'manager'};
+ const request={id:'original',tenant_id:tenant,member_id:actor.id,kind:'leave',leave_kind:'annual',status:'approved',
+  starts_at:stamp('2026-12-29','10:30'),ends_at:stamp('2026-12-29','12:00'),decided_at:new Date(at).toISOString(),decided_by:manager.id};
+ const original={...request};
+ const data={tenant:{id:tenant,is_demo:true},members:[actor,manager,peer],requests:[request],leaveAmendments:[],
+  leaveCancellations:[],closures:[],leavePolicies:[{id:'policy',tenant_id:tenant,leave_kind:'annual',label:'annual',
+   yearly_basis:'calendar',approval_levels:1,balance_required:true,carryover_hours:0.5,effective_from:'2026-01-01',is_active:true}],
+  entitlements:[{tenant_id:tenant,member_id:actor.id,year:2026,leave_kind:'annual',hours:1.5}]};
+ const add=(key,value)=>data[key].push({id:'amend-'+data[key].length,tenant_id:tenant,...value});
+ const ctx=vm.createContext({dayAdd,taiDay,tzIso:l=>l+':00+08:00',
+  wfValidWeeklyDate:d=>dayAdd(d,0)===d,
+  wfTrialReviewScope:(data,member,kind,who)=>member.id!==who.id&&who.role==='manager'&&who.id===member.reports_to&&kind==='leave_amendment'});
+ new vm.Script(take('function wfTrialLeavePolicies','function wfTrialMonth')+
+  take('function wfEligibleOwnLeaveChange','function wfAssertOwnLeaveChange')+
+  take('function wfLeaveAmendPayload','function wfShowLeaveAmendment')+
+  take('function wfTrialPeriodIsClosed','function wfTrialLeaveCancelSnapshot')+
+  take('function wfTrialLeaveAmendmentReviewer','function wfTrialOwnLeaveChangeControls')).runInContext(ctx);
+ const scope=(who,id,what)=>ctx.wfTrialLeaveAmendmentScope(data,who,id,what,at);
+ const submit=()=>ctx.wfTrialApplyLeaveAmendment(data,actor,{id:request.id,decision:'submit',proof:scope(actor,request.id,'submit').proof,
+  start:'2026-12-29T11:00',end:'2026-12-29T13:00',note:'試用改期'},new Date(at).toISOString(),add);
+ assert.equal(scope(peer,request.id,'submit'),null);
+ data.leavePolicies[0].approval_levels=2;assert.equal(scope(actor,request.id,'submit'),null);data.leavePolicies[0].approval_levels=1;
+ data.leaveCancellations.push({id:'cancel',tenant_id:tenant,member_id:actor.id,request_id:request.id,status:'pending'});
+ assert.equal(scope(actor,request.id,'submit'),null);data.leaveCancellations.pop();
+ data.leavePolicies.push({...data.leavePolicies[0],id:'new-policy-version',effective_from:'2026-12-30'});
+ const crossPolicy={id:request.id,decision:'submit',proof:scope(actor,request.id,'submit').proof,
+  start:'2026-12-30T11:00',end:'2026-12-30T13:00',note:'不同版本不能自動准假'};
+ assert.throws(()=>ctx.wfTrialApplyLeaveAmendment(data,actor,crossPolicy,new Date(at).toISOString(),add),/假別版本/);
+ data.leavePolicies.pop();
+ submit();const row=data.leaveAmendments[0];
+ assert.equal(row.status,'pending');assert.deepEqual(request,original);
+ assert.equal(scope(actor,request.id,'submit'),null);
+ assert.equal(scope(actor,row.id,'approved'),null);
+ assert.equal(scope(peer,row.id,'approved'),null);
+ const approve={id:row.id,decision:'approved',proof:scope(manager,row.id,'approved').proof,note:''};
+ const reject={id:row.id,decision:'rejected',proof:scope(manager,row.id,'rejected').proof,note:'舊駁回視窗'};
+ const act=()=>ctx.wfTrialApplyLeaveAmendment(data,manager,approve,new Date(at).toISOString(),add);
+ data.requests.push({...request,id:'late',status:'pending',starts_at:stamp('2026-12-29','12:15'),ends_at:stamp('2026-12-29','12:30')});
+ assert.throws(act,/重疊/);assert.deepEqual(request,original);assert.equal(row.status,'pending');
+ data.requests.pop();
+ data.closures.push({tenant_id:tenant,year:2026,month:12});
+ assert.throws(act,/沒有異動/);data.closures.pop();
+ const correctCarry=data.leavePolicies[0].carryover_hours;
+ data.leavePolicies[0].carryover_hours=0;
+ assert.throws(act,/沒有異動/);
+ data.leavePolicies[0].carryover_hours=correctCarry;
+ data.entitlements[0].hours=1.25;
+ assert.throws(act,/可用/);assert.deepEqual(request,original);
+ data.entitlements[0].hours=1.5;
+ act();
+ assert.equal(row.status,'approved');assert.equal(request.id,original.id);assert.equal(request.decided_at,original.decided_at);
+ assert.equal(row.original_starts_at,original.starts_at);assert.equal(request.starts_at,row.proposed_starts_at);
+ assert.equal(request.trial_leave_version,1);assert.equal(row.approved_version,1);
+ const balance=ctx.wfTrialLeaveBalance(data,actor,data.leavePolicies[0],'2026-12-29');
+ assert.equal(balance.approved_hours,2);assert.equal(balance.pending_hours,0);assert.equal(balance.remaining_hours,0);
+ assert.throws(act,/沒有異動/);
+ assert.throws(()=>ctx.wfTrialApplyLeaveAmendment(data,manager,reject,new Date(at).toISOString(),add),/沒有異動/);
+});
+
 test('Schedule cards show the actual Taiwan end date for overnight and cross-year shifts',()=>{
  const start=src.indexOf('function wfScheduleCardTime(');
  const end=src.indexOf('function dateCard(',start);

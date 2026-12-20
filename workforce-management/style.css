@@ -657,6 +657,8 @@ main:has(.wf-manage-panel) .page-head{display:none}
 
 /* Preserve the same request history fields/actions on narrow screens and desktop. */
 .wf-trial-request-table .wf-trial-field-label{display:none}
+.wf-trial-request-table:is([aria-label="我的請假日期變更紀錄"],[aria-label="待審核：請假日期變更"],[aria-label="請假日期變更處理紀錄"]){white-space:normal;overflow-wrap:anywhere}
+
 @media(min-width:761px){
  .wf-trial-request-table[aria-label="下週草稿核對"]{white-space:normal;table-layout:fixed;overflow-wrap:anywhere}
  .wf-trial-request-table[aria-label="下週草稿核對"] th:nth-child(1){width:13%}
