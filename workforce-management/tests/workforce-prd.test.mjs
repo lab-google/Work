@@ -1660,3 +1660,24 @@ test('trial correction receipt is versioned separately and report admits only th
  assert.deepEqual(show({...data,corrections:[...data.corrections,{...data.corrections[0]}]}),[]);
  assert.deepEqual(data.punches,[{id:'raw-punch',punched_at:start}]);
 });
+
+test('public trial work instructions are not management notes and are limited to the original published assignee',()=>{
+ const i=src.indexOf('function wfTrialNewShiftInstruction('),j=src.indexOf('function wfTrialAdminShiftInstruction(',i);
+ assert.ok(i>0&&j>i);
+ const {save,read}=new Function(src.slice(i,j)+';return {save:wfTrialNewShiftInstruction,read:wfTrialOwnShiftInstruction}')();
+ const data={tenant:{id:'demo',is_demo:true}},member={id:'A',tenant_id:'demo',status:'active'};
+ const other={...member,id:'B'},text='集合後領取 <展示牌>，晚班交還';
+ const detail=save(' '+text+' ','A');
+ const shift={tenant_id:'demo',member_id:'A',status:'published',trial_employee_instruction:detail,notes:'management'};
+ assert.deepEqual(detail,{member_id:'A',text});
+ assert.equal(read(data,member,shift),text);
+ assert.equal(read(data,member,{...shift,trial_employee_instruction:null}),'','legacy management notes never become employee instructions');
+ for(const row of [{...shift,status:'draft'},{...shift,status:'cancelled'},{...shift,tenant_id:'other'},{...shift,member_id:'B'}])
+  assert.equal(read(data,member,row),'');
+ assert.equal(read(data,other,{...shift,member_id:'B'}),'','covering another person does not inherit the instruction');
+ assert.equal(read(data,{...member,status:'inactive'},shift),'');
+ assert.equal(read({tenant:{id:'demo',is_demo:false}},member,shift),'');
+ assert.equal(save('  ','A'),null);
+ assert.throws(()=>save('例'.repeat(161),'A'),/160 字/);
+ assert.throws(()=>save(text,''),/確認員工/);
+});

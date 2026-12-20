@@ -701,3 +701,5 @@ main:has(.wf-manage-panel) .page-head{display:none}
  outline:2px solid #593da3;
  outline-offset:-2px;
 }
+
+.wf-trial-shift-instruction{margin-top:4px;max-width:32rem;white-space:pre-wrap;overflow-wrap:anywhere}

@@ -513,6 +513,27 @@ function wfValidateTrialShift(shifts, candidate){
  const {start,end}=wfShiftInterval(candidate);
  if(shifts.some(s=>s.id!==candidate.id&&s.member_id===candidate.member_id&&s.status!=='cancelled'&&Date.parse(s.starts_at)<end&&Date.parse(s.ends_at)>start))throw Error('員工已有重疊班別，不可重複排班');
 }
+function wfTrialNewShiftInstruction(text,memberId){
+ const note=String(text??'').trim();
+ if(!note)return null;
+ if(!memberId||Array.from(note).length>160)throw Error('給員工的班次說明限 160 字，請確認員工與內容。');
+ return {member_id:memberId,text:note};
+}
+function wfTrialOwnShiftInstruction(data,member,shift){
+ const tenant=data?.tenant?.id,detail=shift?.trial_employee_instruction;
+ if(!data?.tenant?.is_demo||!tenant||member?.tenant_id!==tenant||member.status!=='active'||
+    shift?.tenant_id!==tenant||shift.status!=='published'||shift.member_id!==member.id||
+    detail?.member_id!==member.id||typeof detail.text!=='string'||!detail.text.trim()||
+    Array.from(detail.text).length>160)return '';
+ return detail.text;
+}
+function wfTrialAdminShiftInstruction(shift){
+ const info=shift.trial_employee_instruction;
+ if(!info?.text||typeof info.text!=='string')return '';
+ const caption=shift.member_id!==info.member_id?'原員工說明，未交給新代班人':
+  shift.status==='cancelled'?'原說明（班次已取消）':shift.status==='draft'?'發布後才給指定員工':'已顯示給指定員工';
+ return '<div class="muted wf-trial-shift-instruction" data-wf-trial-employee-instruction><strong>'+esc(caption)+'：</strong> '+esc(info.text)+'</div>';
+}
 function wfTrialAdminShiftEligible(data,shift){
  const tenant=data.tenant?.id,member=(data.members||[]).find(m=>m.id===shift.member_id&&m.tenant_id===tenant&&m.status==='active');
  if(!tenant||!member||(data.branches||[]).every(b=>b.id!==shift.branch_id||b.tenant_id!==tenant))
@@ -596,12 +617,14 @@ async function demo(action='snapshot',data={}){
  case 'month_close':{if(d.closures.some(x=>x.year===data.year&&x.month===data.month))throw Error('此月份已鎖定');if(data.year+'-'+String(data.month).padStart(2,'0')>=today().slice(0,7))throw Error('該月份尚未結束');add('closures',{year:data.year,month:data.month,closed_at:now,snapshot:wfTrialMonth(d,data.year,data.month)});break;}
  case 'period_adjustment':find('closures',data.closure_id);find('members',data.member_id);add('adjustments',{closure_id:data.closure_id,member_id:data.member_id,minutes_delta:Number(data.minutes_delta),reason:data.reason,created_at:now});break;
  case 'shift':{
-  const {trial_template_id,...fields}=data;
+  const {trial_template_id,trial_employee_instruction,...fields}=data;
   const next={...fields,status:data.status||'published',updated_at:now};
   if(wfAdminMode){
    if(next.status!=='draft')throw Error('試用排班請先儲存草稿，再由人資確認發布。');
    wfShiftInterval(next);wfTrialAdminShiftEligible(d,next);
    if(trial_template_id)next.trial_template=wfTrialShiftTemplateSnapshot(d,trial_template_id,next);
+   const instruction=wfTrialNewShiftInstruction(trial_employee_instruction,next.member_id);
+   if(instruction)next.trial_employee_instruction=instruction;
   }
   wfValidateTrialShift(d.shifts,next);add('shifts',next);break;
  }
@@ -1072,7 +1095,8 @@ function schedule(){
   '<div class="schedule-week wf-month-grid">'+Array.from('一二三四五六日',label=>'<span class="wf-month-weekday">'+label+'</span>').join('')+cards+'</div>':
   '<div style="overflow-x:auto"><div class="schedule-week" style="min-width:250px;grid-template-columns:1fr">'+cards+'</div></div>';
  const shown=focus?byDay.get(focus)||[]:visible;
- const rows=shown.map(x=>[personLabel(x.member_id)+(x.trial_template&&wfAdminMode&&app.mode==='demo'?wfTrialShiftTemplateLabel(x):''),esc(branch(x.branch_id)?.name||''),taiStamp(x.starts_at),
+ const rows=shown.map(x=>[personLabel(x.member_id)+(x.trial_template&&wfAdminMode&&app.mode==='demo'?wfTrialShiftTemplateLabel(x):'')+
+  (x.trial_employee_instruction&&wfAdminMode&&app.mode==='demo'?wfTrialAdminShiftInstruction(x):''),esc(branch(x.branch_id)?.name||''),taiStamp(x.starts_at),
   taiStamp(x.ends_at),status(x.status),rowButtons(x.id,x.status==='draft'?'draft':'shift')]);
  const details=focus?focus+' 班表明細':(view==='day'?'當日':view==='month'?'本月':'本週')+'班表明細';
  const header=focus?'<button type="button" class="btn small" data-extra="allMonthSchedule">顯示整月</button>':'';
@@ -1748,7 +1772,10 @@ function showShift(){
  {name:'starts_at',label:'上班時間',html:input('starts_at','datetime-local',day+'T09:00')},
  {name:'ends_at',label:'下班時間',html:input('ends_at','datetime-local',day+'T18:00')},
  {name:'status',label:'狀態',html:trialDraft?'<input type="hidden" name="status" value="draft"><span>未發布（員工看不到）</span>':selectField('status','<option value="published">立即發布</option><option value="draft">儲存草稿</option>')},
- {name:'notes',label:'備註',html:input('notes','text','','maxlength="120"'),wide:true}
+ {name:'notes',label:trialDraft?'管理備註（不顯示給員工）':'備註',html:input('notes','text','','maxlength="120"'),wide:true},
+ ...(trialDraft?[{name:'trial_employee_instruction',label:'給員工的班次說明（選填）',wide:true,
+  html:'<textarea id="trial_employee_instruction" name="trial_employee_instruction" rows="2" maxlength="160" aria-describedby="wfTrialInstructionHint"></textarea>'+
+   '<p id="wfTrialInstructionHint" class="muted">例如集合地點或領取器材。發布後只在指定員工的班表顯示，不隨換班或代班轉交。</p>'}]:[])
  ],trialDraft?'儲存草稿':'建立班次');
  openModal('新增排班｜'+day,body);
  $('overlay').querySelector('form[data-form="shift"]').dataset.defaultStartDay=day;
@@ -10527,7 +10554,9 @@ function wfEmployeeTrialRender(){
   const startDay=taiDay(x.starts_at),endDay=taiDay(x.ends_at);
   const time=taiTime(x.starts_at)+'–'+taiTime(x.ends_at)+(endDay===startDay?'':'（'+endDay+'）');
   const carry=weekStart&&startDay<weekStart?'<div class="muted" data-wf-week-carry>上週延續</div>':'';
-  return [esc(startDay)+carry,esc(branch(x.branch_id)?.name||'—'),esc(time)+(x.trial_template?wfTrialShiftTemplateLabel(x):''),status(x.status)];
+  const instruction=x.trial_employee_instruction?wfTrialOwnShiftInstruction(app.data,me,x):'';
+  return [esc(startDay)+carry,esc(branch(x.branch_id)?.name||'—'),esc(time)+(x.trial_template?wfTrialShiftTemplateLabel(x):'')+
+   (instruction?'<div class="wf-trial-shift-instruction"><strong>班次說明：</strong> <span>'+esc(instruction)+'</span></div>':''),status(x.status)];
  });
  const punchRows=xs=>xs.map(x=>tr([esc(taiStamp(x.punched_at)),esc(kind(x.kind)),esc(wfPunchSourceLabel(x.source))]));
  const requestRows=xs=>xs.map(x=>{
