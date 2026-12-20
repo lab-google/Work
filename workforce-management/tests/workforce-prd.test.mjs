@@ -965,6 +965,63 @@ test('copying a week uses the focused calendar day and names both weeks before s
  assert.deepEqual(calls,[['copy_week','2026-12-21T00:00:00+08:00'],['copy_week','2026-11-30T00:00:00+08:00']]);
 });
 
+test('trial week copy plans from receiving-date eligibility and preserves collision-free overnight drafts',()=>{
+ const intervals=src.slice(src.indexOf('function wfShiftInterval('),src.indexOf('function wfTrialNewShiftInstruction'));
+ const planner=src.slice(src.indexOf('function wfTrialAdminShiftEligible'),src.indexOf('function wfCanTrialCopyWeek'));
+ const dayAdd=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);
+ const ctx=vm.createContext({dayAdd,wfValidWeeklyDate:d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d),
+  taiDay:t=>new Date(Date.parse(t)+8*36e5).toISOString().slice(0,10),wfTrialMatchingShiftTemplate:()=>null});
+ new vm.Script(intervals+planner).runInContext(ctx);
+ const row=(x)=>({tenant_id:'trial',member_id:'m',branch_id:'home',status:'published',...x});
+ const t=(d,local)=>d+'T'+local+':00+08:00';
+ const sample={tenant:{id:'trial',is_demo:true},members:[{id:'m',tenant_id:'trial',branch_id:'home',status:'active'}],
+  branches:[{id:'home',tenant_id:'trial'},{id:'remote',tenant_id:'trial'}],
+  memberBranches:[row({branch_id:'remote',active_from:'2027-02-05',active_until:'2027-02-06'})],
+  shifts:[
+   row({id:'overlap',starts_at:t('2027-02-04','09:00'),ends_at:t('2027-02-04','10:00')}),
+   row({id:'night',starts_at:t('2027-02-05','22:05'),ends_at:t('2027-02-06','06:15'),notes:'private admin note',trial_employee_instruction:{text:'do not carry'}}),
+   row({id:'expired',branch_id:'remote',starts_at:t('2027-02-06','10:17'),ends_at:t('2027-02-06','11:47')}),
+   row({id:'adjacent',starts_at:t('2027-02-13','06:15'),ends_at:t('2027-02-13','07:00')}),
+   row({id:'existing',starts_at:t('2027-02-11','09:00'),ends_at:t('2027-02-11','10:00')}),
+   row({id:'canceled',status:'cancelled',starts_at:t('2027-02-05','08:00'),ends_at:t('2027-02-05','09:00')}),
+   row({id:'other-tenant',tenant_id:'other',starts_at:t('2027-02-05','08:00'),ends_at:t('2027-02-05','09:00')})
+  ]};
+ const original=JSON.stringify(sample);
+ const plan=ctx.wfTrialCopyWeekPlan(sample,'2027-02-05');
+ assert.equal(plan.dates.monday,'2027-02-01');assert.equal(plan.dates.next,'2027-02-08');
+ assert.equal(plan.drafts.length,1);
+ assert.equal(plan.drafts[0].starts_at,'2027-02-12T14:05:00.000Z');
+ assert.equal(plan.drafts[0].ends_at,'2027-02-12T22:15:00.000Z');
+ assert.equal(plan.drafts[0].status,'draft');assert.equal(plan.drafts[0].notes,'');
+ assert.equal(plan.drafts[0].trial_employee_instruction,undefined);
+ assert.match(plan.rows.find(x=>x.id==='overlap').reason,/重疊班別/);
+ assert.match(plan.rows.find(x=>x.id==='expired').reason,/支援授權/);
+ assert.equal(JSON.stringify(sample),original);
+ sample.memberBranches[0].active_until='2027-02-13';
+ assert.equal(ctx.wfTrialCopyWeekPlan(sample,'2027-02-05').drafts.length,2);
+ sample.shifts.push(row({id:'new-conflict',status:'draft',starts_at:t('2027-02-12','22:06'),ends_at:t('2027-02-12','23:30')}));
+ assert.equal(ctx.wfTrialCopyWeekPlan(sample,'2027-02-05').drafts.length,1);
+ assert.notEqual(ctx.wfTrialCopyWeekPlan(sample,'2027-02-05').signature,plan.signature);
+});
+
+test('admin week copy guard refuses formal, employee, an authenticated or expired demo state',()=>{
+ const gate=src.slice(src.indexOf('function wfCanTrialCopyWeek'),src.indexOf('function wfShowTrialCopyWeek'));
+ const app={mode:'demo',tenantId:'demo',tab:'schedule',token:null,user:null};
+ const location={search:'?view=trial'};
+ let canEdit=true;
+ const ctx=vm.createContext({app,location,wfAdminMode:true,wfWebDeepLink:false,DEMO_ID:'demo',URLSearchParams,wfCanEditSchedule:()=>canEdit});
+ new vm.Script(gate).runInContext(ctx);
+ assert.equal(ctx.wfCanTrialCopyWeek(),true);
+ app.token='fixture-signed-in';assert.equal(ctx.wfCanTrialCopyWeek(),false);app.token=null;
+ app.user={id:'fixture-user'};assert.equal(ctx.wfCanTrialCopyWeek(),false);app.user=null;
+ app.mode='real';assert.equal(ctx.wfCanTrialCopyWeek(),false);app.mode='demo';
+ app.tenantId='other';assert.equal(ctx.wfCanTrialCopyWeek(),false);app.tenantId='demo';
+ ctx.wfAdminMode=false;assert.equal(ctx.wfCanTrialCopyWeek(),false);ctx.wfAdminMode=true;
+ ctx.wfWebDeepLink=true;assert.equal(ctx.wfCanTrialCopyWeek(),false);ctx.wfWebDeepLink=false;
+ location.search='?view=workspace';assert.equal(ctx.wfCanTrialCopyWeek(),false);location.search='?view=trial';
+ canEdit=false;assert.equal(ctx.wfCanTrialCopyWeek(),false);
+});
+
 test('Schedule cards show the actual Taiwan end date for overnight and cross-year shifts',()=>{
  const start=src.indexOf('function wfScheduleCardTime(');
  const end=src.indexOf('function dateCard(',start);

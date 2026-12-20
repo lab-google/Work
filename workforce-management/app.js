@@ -545,6 +545,81 @@ function wfTrialAdminShiftEligible(data,shift){
  if(!(data.memberBranches||[]).some(x=>x.tenant_id===tenant&&x.member_id===member.id&&x.branch_id===shift.branch_id&&
     x.active_from<=day&&(!x.active_until||x.active_until>=day)))throw Error('該員工在此日期沒有這間門市的跨店支援授權。');
 }
+// The admin trial can copy a week, but the receiving dates must be eligible today.
+function wfTrialCopyWeekDates(day){
+ if(!wfValidWeeklyDate(day))throw Error('請先選擇有效的班表日期。');
+ const monday=dayAdd(day,-((new Date(day+'T12:00:00Z').getUTCDay()+6)%7));
+ const next=dayAdd(monday,7);
+ return {monday,last:dayAdd(monday,6),next,nextLast:dayAdd(next,6),start:monday+'T00:00:00+08:00'};
+}
+function wfTrialCopyWeekPlan(data,day){
+ const dates=wfTrialCopyWeekDates(day),start=Date.parse(dates.start),oneWeek=604800000,tenant=data.tenant?.id;
+ if(data.tenant?.is_demo!==true||!tenant)throw Error('無法確認試用企業，未複製班表。');
+ const original=(data.shifts||[]).filter(x=>x.tenant_id===tenant);
+ const active=original.filter(x=>['draft','published'].includes(x.status));
+ const records=active.filter(x=>Date.parse(x.starts_at)>=start&&Date.parse(x.starts_at)<start+oneWeek)
+  .sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at)||a.id.localeCompare(b.id));
+ const staged=[],rows=[],reserved=active.slice();
+ for(const x of records){
+  const m=(data.members||[]).find(y=>y.tenant_id===tenant&&y.id===x.member_id);
+  const site=(data.branches||[]).find(y=>y.tenant_id===tenant&&y.id===x.branch_id);
+  const row={id:x.id,updated_at:x.updated_at,code:m?.employee_code||'原員工',site:site?.name||'原門市',draft:null};
+  try{
+   const bounds=wfShiftInterval(x);
+   row.starts_at=new Date(bounds.start+oneWeek).toISOString();
+   row.ends_at=new Date(bounds.end+oneWeek).toISOString();
+   const draft={member_id:x.member_id,branch_id:x.branch_id,starts_at:row.starts_at,ends_at:row.ends_at,
+    status:'draft',notes:''};
+   wfTrialAdminShiftEligible(data,draft);
+   wfValidateTrialShift(reserved,draft);
+   const template=x.trial_template&&wfTrialMatchingShiftTemplate(x);
+   if(template&&wfTrialMatchingShiftTemplate(draft,template))draft.trial_template={...template};
+   row.draft=draft;staged.push(draft);reserved.push({...draft,id:x.id});
+  }catch(error){row.reason=error.message;}
+  rows.push(row);
+ }
+ return {dates,rows,drafts:staged,signature:JSON.stringify([dates,rows])};
+}
+function wfCanTrialCopyWeek(){
+ return wfAdminMode&&!wfWebDeepLink&&new URLSearchParams(location.search).get('view')==='trial'&&
+  app.mode==='demo'&&!app.user&&!app.token&&app.tab==='schedule'&&app.tenantId===DEMO_ID&&wfCanEditSchedule();
+}
+function wfShowTrialCopyWeek(opener){
+ if(app.busy||!wfCanTrialCopyWeek())return;
+ const day=wfScheduleMonthFocus()||app.date,scope=wfWorkspaceScope(),mode=app.scheduleView;
+ const plan=wfTrialCopyWeekPlan(wfTrialRead(),day),count=plan.drafts.length,{dates}=plan;
+ const limit=40;
+ const rows=plan.rows.slice().sort((a,b)=>Number(!!a.draft)-Number(!!b.draft)).slice(0,limit).map(r=>[
+  esc(r.code),esc(r.site),
+  r.starts_at?esc(taiStamp(r.starts_at)+' → '+taiStamp(r.ends_at)):'—',
+  r.draft?'可建立草稿':esc(r.reason)
+ ]);
+ const detail=rows.length?wfResponsiveRecordTable('下週草稿核對',[
+   ['member','員工'],['site','門市'],['when','下週時段（台灣）'],['decision','結果']],rows):
+   '<p>這一週沒有可複製的班次。</p>';
+ openModal('複製本週至下週｜試用排班',
+  '<p class="notice">原週 <strong>'+esc(dates.monday+'～'+dates.last)+'</strong><br>下週 <strong>'+
+  esc(dates.next+'～'+dates.nextLast)+'</strong></p>'+
+  '<p>涵蓋示範企業各門市未取消的原班。只建立草稿，不搬移原班、不覆蓋已有班次、不發布，也不帶入舊備註或員工說明。</p>'+
+  '<p role="status">可建立 <strong>'+count+'</strong> 筆，略過 <strong>'+(plan.rows.length-count)+'</strong> 筆。</p>'+
+  (plan.rows.length>limit?'<p class="muted">先列出略過的班次，最多顯示 '+limit+' 筆；上方統計涵蓋全部。</p>':'')+
+  detail+'<p role="alert" hidden></p><div class="modal-actions"><button type="button" class="btn" data-action="closeModal">取消</button>'+
+  '<button type="button" class="btn primary" data-wf-trial-copy-confirm '+(!count?'disabled':'')+
+  '>確認建立 '+count+' 筆下週草稿</button></div>');
+ const dialog=$('overlay').firstElementChild,button=dialog.querySelector('[data-wf-trial-copy-confirm]');
+ wfModalOpener.set(dialog,opener);dialog.querySelector('.modal-head button').focus();
+ button.addEventListener('click',async()=>{
+  if(!dialog.isConnected||button.disabled||app.busy)return;
+  const notice=dialog.querySelector('[role="alert"]');button.disabled=true;
+  try{
+   if(!wfCanTrialCopyWeek()||scope!==wfWorkspaceScope()||mode!==app.scheduleView||day!==(wfScheduleMonthFocus()||app.date))
+    throw Error('排班日期或角色已變更，請重新開啟複製預覽。');
+   await action('trial_copy_week',{week_start:dates.start,trialCopySignature:plan.signature});
+  }catch(error){
+   notice.textContent=error.message;notice.hidden=false;notice.tabIndex=-1;notice.focus();
+  }
+ });
+}
 // The preview uses the same trial check as save/publish; it never grants eligibility.
 function wfTrialShiftBranchPreview(data,selection){
  const local=selection.starts_at||'',day=local.slice(0,10);
@@ -714,6 +789,14 @@ async function demo(action='snapshot',data={}){
   const assignments=enterpriseTrial?wfTrialVerifiedAutoDrafts(d,data):data.assignments;
   for(const x of assignments)add('shifts',{...x,status:'draft',updated_at:now});
   result={draft_count:assignments.length,published:false};break;
+ }
+ case 'trial_copy_week':{
+  if(!wfCanTrialCopyWeek()||d.tenant?.id!==app.tenantId)throw Error('只能在企業公開試用使用週複製。');
+  const plan=wfTrialCopyWeekPlan(d,wfScheduleMonthFocus()||app.date);
+  if(data.week_start!==plan.dates.start||data.trialCopySignature!==plan.signature||!plan.drafts.length)
+   throw Error('排班或資格已更新，預覽已變更。未建立草稿；請重新開啟預覽。');
+  for(const draft of plan.drafts)add('shifts',{...draft,updated_at:now});
+  result={created:plan.drafts.length,as_draft:true};break;
  }
  case 'copy_week':{
   let created=0;
@@ -3144,7 +3227,7 @@ function showPeriods(){
 }
 const extraNames=new Set(['department','template','requirement','availability','branch_gps',
  'assign_department','employee_status','withdraw','notify_read','month_report',
- 'month_close','period_adjustment','copy_week','trial_availability_decide','trial_leave_cancel']);
+ 'month_close','period_adjustment','copy_week','trial_copy_week','trial_availability_decide','trial_leave_cancel']);
 function wfAvailabilityReceipt(result,tenant,payload){
  const row=Array.isArray(result)&&result.length===1?result[0]:null;
  return !(!row||!(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id||''))||
@@ -3169,6 +3252,7 @@ function wfAssertPeriodAdjustmentReceipt(result,closure){
 const baseAction=action;
 action=async function(name,data,submitForm=null){
  if(!extraNames.has(name))return baseAction(name,data,submitForm);
+ if(name==='trial_copy_week'&&!wfCanTrialCopyWeek())throw Error('只能在企業公開試用使用週複製。');
  if((name.startsWith('trial_cover_')||['trial_availability_decide','trial_leave_cancel'].includes(name))&&!wfIsEmployeeTrial())
   throw Error('此功能僅在公開員工試用版提供。');
  if(app.busy)throw Error('上一個操作仍在處理中，請勿重複送出');
@@ -3338,7 +3422,7 @@ action=async function(name,data,submitForm=null){
    if(shown&&app.monthPreview===shown&&!staleMonth()&&app.monthSelected===monthRun.month)banner('所選月份工時試算完成');
    return result;
   }
-  const copied=name==='copy_week'?wfCopyWeekMessage(result):'';
+  const copied=['copy_week','trial_copy_week'].includes(name)?wfCopyWeekMessage(result):'';
   app.busy=false;if(withdrawScope===null)closeModal();
   if(['attendance_resolve','attendance_explain'].includes(name)){wfAttendanceCaseSearch=null;wfAttendanceCaseForm=null;}
   if(name!=='notify_read')app.autoSuggestions=null;
@@ -10190,7 +10274,10 @@ function wfTrialRosterSection(main){
  section.className='wf-org-settings';section.dataset.wfTrialRoster='';
  section.innerHTML='<summary>試用排班發布</summary><p class="muted">草稿只給管理者看。發布後員工才會在自己的班表看到；取消會移除可見班次並保留原紀錄。本區不修改正式班表。</p>'+
   '<div class="flex"><button type="button" class="btn primary" data-action="newShift">＋ 新增班次草稿</button>'+
-  wfBatchPublishButton()+'</div>';
+  wfBatchPublishButton()+(wfCanTrialCopyWeek()?'<button type="button" class="btn" data-wf-trial-copy-week>複製本週至下週（草稿）</button>':'')+'</div>';
+ section.querySelector('[data-wf-trial-copy-week]')?.addEventListener('click',e=>{
+  try{wfShowTrialCopyWeek(e.currentTarget);}catch(error){banner(error.message,true);}
+ });
  section.open=wfTrialRosterDisclosure?.scope===scope&&wfTrialRosterDisclosure.open===true;
  section.querySelector('summary').addEventListener('click',()=>{wfTrialRosterDisclosure={scope,open:!section.open};});
  section.addEventListener('toggle',()=>{if(section.isConnected)wfTrialRosterDisclosure={scope,open:section.open};});
