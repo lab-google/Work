@@ -811,3 +811,24 @@ test('trial availability: scoped manager decision, owner withdrawal, exact stale
  apply(scope,boss,{id:reject.id,decision:'rejected',snapshot:snapshot(scope,boss,reject,'rejected'),note:' test reason '},now);
  assert.deepEqual([reject.status,reject.reviewed_by,reject.review_note],['rejected','B','test reason']);
 });
+
+test('trial OUT validity uses latest own confirmed raw session rather than a debounce timer',()=>{
+ const a=source.indexOf('function wfTrialLatestPunch('),b=source.indexOf('function wfTrialBreakError(',a);
+ const {latest,guard}=new Function(source.slice(a,b)+';return {latest:wfTrialLatestPunch,guard:wfTrialClockOutError};')();
+ const at=Date.parse('2026-12-21T00:11:00+08:00'),tenant_id='T',member_id='M';
+ const row=(kind,offset)=>({tenant_id,member_id,kind,punched_at:new Date(at+offset).toISOString()});
+ const data={tenant:{id:tenant_id},punches:[row('IN',-21*60_000),{...row('OUT',-3000),member_id:'else'},
+  {...row('OUT',-500),tenant_id:'another'}]};
+ assert.equal(guard(latest(data,'M'),at),'','crossing midnight does not close a session');
+ data.punches.push(row('OUT',-60_000));
+ assert.match(guard(latest(data,'M'),at),/已打下班卡/,'one minute after valid OUT is still closed');
+ assert.match(guard(null,at),/請使用補卡/);
+ assert.match(guard(row('IN',500),at),/無可確認/);
+ assert.match(guard(row('UNKNOWN',-500),at),/無法確認/);
+ assert.equal(guard(row('BREAK_START',-500),at),'');
+ assert.equal(guard(row('BREAK_END',-500),at),'');
+ data.punches.push(row('IN',-500));
+ assert.equal(guard(latest(data,'M'),at),'','normal next session still opens');
+ const write=source.slice(source.indexOf(" case 'clock':{"),source.indexOf(" case 'attendance_explain':"));
+ assert.ok(write.indexOf('wfTrialClockOutError')>0&&write.indexOf('wfTrialClockOutError')<write.indexOf("add('punches'"));
+});

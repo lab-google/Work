@@ -582,6 +582,16 @@ function wfTrialLatestPunch(workspace,memberId){
  }
  return latest;
 }
+// Do not turn an already closed trial session into a second raw OUT after debounce expires.
+function wfTrialClockOutError(latest,now=Date.now()){
+ const t=Date.parse(latest?.punched_at);
+ if(!Number.isFinite(t)||t>now)
+  return '尚無可確認的上班打卡。若漏打上班卡，請使用補卡。';
+ if(latest.kind==='OUT')
+  return '已打下班卡，無需再打。若漏打另一班的上班卡，請使用補卡。';
+ return ['IN','BREAK_START','BREAK_END'].includes(latest.kind)?'':
+  '目前無法確認上班狀態，請核對紀錄或使用補卡。';
+}
 function wfTrialBreakError(kindValue,latest){
  const previous=latest?.kind;
  if(kindValue==='BREAK_START'&&previous!=='IN'&&previous!=='BREAK_END')
@@ -736,6 +746,10 @@ async function demo(action='snapshot',data={}){
   if(['BREAK_START','BREAK_END'].includes(data.kind)&&d.attendanceRules?.break_punch_enabled!==true)throw Error('企業尚未啟用休息打卡');
   if(trial&&wfTrialRecentPunch(d,data.member_id,data.kind,Date.parse(now)))
    throw Error('這個打卡動作剛剛已完成，請勿重複點擊；未新增試用打卡紀錄。');
+  if(trial&&data.kind==='OUT'){
+   const issue=wfTrialClockOutError(wfTrialLatestPunch(d,data.member_id),Date.parse(now));
+   if(issue)throw Error(issue);
+  }
   if(trial&&(data.kind==='BREAK_START'||data.kind==='BREAK_END')){
    const issue=wfTrialBreakError(data.kind,wfTrialLatestPunch(d,data.member_id));
    if(issue)throw Error(issue);
@@ -1225,20 +1239,24 @@ function punch(){
  heading();
  const history=table(['時間（台灣）','類型','來源'],punches.map(x=>tr([taiStamp(x.punched_at),esc(kind(x.kind)),esc(wfPunchSourceLabel(x.source))])));
  const disabled=app.mode==='real'&&(!own||navigator.onLine===false);
- const trialBreak=wfIsEmployeeTrial()&&wfBreakPunchEnabled(),latest=trialBreak?wfTrialLatestPunch(app.data,sel):null;
+ const trial=wfIsEmployeeTrial(),trialBreak=trial&&wfBreakPunchEnabled(),latest=trial?wfTrialLatestPunch(app.data,sel):null;
+ const outHelp=trial?wfTrialClockOutError(latest):'';
  const breakHelp=trialBreak?(wfTrialBreakError('BREAK_START',latest)||'如需休息，請先打休息開始卡。'):'';
  const buttons=wfVisiblePunchKinds().map(k=>{
   const isBreak=k==='BREAK_START'||k==='BREAK_END';
-  const blocked=disabled||(trialBreak&&isBreak&&!!wfTrialBreakError(k,latest));
+  const blocked=disabled||(k==='OUT'&&!!outHelp)||(trialBreak&&isBreak&&!!wfTrialBreakError(k,latest));
   return '<button type="button" data-action="clock" data-kind="'+k+'" class="btn '+(k==='IN'?'primary':'')+'" '+(blocked?'disabled':'')+
-   (trialBreak&&isBreak?' aria-describedby="wfTrialBreakHelp"':'')+'>'+esc(kind(k))+'打卡</button>';
+   (trialBreak&&isBreak?' aria-describedby="wfTrialBreakHelp"':k==='OUT'&&outHelp?' aria-describedby="wfTrialClockOutHelp"':'')+
+   '>'+esc(kind(k))+'打卡</button>';
  }).join('');
  const identity=app.mode==='demo'&&!wfIsEmployeeTrial()?'<div class="field"><label for="punchMember">員工</label><select id="punchMember">'+options(app.data.members,x=>x.display_name,sel)+'</select></div>':
   '<p>打卡員工：'+(wfIsEmployeeTrial()?personLabel(sel):own?personLabel(own.member):'未確認在職身分')+'；所屬分店：'+esc(wfIsEmployeeTrial()?branch(person(sel)?.branch_id)?.name||'未設定':own?branch(own.branch)?.name||'未設定':'—')+'</p>'+
   (navigator.onLine===false?'<p class="notice warning">目前沒有網路，請連線後確認最近一次打卡。</p>':'');
  $('appContent').innerHTML='<div class="split">'+panel('快速打卡',identity+
   '<p class="muted">點選打卡即可；若公司要求定位，請允許瀏覽器取得位置。</p><div class="flex">'+buttons+
-  '</div>'+(breakHelp?'<p class="muted" id="wfTrialBreakHelp">'+esc(breakHelp)+'</p>':'')+
+  '</div>'+(outHelp?'<p class="muted" id="wfTrialClockOutHelp">'+esc(outHelp)+'</p>'+
+   '<button type="button" class="btn small" data-action="newCorrectionRequest">前往補卡</button>':'')+
+  (breakHelp?'<p class="muted" id="wfTrialBreakHelp">'+esc(breakHelp)+'</p>':'')+
   '<div id="wfPunchRecovery" role="status">'+wfPunchRecoveryHtml(own)+'</div>'+wfLatestPunchPanel())+panel('最近打卡紀錄',history)+'</div>';
  void wfRefreshLatestPunch();
 }
