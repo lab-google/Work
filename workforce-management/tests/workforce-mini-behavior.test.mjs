@@ -741,7 +741,9 @@ test('employee trial cancellation history only shows their own previously publis
  assert.deepEqual(history(d,member,'2026-12-28'),[]);
  const start=source.indexOf(" case 'shift_status':"),end=source.indexOf(" case 'shift_move':",start);
  const hs=source.indexOf('function wfTrialHandoffReferences('),he=source.indexOf('function wfTrialApplyCover(',hs);
- const transition=new Function('source','data','now','wfAdminMode',source.slice(hs,he)+
+ const ns=source.indexOf('function wfTrialRecordRosterNotices('),ne=source.indexOf('// Mirror the recent same-kind punch guard',ns);
+ assert.ok(ns>0&&ne>ns);
+ const transition=new Function('source','data','now','wfAdminMode',source.slice(hs,he)+source.slice(ns,ne)+
   'const d={},find=()=>source,wfTrialAdminShiftTransition=()=>{},wfValidateTrialShift=()=>{};switch("shift_status"){'+source.slice(start,end)+'}');
  for(const [previous,mode,has] of [['draft',true,false],['published',false,false],['published',true,true]]){
   const item={status:previous};transition(item,{status:'cancelled'},event.trial_cancelled_published_at,mode);
@@ -898,4 +900,68 @@ test('Trial overtime will not convert a future or missing punch into zero worked
  assert.deepEqual(compare(data,look(),time),{kind:'incomplete',minutes:40});
  request.starts_at='2026-02-30T23:40:00+08:00';
  assert.deepEqual(compare(data,look(),time),{kind:'invalid'});
+});
+
+function trialRosterNoticeTestHelpers(){
+ const section=(start,end)=>{
+  const a=source.indexOf(start),b=source.indexOf(end,a+start.length);
+  assert.ok(a>=0&&b>a);
+  return source.slice(a,b);
+ };
+ let next=0;
+ return new Function('crypto',
+  "const WF_BATCH_DRAFT_LIMIT=20,DEMO_ID='trial';"+
+  "const wfTrialAdminShiftTransition=(d,s,c)=>{if(s.status!=='draft'||s.updated_at!==c.expected_updated_at)throw Error('stale');};"+
+  "const wfValidateTrialShift=()=>{};"+
+  section('function wfTrialRecordRosterNotices(','// Mirror the recent same-kind punch guard')+
+  section('function wfTrialRosterNoticeView(','function wfOpenTrialRosterNotice(')+
+  section('function wfApplyTrialBatchDrafts(','async function wfPublishSelectedDrafts(')+
+  ';return {notice:wfTrialRecordRosterNotices,view:wfTrialRosterNoticeView,apply:wfApplyTrialBatchDrafts};'
+ )({randomUUID:()=>`note-${++next}`});
+}
+function trialRosterNoticeTestData(){
+ const tenant_id='trial',then='2027-01-19T03:00:00Z',now='2027-01-19T03:05:00Z';
+ const member=(id,status='active',role='employee')=>({id,tenant_id,status,role});
+ const a=member('staff-a'),b=member('staff-b'),owner=member('owner','active','owner'),inactive=member('inactive','inactive');
+ const make=(id,employee,at='08')=>({id,tenant_id,member_id:employee.id,branch_id:'branch-a',
+  status:'draft',updated_at:then,starts_at:`2027-01-20T${at}:00:00+08:00`,
+  ends_at:`2027-01-20T${at}:30:00+08:00`,notes:'internal-memo',trial_employee_instruction:{text:'private instruction'}});
+ const data={tenant:{id:tenant_id,is_demo:true},branches:[{id:'branch-a',tenant_id,name:'台北總店'}],
+  members:[a,b,owner,inactive],notifications:[],shifts:[make('draft-a1',a),make('draft-a2',a,'10'),make('draft-b',b,'14'),
+   make('cancel-draft',a,'13'),make('inactive-draft',inactive),make('owner-draft',owner)]};
+ return {data,a,b,owner,inactive,now,then};
+}
+test('Trial notices are grouped by exact publish batch, never sent for a rejected batch or cancelling a draft',()=>{
+ const {notice,apply}=trialRosterNoticeTestHelpers(),{data,now,then}=trialRosterNoticeTestData();
+ const [a1,a2,b,unpublished,inactive,owner]=data.shifts;
+ const stale=[{...a1},{...a2,updated_at:now}];
+ assert.throws(()=>apply(data,stale,now),/stale/);
+ assert.equal(data.notifications.length,0);
+ assert.deepEqual(data.shifts.map(s=>s.status),Array(6).fill('draft'));
+ assert.equal(apply(data,[{...a1},{...a2},{...b}],now).published.size,3);
+ assert.deepEqual(data.notifications.map(n=>[n.recipient_member_id,n.trial_roster_slots.map(s=>s.id),n.read_at]),
+  [['staff-a',['draft-a1','draft-a2'],null],['staff-b',['draft-b'],null]]);
+ for(const s of [inactive,owner])Object.assign(s,{status:'published',updated_at:now});
+ notice(data,[a1,a2,b,inactive,owner],'draft',now); // same commits cannot duplicate the notification
+ Object.assign(unpublished,{status:'cancelled',updated_at:now});
+ notice(data,[unpublished],'draft',now);
+ assert.equal(data.notifications.length,2);
+ assert.equal(data.shifts[3].updated_at,now);
+ assert.equal(then,'2027-01-19T03:00:00Z');
+ assert.doesNotMatch(JSON.stringify(data.notifications),/internal-memo|private instruction|cancel-draft/);
+});
+test('Trial publication detail only addresses original authorized recipient and never reveals a reassignment',()=>{
+ const {notice,view,apply}=trialRosterNoticeTestHelpers(),{data,a,b,owner,inactive,now}=trialRosterNoticeTestData();
+ const [one,two]=data.shifts;apply(data,[{...one},{...two}],now);
+ const [issued]=data.notifications;
+ for(const actor of [b,owner,inactive,{...a,tenant_id:'another'}])assert.equal(view(data,actor,issued),null);
+ assert.equal(view({...data,tenant:{...data.tenant,is_demo:false}},a,issued),null);
+ assert.equal(view(data,a,{...issued,trial_roster_slots:[issued.trial_roster_slots[0],issued.trial_roster_slots[0]]}),null);
+ assert.deepEqual(view(data,a,issued).map(r=>r.status),['published','published']);
+ one.status='cancelled';two.member_id=b.id;
+ const later='2027-01-19T03:07:00Z';one.updated_at=later;
+ notice(data,[one],'published',later);
+ assert.deepEqual(view(data,a,issued).map(r=>r.status),['cancelled',null]);
+ assert.deepEqual(view(data,a,data.notifications[1]).map(r=>r.status),['cancelled']);
+ assert.equal(view(data,b,data.notifications[1]),null);
 });

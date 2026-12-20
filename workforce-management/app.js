@@ -561,6 +561,37 @@ function wfTrialAdminShiftTransition(data,source,change){
   throw Error('試用班次已變更，請重新開啟班表核對。');
  if(to==='published')wfTrialAdminShiftEligible(data,source);
 }
+// HR-SCH-08: the exact committed trial transitions are the source of inbox notices.
+function wfTrialRecordRosterNotices(data,shifts,previous,at){
+ const tenant=data?.tenant?.is_demo===true&&data.tenant.id;
+ if(!tenant||!Number.isFinite(Date.parse(at)))return;
+ const event=previous==='draft'?'published':previous==='published'?'cancelled':null;
+ if(!event)return; // Cancelling a never-published draft cannot create a notice.
+ const members=new Set((data.members||[]).filter(m=>m.tenant_id===tenant&&m.status==='active'&&m.role!=='owner').map(m=>m.id));
+ const sites=new Map((data.branches||[]).filter(b=>b.tenant_id===tenant).map(b=>[b.id,b.name]));
+ const notices=data.notifications||(data.notifications=[]),seen=new Map(),recipients=new Map();
+ for(const n of notices){
+  if(n.tenant_id!==tenant||n.trial_roster_event!==event||!Array.isArray(n.trial_roster_slots))continue;
+  if(!seen.has(n.recipient_member_id))seen.set(n.recipient_member_id,new Set());
+  for(const slot of n.trial_roster_slots)seen.get(n.recipient_member_id).add(slot.id);
+ }
+ for(const s of shifts){
+  const id=s.member_id,site=sites.get(s.branch_id);
+  if(!s.id||s.tenant_id!==tenant||s.status!==event||s.updated_at!==at||!members.has(id)||!site||
+     !(Date.parse(s.starts_at)<Date.parse(s.ends_at))||seen.get(id)?.has(s.id))continue;
+  if(!seen.has(id))seen.set(id,new Set());
+  seen.get(id).add(s.id);
+  if(!recipients.has(id))recipients.set(id,[]);
+  recipients.get(id).push({id:s.id,branch:s.branch_id,site,starts_at:s.starts_at,ends_at:s.ends_at});
+ }
+ for(const [recipient_member_id,slots] of recipients){
+  slots.sort((a,b)=>Date.parse(a.starts_at)-Date.parse(b.starts_at)||String(a.id).localeCompare(String(b.id)));
+  const verb=event==='published'?'發布':'取消';
+  notices.push({id:crypto.randomUUID(),tenant_id:tenant,recipient_member_id,
+   title:'試用班次已'+verb,body:'本次'+verb+' '+slots.length+' 筆班次。',created_at:at,read_at:null,
+   trial_roster_event:event,trial_roster_slots:slots});
+ }
+}
 // Mirror the recent same-kind punch guard only for the local employee trial.
 function wfTrialRecentPunch(workspace,memberId,kindValue,now){
  const tenant=workspace.tenant?.id;
@@ -639,7 +670,7 @@ async function demo(action='snapshot',data={}){
   wfValidateTrialShift(d.shifts,next);add('shifts',next);break;
  }
  case 'shift_status':{
-  const source=find('shifts',data.id),next={...source,status:data.status,updated_at:now};
+  const source=find('shifts',data.id),previous=source.status,next={...source,status:data.status,updated_at:now};
   if(wfAdminMode){
    wfTrialAdminShiftTransition(d,source,data);
    // Record the already visible shift, not the cancellation of an unpublished draft.
@@ -648,6 +679,7 @@ async function demo(action='snapshot',data={}){
   wfValidateTrialShift(d.shifts,next);Object.assign(source,next);
   if(wfAdminMode&&source.status==='cancelled')wfTrialResolveCancelledHandoffs(d,source);
   if(source.trial_template)wfTrialClearMismatchedShiftTemplate(source);
+  if(wfAdminMode)wfTrialRecordRosterNotices(d,[source],previous,now);
   break;
  }
  case 'shift_move':{
@@ -2610,6 +2642,7 @@ document.addEventListener('click',async e=>{
 window.addEventListener('storage',e=>{
  if(e.key!==wfTrialKey||app.mode!=='demo')return;
  if($('wfTrialOvertimeEvidence')){closeModal();banner('試用資料已更新，請重新開啟打卡對照。');}
+ else if($('wfTrialShiftNotice')){closeModal();banner('試用班表已更新，請重新開啟班次異動。');}
  void reload(true);
 });
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&app.mode==='real'&&app.tab==='punch'&&app.token&&!app.busy)void reload(true);});
@@ -2787,6 +2820,43 @@ async function wfOpenTrialCoverNotice(opener){
  row.focus({preventScroll:true});
  row.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
 }
+function wfTrialRosterNoticeView(data,actor,notice){
+ const tenant=data?.tenant?.is_demo===true&&data.tenant.id;
+ if(!tenant||actor?.tenant_id!==tenant||actor.status!=='active'||actor.role==='owner'||notice?.tenant_id!==tenant||
+    notice.recipient_member_id!==actor.id||!['published','cancelled'].includes(notice.trial_roster_event)||
+    !Array.isArray(notice.trial_roster_slots)||!notice.trial_roster_slots.length||notice.trial_roster_slots.length>WF_BATCH_DRAFT_LIMIT)return null;
+ const used=new Set(),rows=[];
+ for(const slot of notice.trial_roster_slots){
+  if(!slot?.id||!slot.branch||typeof slot.site!=='string'||!slot.site||used.has(slot.id)||
+     !(Date.parse(slot.starts_at)<Date.parse(slot.ends_at)))return null;
+  used.add(slot.id);
+  // Past messages explain the original change, not the schedule of a new assignee.
+  const current=(data.shifts||[]).filter(s=>s.id===slot.id&&s.tenant_id===tenant&&s.member_id===actor.id&&
+   s.branch_id===slot.branch&&s.starts_at===slot.starts_at&&s.ends_at===slot.ends_at&&['published','cancelled'].includes(s.status));
+  rows.push({site:slot.site,start:slot.starts_at,end:slot.ends_at,status:current.length===1?current[0].status:null});
+ }
+ return rows;
+}
+function wfOpenTrialRosterNotice(opener){
+ if(!wfIsEmployeeTrial()||app.tab!=='inbox'||app.busy||!opener.isConnected)return;
+ const live=wfTrialRead(),actor=wfTrialActor(live);
+ const notice=(live.notifications||[]).find(n=>n.id===opener.dataset.id&&n.tenant_id===app.tenantId&&n.recipient_member_id===actor?.id);
+ const rows=wfTrialRosterNoticeView(live,actor,notice);
+ if(!rows)throw Error('找不到本人的這筆班次異動。');
+ openModal(notice.title,'<div id="wfTrialShiftNotice"><p>'+esc(notice.body||'')+'</p>'+
+  wfResponsiveRecordTable('通知內的試用班次',[['site','門市'],['start','原開始（台灣）'],['end','原結束（台灣）'],['status','目前狀態']],
+   rows.map(r=>[esc(r.site),esc(taiStamp(r.start)),esc(taiStamp(r.end)),r.status?status(r.status):'已異動，請查看我的班表']))+
+  '<p class="muted">這是本機試用通知，不等於同意或確認上班；實際時段以「我的班表」為準。</p>'+
+  '<div class="modal-actions"><button type="button" class="btn" data-action="closeModal">關閉</button></div></div>');
+ const dialog=$('overlay').firstElementChild,close=dialog.querySelectorAll('[data-action="closeModal"]');
+ wfModalOpener.set(dialog,opener);close[0].focus();
+ dialog.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){e.preventDefault();closeModal();}
+  if(e.key==='Tab'&&(e.shiftKey&&e.target===close[0]||!e.shiftKey&&e.target===close[1])){
+   e.preventDefault();close[e.shiftKey?1:0].focus();
+  }
+ });
+}
 function showInbox(){
  heading();
  const sel=getSelected(),page=wfUnreadPage(),visible=wfInboxRows();
@@ -2799,7 +2869,9 @@ function showInbox(){
   const request=trialActor?wfTrialNoticeRequest(app.data,trialActor,n):null;
   const cover=trialActor?wfTrialCoverNoticeTarget(app.data,trialActor,n):null;
   const open=request?'<button type="button" class="btn small" data-action="trialNoticeRequest" data-id="'+esc(n.id)+'">查看原申請</button>':
-   cover?'<button type="button" class="btn small" data-action="trialCoverNotice" data-id="'+esc(n.id)+'">查看這筆代班</button>':'';
+   cover?'<button type="button" class="btn small" data-action="trialCoverNotice" data-id="'+esc(n.id)+'">查看這筆代班</button>':
+   trialActor&&wfTrialRosterNoticeView(app.data,trialActor,n)?
+    '<button type="button" class="btn small" data-action="trialRosterNotice" data-id="'+esc(n.id)+'">查看班次異動</button>':'';
   const mark=n.read_at?'':'<button type="button" class="btn small" data-action="readNotice" data-id="'+esc(n.id)+'" '+
    (wfInboxMark?.key===wfInboxScope()?'disabled':'')+'>標記已讀</button>';
   return [esc(n.title),esc(n.body||'')+(request?wfRequestPeriodCell(request):
@@ -3692,6 +3764,7 @@ document.addEventListener('click',async e=>{
   else if(a==='withdrawReq'){if(confirm('撤回後不得恢復，確定嗎？'))await action('withdraw',{id:b.dataset.id});}
   else if(a==='trialNoticeRequest')wfOpenTrialDecisionNotice(b);
   else if(a==='trialCoverNotice')await wfOpenTrialCoverNotice(b);
+  else if(a==='trialRosterNotice')wfOpenTrialRosterNotice(b);
   else if(a==='readNotice')await wfMarkInboxRead(b.dataset.id);
   else if(a==='inboxRecent'){wfUnreadInbox=null;render();}
   else if(a==='inboxUnread')await wfLoadUnreadInbox();
@@ -5736,6 +5809,7 @@ function wfApplyTrialBatchDrafts(data,reviewed,now){
   shift.status='published';shift.updated_at=now;
   if(shift.trial_template)wfTrialClearMismatchedShiftTemplate(shift);
  }
+ wfTrialRecordRosterNotices(data,pending,'draft',now);
  return {published:ids,unconfirmed:[]};
 }
 async function wfPublishSelectedDrafts(reviewed,expectedView){
