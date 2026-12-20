@@ -10928,7 +10928,7 @@ function wfTrialReviewQueue(){
    (key===wfTrialReviewView?'active':'')+'" data-wf-trial-review-view="'+key+'" aria-pressed="'+(key===wfTrialReviewView)+'">'+
    label+' <span>'+lists[key].length+'</span></button>').join('')+'</div>';
  const results=rows.length?wfResponsiveRecordTable('我的簽核工作清單',wfTrialReviewFields,rows,{view:'review',rows:lists[wfTrialReviewView]}):
-  '<p role="status">'+(wfTrialReviewView==='pending'?'目前沒有待你審核的申請。':'目前無已處理申請。')+'</p>';
+  '<p role="status">'+(wfTrialReviewView==='pending'?'目前沒有待你審核的一般差勤申請。可排班時段另列於下方。':'目前無已處理的一般差勤申請。')+'</p>';
  const receipt=wfTrialReviewReceiptRow(app.data,actor,wfTrialReviewReceipt);
  $('appContent').innerHTML=panel('我的簽核工作清單',chooser+wfTrialReviewReceiptMarkup(receipt)+results+
   '<p class="muted">僅顯示指派給你的在職下屬申請。已核准、駁回或撤回的申請可在處理紀錄核對。</p>')+
@@ -11307,16 +11307,29 @@ function wfTrialAvailabilityStatus(item){
  if(item.status==='approved'&&!item.trial_availability_review)return '<span class="chip active">舊試用偏好</span>';
  return status(['pending','approved','rejected','withdrawn'].includes(item.status)?item.status:'unknown');
 }
-function wfTrialAvailabilityPanel(data,actor,review){
- const tenant=data.tenant?.id;
- const rows=(data.availability||[]).filter(item=>{
-  if(item.tenant_id!==tenant||actor.tenant_id!==tenant)return false;
+// Both the overview and the destination must count/filter the same actionable local trial rows.
+function wfTrialAvailabilityRowsForActor(data,actor,review,view){
+ const tenant=data?.tenant?.id;
+ if(!tenant||data.tenant?.is_demo!==true||actor?.tenant_id!==tenant||actor.status!=='active')return [];
+ return (data.availability||[]).filter(item=>{
+  if(item.tenant_id!==tenant)return false;
+  if(view==='pending'&&(!item.trial_availability_review||item.status!=='pending'))return false;
+  if(view==='processed'&&!['approved','rejected','withdrawn'].includes(item.status))return false;
   if(!review)return item.member_id===actor.id;
   if(item.trial_availability_review!==true)return false;
   const member=(data.members||[]).find(m=>m.id===item.member_id&&m.tenant_id===tenant&&m.status==='active');
-  return wfTrialAvailabilityReviewer(data,member)?.id===actor.id&&
-   (wfTrialReviewView==='pending'?item.status==='pending':['approved','rejected','withdrawn'].includes(item.status));
+  return wfTrialAvailabilityReviewer(data,member)?.id===actor.id;
  }).sort((a,b)=>Date.parse(b.created_at||b.starts_at)-Date.parse(a.created_at||a.starts_at));
+}
+function wfTrialAvailabilityOverviewTile(label,ordinary,pending,scope){
+ const availability=pending.length;
+ const target=scope==='review'?'approvals':'schedule',action=scope==='review'?'開啟待審時段':'看我的待審時段';
+ return '<div class="stat"><div class="label">'+esc(label)+'</div><div class="value">'+(ordinary+availability)+'</div>'+
+  (availability?'<div class="note">含 '+availability+' 筆待審排班時段</div><button type="button" class="btn small" data-employee-trial-tab="'+target+
+   '" data-wf-trial-availability-link="'+scope+'">'+action+'</button>':'<div class="note"></div>')+'</div>';
+}
+function wfTrialAvailabilityPanel(data,actor,review){
+ const rows=wfTrialAvailabilityRowsForActor(data,actor,review,review?wfTrialReviewView:'all');
  const title=review?(wfTrialReviewView==='pending'?'待審核可排班時段':'可排班時段處理紀錄'):'可排班時段';
  const btn=(item,value,label,style='')=>'<button class="btn small '+style+'" type="button" data-wf-trial-availability-decision="'+value+
   '" data-id="'+esc(item.id)+'">'+label+'</button>';
@@ -11328,10 +11341,11 @@ function wfTrialAvailabilityPanel(data,actor,review){
   return [...(review?[personLabel(item.member_id)]:[]),esc(taiStamp(item.starts_at)),esc(taiStamp(item.ends_at)),
    item.available?'可上班':'不可上班',esc(item.note||'—'),wfTrialAvailabilityStatus(item),controls];
  });
- return panel(title,(rows.length?wfResponsiveRecordTable(title,review?[['applicant','申請人'],...fields]:fields,result):
+ return '<section role="region" aria-label="'+title+'" tabindex="-1" data-wf-trial-availability-panel="'+(review?'review':'own')+'">'+
+  panel(title,(rows.length?wfResponsiveRecordTable(title,review?[['applicant','申請人'],...fields]:fields,result):
   '<p role="status">沒有符合條件的可排班時段。</p>')+
   '<p class="muted">'+(review?'只列目前授權的下屬時段；操作不改已發布班表。':'新時段送出後由主管審核；待審時可撤回。偏好不是已排班或已核准請假。')+'</p>',
-  review?'':'<button class="btn" data-action="newAvailability">提供可排班時段</button>');
+  review?'':'<button class="btn" data-action="newAvailability">提供可排班時段</button>')+'</section>';
 }
 document.addEventListener('click',e=>{
  const btn=e.target.closest('[data-wf-trial-availability-decision]');
@@ -11568,7 +11582,7 @@ function wfEmployeeTrialRender(){
  if(app.tab==='overview'){
   const todays=wfMiniTodayShifts(ownShifts,me,app.tenantId,today());
   $('pageDescription').textContent='查看自己的班表、打卡及申請進度。';
-  main.innerHTML='<div class="panel"><h2>'+esc(me.display_name)+'，你好</h2><p class="muted">'+esc(app.data.tenant?.name||'示範企業')+' · '+esc(branch(me.branch_id)?.name||'—')+' · '+esc(me.job_title||'主管')+'</p><p>上級主管：'+personLabel(me.reports_to)+'　｜　直屬人員：'+(app.data.members||[]).filter(m=>m.reports_to===me.id&&m.status==='active').length+' 人</p><div class="flex">'+shortcut('punch','立即打卡')+shortcut('schedule','查看我的班表')+shortcut('requests','請假與差勤')+(manager()?shortcut('approvals','審核下屬申請'):'')+'</div><div class="field" style="margin-top:14px;max-width:320px"><label for="wfTrialRole">切換示範員工身分</label><select id="wfTrialRole">'+wfTrialRoleOptionMarkup(wfTrialRoleChoices(app.data),id)+'</select></div></div><div class="cards">'+stat('今日班次',todays.length)+stat('本人待審申請',ownRequests.filter(r=>r.status==='pending').length)+stat('待我審核',(app.data.requests||[]).filter(r=>r.status==='pending'&&wfTrialCanReview(app.data,r)).length)+stat('最近打卡',events[0]?kind(events[0].kind):'尚未打卡')+'</div>'+panel('今日班表',table(['日期','門市','班次','狀態'],shiftRows(todays).map(tr)))+panel('最近打卡',table(['時間','類型','來源'],punchRows(events.slice(0,5))));
+  main.innerHTML='<div class="panel"><h2>'+esc(me.display_name)+'，你好</h2><p class="muted">'+esc(app.data.tenant?.name||'示範企業')+' · '+esc(branch(me.branch_id)?.name||'—')+' · '+esc(me.job_title||'主管')+'</p><p>上級主管：'+personLabel(me.reports_to)+'　｜　直屬人員：'+(app.data.members||[]).filter(m=>m.reports_to===me.id&&m.status==='active').length+' 人</p><div class="flex">'+shortcut('punch','立即打卡')+shortcut('schedule','查看我的班表')+shortcut('requests','請假與差勤')+(manager()?shortcut('approvals','審核下屬申請'):'')+'</div><div class="field" style="margin-top:14px;max-width:320px"><label for="wfTrialRole">切換示範員工身分</label><select id="wfTrialRole">'+wfTrialRoleOptionMarkup(wfTrialRoleChoices(app.data),id)+'</select></div></div><div class="cards">'+stat('今日班次',todays.length)+wfTrialAvailabilityOverviewTile('本人待審申請',ownRequests.filter(r=>r.status==='pending').length,wfTrialAvailabilityRowsForActor(app.data,me,false,'pending'),'own')+wfTrialAvailabilityOverviewTile('待我審核',wfTrialReviewLists(app.data,me).pending.length,wfTrialAvailabilityRowsForActor(app.data,me,true,'pending'),'review')+stat('最近打卡',events[0]?kind(events[0].kind):'尚未打卡')+'</div>'+panel('今日班表',table(['日期','門市','班次','狀態'],shiftRows(todays).map(tr)))+panel('最近打卡',table(['時間','類型','來源'],punchRows(events.slice(0,5))));
  }else if(app.tab==='punch'){punch();}
  else if(app.tab==='schedule'){
   if(wfEmployeeScheduleView()==='org'){wfRenderSharedSchedule();return;}
@@ -11660,10 +11674,13 @@ document.addEventListener('click',e=>{
 document.addEventListener('click',e=>{
  if(!wfIsEmployeeTrial())return;
  const tab=e.target.closest('[data-employee-trial-tab]');if(!tab)return;
- const target=tab.dataset.employeeTrialTab;
+ const target=tab.dataset.employeeTrialTab,availability=tab.dataset.wfTrialAvailabilityLink;
  if(target==='schedule')wfSelectEmployeeSchedule('mine');
  setTab(target);
-
+ if((availability==='own'&&target==='schedule')||(availability==='review'&&target==='approvals')){
+  const section=$('appContent').querySelector('[data-wf-trial-availability-panel="'+availability+'"]');
+  if(section){section.focus({preventScroll:true});section.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});}
+ }
 });
 // Keep read-only schedule tabs available without offering write operations.
 const wfOrgPermissionRender=render;

@@ -793,8 +793,8 @@ test('trial HR filters assigned availability by staff and full Taipei day overla
 test('trial availability: scoped manager decision, owner withdrawal, exact stale denial and original roster',()=>{
  const i=source.indexOf('function wfTrialAvailabilityReviewer('),j=source.indexOf('function wfTrialAvailabilityPanel(',i);
  const view=source.slice(i,j);
- const {reviewer,snapshot,apply,label}=new Function('wfTrialReviewScope','status',view+
-  ';return {reviewer:wfTrialAvailabilityReviewer,snapshot:wfTrialAvailabilityDecisionSnapshot,apply:wfTrialApplyAvailabilityDecision,label:wfTrialAvailabilityStatus};')(
+ const {reviewer,snapshot,apply,label,forActor}=new Function('wfTrialReviewScope','status',view+
+  ';return {reviewer:wfTrialAvailabilityReviewer,snapshot:wfTrialAvailabilityDecisionSnapshot,apply:wfTrialApplyAvailabilityDecision,label:wfTrialAvailabilityStatus,forActor:wfTrialAvailabilityRowsForActor};')(
  (d,m,kind,a)=>a.role==='manager'&&a.org_review_enabled!==false&&a.org_review_kinds.includes(kind)&&a.id!==m.id,String);
  const worker={id:'A',role:'employee',status:'active',tenant_id:'demo',reports_to:'B'};
  const boss={id:'B',role:'manager',status:'active',tenant_id:'demo',org_review_kinds:['availability']};
@@ -806,6 +806,14 @@ test('trial availability: scoped manager decision, owner withdrawal, exact stale
   availability:[{...base},legacy]};
  const row=scope.availability[0],now='2026-12-19T10:00:00Z';
  assert.equal(reviewer(scope,worker),boss);
+ assert.deepEqual(forActor(scope,worker,false,'pending'),[row]);
+ assert.deepEqual(forActor(scope,boss,true,'pending'),[row]);
+ assert.deepEqual(forActor(scope,worker,false,'all'),[row,legacy]);
+ assert.deepEqual(forActor(scope,worker,true,'pending'),[]);
+ assert.deepEqual(forActor(scope,other,true,'pending'),[]);
+ assert.deepEqual(forActor(scope,foreign,true,'pending'),[]);
+ assert.deepEqual(forActor(scope,{...boss,status:'inactive'},true,'pending'),[]);
+ assert.deepEqual(forActor(scope,boss,true,'processed'),[]);
  assert.equal(snapshot(scope,worker,row,'approved'),null);
  assert.equal(snapshot(scope,other,row,'approved'),null);
  assert.equal(snapshot(scope,foreign,row,'approved'),null);
@@ -824,6 +832,9 @@ test('trial availability: scoped manager decision, owner withdrawal, exact stale
  apply(scope,worker,{id:row.id,decision:'withdrawn',snapshot:own},now);
  assert.throws(()=>apply(scope,boss,{id:row.id,decision:'approved',snapshot:pendingApproval},now),/未變更資料/);
  assert.equal(row.status,'withdrawn');
+ assert.deepEqual(forActor(scope,worker,false,'pending'),[]);
+ assert.deepEqual(forActor(scope,boss,true,'pending'),[]);
+ assert.deepEqual(forActor(scope,boss,true,'processed'),[row]);
  assert.deepEqual(scope.shifts,[{id:'existing',status:'published'}]);
  assert.equal(label(row),'withdrawn');
  const reject={...base,id:'r2'};scope.availability.push(reject);
