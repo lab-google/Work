@@ -1077,3 +1077,39 @@ test('Trial approval receipt confirms the exact decided application, current man
  const denied={...row,status:'rejected'};data.requests=[denied];
  assert.equal(checked(data,actor,denied),denied);
 });
+
+test('Trial prior-period adjustment evidence uses the original immutable roster, refuses incomplete evidence and never exports the reason',()=>{
+ const section=(start,end)=>{
+  const a=source.indexOf(start),b=source.indexOf(end,a+start.length);assert.ok(a>=0&&b>a);
+  return source.slice(a,b);
+ };
+ const {resolve,member}=new Function(section('function wfValidPeriodMonth(','function wfSelectPeriodMonth(')+
+  section('function wfMonthSummaryMatches(','function wfPeriodState(')+
+  section('function wfTrialLockedPeriodEvidence(','function wfExportTrialPeriodAdjustments(')+
+  ';return {resolve:wfTrialLockedPeriodEvidence,member:wfTrialPeriodCurrentMember};')();
+ const tenant_id='trial',employee_code='W003',member_id='original-staff',at='2027-01-20T01:00:00Z';
+ const row={member_id,employee_code,name:'Original staff'};
+ const closure={id:'locked-december',tenant_id,year:2026,month:12,closed_at:at,snapshot:{tenant_id,year:2026,month:12,rows:[row]}};
+ const late={id:'next-month',employee_code:'W901',tenant_id};
+ const adjustment={id:'valid-adjustment',tenant_id,closure_id:closure.id,employee_code,member_id,minutes_delta:-15,
+  reason:'private simulated adjustment note',created_at:'2027-01-21T01:00:00Z'};
+ const data={tenant:{id:tenant_id,is_demo:true},closures:[closure],adjustments:[adjustment],
+  members:[{id:member_id,employee_code,tenant_id,status:'inactive'},late]};
+ const before=JSON.stringify(data);
+ const search=(scope=data)=>resolve(scope,'2026-12',closure.id);
+ const evidence=search();
+ assert.deepEqual(evidence.people,[row]);assert.equal(member(data,row),true);
+ assert.deepEqual(evidence.rows.map(e=>[e.staff.employee_code,e.minutes_delta,e.reason]),[['W003',-15,undefined]]);
+ assert.equal(JSON.stringify(data),before);
+ assert.equal(resolve(data,'2026-11',closure.id),null);
+ assert.equal(resolve(data,'2026-12','another-closure'),null);
+ assert.equal(search({...data,closures:[closure,closure]}),null);
+ assert.equal(search({...data,tenant:{id:tenant_id,is_demo:false}}),null);
+ for(const invalid of [{member_id:late.id,employee_code:late.employee_code},{tenant_id:'foreign'},{employee_code:'mismatched'},
+  {minutes_delta:0},{minutes_delta:0.5},{created_at:'unknown'}])
+  assert.equal(search({...data,adjustments:[adjustment,{...adjustment,id:'stale',...invalid}]}).rows,null);
+ assert.equal(search({...data,adjustments:[adjustment,adjustment]}).rows,null);
+ const {member_id:_,...legacy}=row;
+ assert.equal(search({...data,closures:[{...closure,snapshot:{...closure.snapshot,rows:[legacy]}}]}).people,null);
+ assert.equal(member({...data,members:[{id:member_id,employee_code:'changed',tenant_id}]},row),false);
+});

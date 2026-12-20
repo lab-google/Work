@@ -345,7 +345,7 @@ function wfTrialCheckLeaveQuota(data,member,request,approving=false){
 function wfTrialMonth(data,year,month){
  const from=year+'-'+String(month).padStart(2,'0')+'-01',to=dayAdd(new Date(Date.UTC(year,month,1)).toISOString().slice(0,10),-1);
  const daily=attendanceRows(data.punches||[],from,to,id=>data.members.find(m=>m.id===id));
- return {tenant_id:DEMO_ID,year,month,rows:data.members.map(m=>{const work=daily.filter(x=>x.member_id===m.id),scheduled_minutes=data.shifts.filter(x=>x.member_id===m.id&&x.status==='published'&&taiDay(x.starts_at)>=from&&taiDay(x.starts_at)<=to).reduce((n,x)=>n+(Date.parse(x.ends_at)-Date.parse(x.starts_at))/60000,0),observed_minutes=work.reduce((n,x)=>n+(x.incomplete?0:x.workMinutes),0),leave_minutes=data.requests.filter(x=>x.member_id===m.id&&x.kind==='leave'&&x.status==='approved'&&taiDay(x.starts_at)>=from&&taiDay(x.starts_at)<=to).reduce((n,x)=>n+(Date.parse(x.ends_at)-Date.parse(x.starts_at))/60000,0);return {name:m.display_name,employee_code:m.employee_code,scheduled_minutes,observed_minutes,leave_minutes,incomplete_count:work.filter(x=>x.incomplete).length,hourly_rate:m.hourly_rate,estimated_cost:Math.round(observed_minutes/60*(m.hourly_rate||0))};})};
+ return {tenant_id:DEMO_ID,year,month,rows:data.members.map(m=>{const work=daily.filter(x=>x.member_id===m.id),scheduled_minutes=data.shifts.filter(x=>x.member_id===m.id&&x.status==='published'&&taiDay(x.starts_at)>=from&&taiDay(x.starts_at)<=to).reduce((n,x)=>n+(Date.parse(x.ends_at)-Date.parse(x.starts_at))/60000,0),observed_minutes=work.reduce((n,x)=>n+(x.incomplete?0:x.workMinutes),0),leave_minutes=data.requests.filter(x=>x.member_id===m.id&&x.kind==='leave'&&x.status==='approved'&&taiDay(x.starts_at)>=from&&taiDay(x.starts_at)<=to).reduce((n,x)=>n+(Date.parse(x.ends_at)-Date.parse(x.starts_at))/60000,0);return {member_id:m.id,name:m.display_name,employee_code:m.employee_code,scheduled_minutes,observed_minutes,leave_minutes,incomplete_count:work.filter(x=>x.incomplete).length,hourly_rate:m.hourly_rate,estimated_cost:Math.round(observed_minutes/60*(m.hourly_rate||0))};})};
 }
 const wfTrialSetup={gps:new Map(),attendance:null,cutoff:null,orgMembers:new Map(),orgDepartments:[],line:{linked:8,pending:6,sent:24,skipped:2,rows:[]}};
 function wfTrialApply(data){
@@ -661,7 +661,15 @@ async function demo(action='snapshot',data={}){
  }
  case 'month_report':return wfTrialMonth(d,data.year,data.month);
  case 'month_close':{if(d.closures.some(x=>x.year===data.year&&x.month===data.month))throw Error('此月份已鎖定');if(data.year+'-'+String(data.month).padStart(2,'0')>=today().slice(0,7))throw Error('該月份尚未結束');add('closures',{year:data.year,month:data.month,closed_at:now,snapshot:wfTrialMonth(d,data.year,data.month)});break;}
- case 'period_adjustment':find('closures',data.closure_id);find('members',data.member_id);add('adjustments',{closure_id:data.closure_id,member_id:data.member_id,minutes_delta:Number(data.minutes_delta),reason:data.reason,created_at:now});break;
+ case 'period_adjustment':{
+  if(!wfAdminMode||app.tab!=='periods'||d.tenant.id!==app.tenantId)throw Error('只有企業試用的月結畫面可新增更正。');
+  const selected=wfTrialLockedPeriodEvidence(d,app.monthSelected,data.closure_id);
+  const member=selected?.people?.find(m=>m.member_id===data.member_id);
+  if(!member||!wfTrialPeriodCurrentMember(d,member))throw Error('員工不在所選原月結快照，未登錄更正。');
+  const checked=wfPeriodAdjustmentPayload(data);
+  add('adjustments',{closure_id:selected.closure.id,member_id:member.member_id,employee_code:member.employee_code,
+   minutes_delta:checked.minutes_delta,reason:checked.reason,created_at:now});break;
+ }
  case 'shift':{
   const {trial_template_id,trial_employee_instruction,...fields}=data;
   const next={...fields,status:data.status||'published',updated_at:now};
@@ -2997,8 +3005,49 @@ function wfPeriodState(){
  }
  return wfPeriodRequest;
 }
+// A trial adjustment belongs to an employee ID in one immutable, exact-month snapshot.
+function wfTrialLockedPeriodEvidence(data,month,closureId){
+ const tenant=data?.tenant?.is_demo===true&&data.tenant.id;
+ if(!tenant||!closureId||!wfValidPeriodMonth(month))return null;
+ const [year,mo]=month.split('-').map(Number);
+ const closures=(data.closures||[]).filter(c=>c.tenant_id===tenant&&c.year===year&&c.month===mo);
+ const [closure]=closures;
+ if(closures.length!==1||closure.id!==closureId||!Number.isFinite(Date.parse(closure.closed_at))||
+    !wfMonthSummaryMatches(closure.snapshot,tenant,year,mo,false))return null;
+ const people=closure.snapshot.rows;
+ // Older local snapshots remain readable, but a current roster cannot establish a past employee ID.
+ if(people.some(m=>!m.member_id))return {closure,people:null,rows:null};
+ const indexed=new Map(people.map(m=>[m.member_id,m]));
+ const events=(data.adjustments||[]).filter(e=>e.closure_id===closureId);
+ const ids=new Set(),rows=[];
+ for(const e of events){
+  const original=indexed.get(e.member_id);
+  if(!e.id||ids.has(e.id)||e.tenant_id!==tenant||!original||typeof e.reason!=='string'||
+     e.employee_code!==undefined&&e.employee_code!==original.employee_code||!Number.isInteger(e.minutes_delta)||
+     !e.minutes_delta||Math.abs(e.minutes_delta)>43200||!Number.isFinite(Date.parse(e.created_at)))
+   return {closure,people,rows:null};
+  ids.add(e.id);
+  rows.push({id:e.id,staff:{employee_code:original.employee_code},minutes_delta:e.minutes_delta,created_at:e.created_at});
+ }
+ rows.sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at)||String(a.id).localeCompare(String(b.id)));
+ return {closure,people,rows};
+}
+function wfTrialPeriodCurrentMember(data,original){
+ const tenant=data?.tenant?.id;
+ return (data.members||[]).filter(m=>m.tenant_id===tenant&&m.id===original.member_id&&m.employee_code===original.employee_code).length===1;
+}
+function wfExportTrialPeriodAdjustments(){
+ const selected=wfPeriodState(),month=app.monthSelected;
+ if(!wfAdminMode||app.tab!=='periods'||app.mode!=='demo'||selected.kind!=='closed')
+  throw Error('請先選取已鎖定的試用月份。');
+ const current=wfTrialRead(),proof=wfTrialLockedPeriodEvidence(current,month,selected.closure.id);
+ if(current.tenant?.id!==app.tenantId||proof?.closure.closed_at!==selected.closure.closed_at||!proof?.rows?.length)
+  throw Error('無法核對這個試用月結的完整更正，未下載。');
+ wfDownloadPeriodAdjustments(month,proof.rows,'workforce-trial-period-adjustments-');
+}
 let wfPeriodExportFlight=null;
 async function wfExportPeriodAdjustments(){
+ if(app.mode==='demo')return wfExportTrialPeriodAdjustments();
  const initial=wfPeriodState(),month=app.monthSelected;
  if(wfPeriodExportFlight===initial)return;
  if(app.tab!=='periods'||app.mode!=='real'||initial.kind!=='closed'||!Array.isArray(initial.adjustments))
@@ -3016,11 +3065,14 @@ async function wfExportPeriodAdjustments(){
  if(app.tab!=='periods'||wfPeriodRequest!==status||wfPeriodState()!==status||status.kind!=='closed'||
   status.closure.id!==initial.closure.id||!Array.isArray(status.adjustments))
   throw Error('月結資料或範圍已變更，未下載');
+ wfDownloadPeriodAdjustments(month,status.adjustments);
+}
+function wfDownloadPeriodAdjustments(month,adjustments,prefix='workforce-period-adjustments-'){
  const rows=[['月結月份','員工編號','調整分鐘','更正時間（台灣）'],
-  ...status.adjustments.map(x=>[month,x.staff.employee_code,x.minutes_delta,taiStamp(x.created_at)])];
+  ...adjustments.map(x=>[month,x.staff.employee_code,x.minutes_delta,taiStamp(x.created_at)])];
  const body='\uFEFF'+rows.map(r=>r.map(v=>typeof v==='number'?String(v):reportCell(v)).join(',')).join('\r\n');
  const url=URL.createObjectURL(new Blob([body],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');
- link.href=url;link.download='workforce-period-adjustments-'+month+'.csv';
+ link.href=url;link.download=prefix+month+'.csv';
  document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function wfSelectedMonthSummary(){
@@ -3057,8 +3109,16 @@ function showPeriods(){
    esc(x.incomplete_count),cost===null?'—':'NT$ '+cost.toLocaleString('zh-TW')
   ]);
  });
- let adjust=(period.adjustments||[]).map(x=>tr([
-  x.staff?esc(x.staff.employee_code):personLabel(x.member_id),String(x.minutes_delta)+' 分',esc(x.reason),taiStamp(x.created_at)]));
+ const trial=app.mode==='demo'&&closure?wfTrialLockedPeriodEvidence(app.data,month,closure.id):null;
+ const trialNotice=closure&&app.mode==='demo'?(trial?.people?
+  (trial.rows===null?'<p class="muted">既有更正無法完整對回原月結快照，未開放更正 CSV，不會略過資料。</p>':
+   '<p class="muted">試用更正另列，不會覆寫原月結；CSV 不含更正原因、工時試算或成本。</p>'):
+  '<p class="muted">舊試用快照未保留可核對的原員工身分，只顯示已保留的紀錄，不從現任名冊猜測。</p>'):'';
+ const adjust=(period.adjustments||[]).map(x=>[
+  x.staff?esc(x.staff.employee_code):personLabel(x.member_id),String(x.minutes_delta)+' 分',esc(x.reason),taiStamp(x.created_at)]);
+ const adjustList=trial?wfResponsiveRecordTable('試用月結更正紀錄',
+  [['person','員工'],['delta','調整'],['reason','原因'],['at','時間（台灣）']],adjust):
+  table([app.mode==='demo'?'員工':'員工編號','調整','原因','時間'],adjust.map(tr));
  let tool='<div class="toolbar"><div class="field"><label for="monthPicker">選擇月份</label><input id="monthPicker" type="month" class="filter" value="'+esc(month)+'"></div>'+
  '<button class="btn" data-action="monthPreview" '+(app.busy||period.kind==='invalid'?'disabled':'')+'>'+
  (previewState?.kind==='loading'?'試算中…':previewState?.kind==='error'?'重試月度試算':'試算所選月份工時')+'</button>'+
@@ -3076,9 +3136,11 @@ function showPeriods(){
  table(['員工','編號','排定時數','觀察工時','核准請假','未完成事件','預估成本'],rows))+
  (closure?panel('月結追溯更正',period.adjustments===null?
   '<p class="muted">無法取得完整更正資料，未開放匯出或新增。請重新查詢。</p><button class="btn" data-action="monthReadRetry">重試月結查詢</button>':
-  table([app.mode==='demo'?'員工':'員工編號','調整','原因','時間'],adjust),
-  period.adjustments===null?'':'<button class="btn small" data-action="newAdjustment" data-id="'+esc(closure.id)+'">＋ 新增調整單</button>'+
-  (app.mode==='real'?'<button class="btn small" data-action="monthAdjustmentExport" ' +(wfPeriodExportFlight===period?'disabled':'')+'>匯出月結更正 CSV</button><p class="muted">CSV 僅含月份、員工編號、調整分鐘及時間，不含原因或操作者。</p>':'')):'');
+  adjustList+trialNotice,
+  period.adjustments===null?'':(app.mode==='real'||trial?.people?.length?
+   '<button class="btn small" data-action="newAdjustment" data-id="'+esc(closure.id)+'">＋ 新增調整單</button>':'')+
+  (app.mode==='real'?'<button class="btn small" data-action="monthAdjustmentExport" ' +(wfPeriodExportFlight===period?'disabled':'')+'>匯出月結更正 CSV</button><p class="muted">CSV 僅含月份、員工編號、調整分鐘及時間，不含原因或操作者。</p>':
+   trial?.rows?.length?'<button type="button" class="btn small" data-action="monthAdjustmentExport">匯出試用更正 CSV</button>':'')):'');
 }
 const extraNames=new Set(['department','template','requirement','availability','branch_gps',
  'assign_department','employee_status','withdraw','notify_read','month_report',
@@ -3668,10 +3730,20 @@ function showGpsSettings(id){
 }
 let wfPeriodFormScope=null;
 function showPeriodAdjustment(id){
+ const trial=app.mode==='demo',live=trial?wfTrialRead():null;
+ const eligible=trial?wfTrialLockedPeriodEvidence(live,app.monthSelected,id):null;
+ const members=eligible?.people?.filter(m=>wfTrialPeriodCurrentMember(live,m))||[];
+ if(trial&&(!wfAdminMode||app.tab!=='periods'||live?.tenant?.id!==app.tenantId||!members.length))
+  throw Error('這個試用月結無可核對的原員工。');
+ const choose=trial?selectField('member_id','<option value="">請選擇原月結員工</option>'+
+  members.map(m=>'<option value="'+esc(m.member_id)+'">'+esc(m.name+'（'+m.employee_code+'）')+'</option>').join(''))+
+  '<p class="muted">僅列原月結快照的員工。不會修改原月結、原始打卡或薪資。</p>':memberFilter(getSelected());
  wfPeriodFormScope=[wfWorkspaceScope(),app.monthSelected,id].join('|');
  showExtraForm('月結更正單','period_adjustment',[
-  {name:'closure_id',label:'月結 ID',html:'<input id="closure_id" name="closure_id" value="'+esc(id)+'" readonly>'},
-  {name:'member_id',label:'員工',html:memberFilter(getSelected())},
+  {name:'closure_id',label:trial?'試用鎖定月份':'月結 ID',html:trial?
+   '<input name="closure_id" type="hidden" value="'+esc(id)+'"><span>'+esc(app.monthSelected)+'</span>':
+   '<input id="closure_id" name="closure_id" value="'+esc(id)+'" readonly>'},
+  {name:'member_id',label:'員工',html:choose},
   {name:'minutes_delta',label:'調整分鐘（可正可負，不可為零）',html:input('minutes_delta','number','30','min="-43200" max="43200"')},
   {name:'reason',label:'更正原因',wide:true,html:'<textarea id="reason" name="reason" minlength="3" maxlength="500" required></textarea>'}
  ],'確認新增更正');
