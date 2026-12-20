@@ -48,6 +48,7 @@ const wfWebView=wfMiniMode?'':(wfWebQuery.get('view')||(wfAdminMode?'workspace':
 const wfWebDeepLink=!wfMiniMode&&(wfWebQuery.has('invite')||wfWebQuery.has('code')||/^(?:#)?(?:.*&)?(?:invite|access_token|type)=/.test(location.hash||''));
 const wfWebExplicit=!wfMiniMode&&(['trial','login','register','workspace'].includes(wfWebView)||wfWebDeepLink);
 const wfEmployeeTrial=wfEmployeeMode&&wfWebQuery.get('view')==='trial'&&!['invite','legacy_invite','code'].some(k=>wfWebQuery.has(k))&&!location.hash;
+const wfTrialRoleChoiceEntry=wfEmployeeTrial&&wfWebQuery.get('choose-role')==='1';
 const wfWebTrial=(wfWebView==='trial'&&!wfWebDeepLink)||wfEmployeeTrial;
 const wfIsEmployeeTrial=()=>wfEmployeeTrial&&app.mode==='demo';
 function wfWebRoute(view){
@@ -87,7 +88,8 @@ const TABS={
  reports:['工時報表','查詢員工出勤與假期額度，匯出 CSV。'],
  settings:['打卡設定','設定企業的休息打卡及門市定位要求。']
 };
-const app={mode:'demo',token:null,user:null,tenantId:DEMO_ID,tenants:[],data:null,tab:'overview',date:today(),weeklyReportDate:dayAdd(today(),-6),focusMember:'',busy:false};
+const app={mode:'demo',token:null,user:null,tenantId:DEMO_ID,tenants:[],data:null,tab:'overview',date:today(),weeklyReportDate:dayAdd(today(),-6),focusMember:'',busy:false,
+ trialEmployeeCode:wfTrialRoleChoiceEntry?'':'W002'};
 const $=id=>document.getElementById(id);
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function today(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
@@ -128,7 +130,7 @@ function banner(m,err=false){
 let wfAuthGeneration=0;
 let wfWorkspaceGeneration=0;
 function wfWorkspaceScope(){
- return [app.mode,app.tenantId,app.user?.id??null,wfAuthGeneration,wfWorkspaceGeneration,typeof wfIsEmployeeTrial==='function'&&wfIsEmployeeTrial()?(app.trialEmployeeCode||'W002'):''].join('|');
+ return [app.mode,app.tenantId,app.user?.id??null,wfAuthGeneration,wfWorkspaceGeneration,typeof wfIsEmployeeTrial==='function'&&wfIsEmployeeTrial()?(app.trialEmployeeCode??'W002'):''].join('|');
 }
 async function call(url,method='GET',data=null,token=KEY,retry=true){const requestGeneration=wfAuthGeneration;const headers={apikey:KEY};if(token!==KEY)headers.Authorization='Bearer '+token;if(data!==null)headers['Content-Type']='application/json';if(method==='HEAD')headers.Prefer='count=exact';if(method==='POST'||method==='PATCH')headers.Prefer=(method==='POST'&&['/rest/v1/wm_tenants','/rest/v1/wm_members'].includes(url)?'return=minimal':'return=representation');const res=await fetch(API+url,{method,headers,body:data===null?undefined:JSON.stringify(data),cache:'no-store'});const text=await res.text();let j;try{j=text?JSON.parse(text):null;}catch{j={message:text.slice(0,200)};}if(!res.ok&&res.status===401&&retry&&token!==KEY){if(requestGeneration!==wfAuthGeneration)throw Error('登入身分已變更，請重新操作');const renewed=(app.token&&token!==app.token)?app.token:await renewSession();return call(url,method,data,renewed,false);}if(!res.ok)throw Object.assign(Error(j?.message||j?.msg||j?.error_description||j?.error||'連線失敗 ('+res.status+')'),{httpStatus:res.status});
  if(method==='HEAD'){
@@ -10040,7 +10042,8 @@ async function wfSyncMiniMenu(){
  }catch{/* A menu refresh must not interrupt normal attendance and applications. */}
 }
 function wfSurfaceTabs(){
- if(wfIsEmployeeTrial())return new Set(['overview','schedule','punch','requests','inbox','reports','anomalies','line',...(manager()?['approvals']:[])]);
+ if(wfIsEmployeeTrial())return new Set(app.trialEmployeeCode===''?[]:
+  ['overview','schedule','punch','requests','inbox','reports','anomalies','line',...(manager()?['approvals']:[])]);
  const manages=app.mode==='demo'||(app.token&&app.data&&manager());
  if(wfMiniMode){
   if(!wfMiniClientReady||!app.token||!app.data)return new Set();
@@ -10086,7 +10089,8 @@ function wfSurfaceMenu(){
  }
  wfGroupSidebar();
  const names=wfMiniMode?wfLineNames:wfAdminNames;
- if(names[app.tab]){$('pageTitle').textContent=names[app.tab];$('pageName').textContent=names[app.tab];}
+ const title=wfIsEmployeeTrial()&&app.trialEmployeeCode===''?'選擇試用身分':names[app.tab];
+ if(title){$('pageTitle').textContent=title;$('pageName').textContent=title;}
 }
 const wfSurfaceSetTab=setTab;
 let wfTrialReviewView='pending';
@@ -10382,8 +10386,8 @@ document.addEventListener('click',async e=>{
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&wfMiniMode&&app.mode==='real'&&app.tab==='schedule'&&wfEmployeeScheduleView()==='org'&&app.token&&!app.busy){wfSharedScheduleResult=null;render();}});
 
 // Employee trial follows daily workflows without impersonating a real account.
-function wfTrialActor(data,code=app.trialEmployeeCode||'W002'){
- return (data?.members||[]).find(m=>m.employee_code===code&&m.status==='active'&&m.role!=='owner');
+function wfTrialActor(data,code=app.trialEmployeeCode??'W002'){
+ return code?(data?.members||[]).find(m=>m.employee_code===code&&m.status==='active'&&m.role!=='owner'):null;
 }
 function wfTrialEmployee(){return wfTrialActor(app.data);}
 function wfTrialRoutedRequestKind(kindValue){return ['leave','overtime','correction'].includes(kindValue);}
@@ -10945,12 +10949,36 @@ function wfDownloadTrialOwnWeek(button){
  link.href=url;link.download='work-trial-my-schedule-'+week+'.csv';document.body.appendChild(link);link.click();link.remove();
  setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+// The disabled-trial return path has no active actor until the visitor confirms a choice.
+function wfTrialRoleChoices(data){
+ const tenant=data?.tenant?.is_demo===true&&data.tenant.id;
+ if(!tenant)return [];
+ const allowed=(data.members||[]).filter(m=>m.tenant_id===tenant&&m.status==='active'&&
+  ['employee','manager','hr'].includes(m.role)&&typeof m.employee_code==='string'&&m.employee_code.trim());
+ const counts=new Map();
+ for(const m of allowed)counts.set(m.employee_code,(counts.get(m.employee_code)||0)+1);
+ return allowed.filter(m=>counts.get(m.employee_code)===1);
+}
+function wfTrialRoleOptionMarkup(roles,selectedId){
+ return roles.map(m=>'<option value="'+esc(m.employee_code)+'"'+(m.id===selectedId?' selected':'')+'>'+
+  esc(m.display_name+(m.job_title?' · '+m.job_title:''))+'</option>').join('');
+}
+function wfRenderTrialRoleChoice(main){
+ const roles=wfTrialRoleChoices(app.data);
+ main.innerHTML=panel('選擇試用員工身分','<p>這裡只提供示範身分，不會登入真實帳號。先選一位在職試用員工，再進入自己的班表與紀錄。</p>'+
+  (roles.length?'<form id="wfTrialChooseRole"><div class="field"><label for="wfTrialRoleChoice">在職試用員工</label>'+
+   '<select id="wfTrialRoleChoice" name="employee" required><option value="" disabled selected>請選擇一位員工</option>'+
+   wfTrialRoleOptionMarkup(roles,null)+'</select></div><div class="modal-actions">'+
+   '<button type="submit" class="btn primary" disabled>進入試用</button></div></form>':
+   '<p class="notice" role="status">目前沒有可用的試用員工，請至企業試用確認。</p>'));
+}
 function wfEmployeeTrialRender(){
  const me=wfTrialEmployee(),main=$('appContent');heading();
+ if(app.trialEmployeeCode===''){wfRenderTrialRoleChoice(main);return;}
  if(!me){
   const selected=(app.data.members||[]).find(m=>m.tenant_id===app.tenantId&&m.employee_code===app.trialEmployeeCode);
   if(selected?.status==='inactive'&&!$('overlay').hidden)closeModal();
-  main.innerHTML=selected?.status==='inactive'?panel('此試用員工已停用','<p>原始資料仍保留，這個頁面不會自動切換成其他員工。請等待企業試用管理者恢復，或回到員工入口自行選擇。</p><a class="btn" href="./?view=trial">返回試用員工入口</a>'):
+  main.innerHTML=selected?.status==='inactive'?panel('此試用員工已停用','<p>原始資料仍保留，這個頁面不會自動切換成其他員工。請等待企業試用管理者恢復，或回到員工入口自行選擇。</p><a class="btn" href="./?view=trial&amp;choose-role=1">返回試用員工入口</a>'):
    panel('沒有示範主管','<p>請切換企業試用版確認示範主管仍在職。</p>');
   return;
  }
@@ -10978,7 +11006,7 @@ function wfEmployeeTrialRender(){
  if(app.tab==='overview'){
   const todays=wfMiniTodayShifts(ownShifts,me,app.tenantId,today());
   $('pageDescription').textContent='查看自己的班表、打卡及申請進度。';
-  main.innerHTML='<div class="panel"><h2>'+esc(me.display_name)+'，你好</h2><p class="muted">'+esc(app.data.tenant?.name||'示範企業')+' · '+esc(branch(me.branch_id)?.name||'—')+' · '+esc(me.job_title||'主管')+'</p><p>上級主管：'+personLabel(me.reports_to)+'　｜　直屬人員：'+(app.data.members||[]).filter(m=>m.reports_to===me.id&&m.status==='active').length+' 人</p><div class="flex">'+shortcut('punch','立即打卡')+shortcut('schedule','查看我的班表')+shortcut('requests','請假與差勤')+(manager()?shortcut('approvals','審核下屬申請'):'')+'</div><div class="field" style="margin-top:14px;max-width:320px"><label for="wfTrialRole">切換示範員工身分</label><select id="wfTrialRole">'+app.data.members.filter(m=>m.status==='active'&&m.role!=='owner').map(m=>{return m?'<option value="'+esc(m.employee_code)+'" '+(m.id===id?'selected':'')+'>'+esc(m.display_name+' · '+m.job_title)+'</option>':'';}).join('')+'</select></div></div><div class="cards">'+stat('今日班次',todays.length)+stat('本人待審申請',ownRequests.filter(r=>r.status==='pending').length)+stat('待我審核',(app.data.requests||[]).filter(r=>r.status==='pending'&&wfTrialCanReview(app.data,r)).length)+stat('最近打卡',events[0]?kind(events[0].kind):'尚未打卡')+'</div>'+panel('今日班表',table(['日期','門市','班次','狀態'],shiftRows(todays).map(tr)))+panel('最近打卡',table(['時間','類型','來源'],punchRows(events.slice(0,5))));
+  main.innerHTML='<div class="panel"><h2>'+esc(me.display_name)+'，你好</h2><p class="muted">'+esc(app.data.tenant?.name||'示範企業')+' · '+esc(branch(me.branch_id)?.name||'—')+' · '+esc(me.job_title||'主管')+'</p><p>上級主管：'+personLabel(me.reports_to)+'　｜　直屬人員：'+(app.data.members||[]).filter(m=>m.reports_to===me.id&&m.status==='active').length+' 人</p><div class="flex">'+shortcut('punch','立即打卡')+shortcut('schedule','查看我的班表')+shortcut('requests','請假與差勤')+(manager()?shortcut('approvals','審核下屬申請'):'')+'</div><div class="field" style="margin-top:14px;max-width:320px"><label for="wfTrialRole">切換示範員工身分</label><select id="wfTrialRole">'+wfTrialRoleOptionMarkup(wfTrialRoleChoices(app.data),id)+'</select></div></div><div class="cards">'+stat('今日班次',todays.length)+stat('本人待審申請',ownRequests.filter(r=>r.status==='pending').length)+stat('待我審核',(app.data.requests||[]).filter(r=>r.status==='pending'&&wfTrialCanReview(app.data,r)).length)+stat('最近打卡',events[0]?kind(events[0].kind):'尚未打卡')+'</div>'+panel('今日班表',table(['日期','門市','班次','狀態'],shiftRows(todays).map(tr)))+panel('最近打卡',table(['時間','類型','來源'],punchRows(events.slice(0,5))));
  }else if(app.tab==='punch'){punch();}
  else if(app.tab==='schedule'){
   if(wfEmployeeScheduleView()==='org'){wfRenderSharedSchedule();return;}
@@ -11006,10 +11034,28 @@ function wfEmployeeTrialRender(){
   wfRenderLinePage();
  }
 }
-document.addEventListener('change',e=>{
- if(!wfIsEmployeeTrial()||e.target.id!=='wfTrialRole'||app.busy)return;
- const code=e.target.value;if(!wfTrialActor(app.data,code))return;
+function wfSwitchTrialEmployee(code){
  wfTrialReviewView='pending';app.trialEmployeeCode=code;app.focusMember='';app.requestFilter='all';wfWeeklyReport=null;wfWeeklyRequest=null;wfTrialWeeklyAttempt=null;wfSharedScheduleResult=null;wfEmployeeScheduleChoice=null;closeModal();setTab('overview');banner('已切換試用員工身分');
+}
+document.addEventListener('change',e=>{
+ if(!wfIsEmployeeTrial()||app.busy)return;
+ const code=e.target.value;
+ if(e.target.id==='wfTrialRoleChoice'&&app.trialEmployeeCode===''){
+  const form=e.target.closest('#wfTrialChooseRole');
+  if(form)form.querySelector('button[type="submit"]').disabled=!wfTrialRoleChoices(app.data).some(m=>m.employee_code===code);
+ }else if(e.target.id==='wfTrialRole'&&app.trialEmployeeCode!==''&&wfTrialActor(app.data,code))wfSwitchTrialEmployee(code);
+});
+$('appContent').addEventListener('submit',e=>{
+ const form=e.target;
+ if(form.id!=='wfTrialChooseRole')return;
+ e.preventDefault();
+ if(!wfIsEmployeeTrial()||app.trialEmployeeCode!==''||app.busy||!form.isConnected)return;
+ const code=new FormData(form).get('employee'),chosen=wfTrialRoleChoices(app.data).find(m=>m.employee_code===code);
+ const current=wfTrialRead(),member=wfTrialRoleChoices(current).find(m=>m.employee_code===code);
+ if(!chosen||!member||member.id!==chosen.id||current.tenant?.id!==app.tenantId){
+  banner('試用員工已變更，請重新選擇。',true);void reload(true);return;
+ }
+ app.data=current;wfSwitchTrialEmployee(code);void reload(true);
 });
 document.addEventListener('click',e=>{
  if(!wfIsEmployeeTrial())return;

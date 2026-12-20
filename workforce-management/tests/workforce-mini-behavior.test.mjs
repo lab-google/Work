@@ -1019,3 +1019,33 @@ test('Trial employee lifecycle requires a local authorized identity and lists th
  assert.throws(()=>apply(data,{member_id:id,status:'inactive',reason:'stale third action',trialReview:first},at),/已變更/);
  assert.equal(JSON.stringify([data.shifts,data.availability,data.punches]),sources);
 });
+
+test('Trial explicit role choice has no fallback actor, and discards scopes that no longer have an active demo member',()=>{
+ const section=(from,through)=>{
+  const a=source.indexOf(from),b=source.indexOf(through,a+from.length);assert.ok(a>=0&&b>a);return source.slice(a,b);
+ };
+ const app={trialEmployeeCode:''};
+ const {actor,choices}=new Function('app',section('function wfTrialActor(','function wfTrialEmployee(')+
+  section('function wfTrialRoleChoices(','function wfTrialRoleOptionMarkup(')+
+  ';return {actor:wfTrialActor,choices:wfTrialRoleChoices};')(app);
+ const member=(id,employee_code,updates={})=>({id,employee_code,tenant_id:'trial',status:'active',role:'employee',...updates});
+ const manager=member('manager','W002',{role:'manager'}),employee=member('employee','W011');
+ const data={tenant:{id:'trial',is_demo:true},members:[manager,employee,member('pause','W901',{status:'inactive'}),
+  member('owner','W001',{role:'owner'}),member('foreign','W501',{tenant_id:'foreign'}),member('wrong-role','W801',{role:'unknown'}),
+  member('duplicate-a','W701'),member('duplicate-b','W701')]};
+ assert.equal(actor(data),null);
+ assert.deepEqual(choices(data),[manager,employee]);
+ assert.deepEqual(choices({...data,tenant:{...data.tenant,is_demo:false}}),[]);
+ app.trialEmployeeCode=employee.employee_code;
+ assert.equal(actor(data),employee);
+ employee.status='inactive';
+ assert.equal(actor(data),undefined);
+ assert.deepEqual(choices(data),[manager]);
+});
+test('Trial disabled-member return uses a dedicated in-app chooser while formal and main demo routes are unchanged',()=>{
+ assert.match(source,/const wfTrialRoleChoiceEntry=wfEmployeeTrial&&wfWebQuery.get\('choose-role'\)==='1'/);
+ assert.match(source,/trialEmployeeCode:wfTrialRoleChoiceEntry\?'':'W002'/);
+ assert.match(source,/href="\.\/\?view=trial&amp;choose-role=1">返回試用員工入口/);
+ assert.match(source,/if\(wfIsEmployeeTrial\(\)\)return new Set\(app.trialEmployeeCode===''\?\[\]/);
+ assert.match(source,/member\.id!==chosen\.id\|\|current\.tenant\?\.id!==app\.tenantId/);
+});
