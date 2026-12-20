@@ -464,7 +464,24 @@ test('trial invitation only offers eligible department and active leave reviewer
  assert.deepEqual(wfTrialInviteReviewers(workspace,'n','').map(x=>x.id),[]);
  assert.deepEqual(wfTrialInviteReviewers(workspace,'n','', ['team']).map(x=>x.id),['right']);
  for(const args of [['n','south'],['n','foreign'],['s','team'],['n','team',['south']]])assert.deepEqual(wfTrialInviteReviewers(workspace,...args),[]);
- assert.match(source,/if\(f.p_reports_to&&!wfTrialInviteReviewers\(app.data,f.p_branch,f.p_department,grants.p_secondary\).some/);
+ assert.match(source,/if\(f.p_reports_to&&!wfTrialInviteReviewers\(d,f.p_branch,f.p_department,grants.p_secondary\).some/);
+});
+
+test('trial invite matches existing normalized email without rewriting old data, other addresses or real tenants',()=>{
+ const a=source.indexOf('function wfTrialInviteEmail('),b=source.indexOf('function wfShowTrialInviteConflict(',a);
+ const {canonical,matches}=new Function(source.slice(a,b)+';return {canonical:wfTrialInviteEmail,matches:wfTrialInviteMatches}')();
+ const legacy={email:'New.Employee@example.invalid',name:'Original'},same={email:'NEW.EMPLOYEE@example.invalid',tenant_id:'trial'};
+ const other={email:'new.employee+other@example.invalid',tenant_id:'trial'},foreign={email:legacy.email,tenant_id:'outside'};
+ const workspace={tenant:{id:'trial',is_demo:true},trialInvites:[legacy,same,other,foreign,null]};
+ const original=structuredClone(workspace);
+ assert.equal(canonical(' NEW.Employee@example.invalid  '),'new.employee@example.invalid');
+ assert.deepEqual(matches(workspace,' new.employee@Example.Invalid ','trial'),[legacy,same]);
+ assert.deepEqual(matches(workspace,other.email,'trial'),[other]);
+ assert.deepEqual(matches(workspace,'newemployee@example.invalid','trial'),[]);
+ assert.deepEqual(matches(workspace,'','trial'),[]);
+ assert.deepEqual(matches(workspace,legacy.email,'outside'),[]);
+ assert.deepEqual(matches({...workspace,tenant:{id:'trial',is_demo:false}},legacy.email,'trial'),[]);
+ assert.deepEqual(workspace,original);
 });
 
 test('trial rapid punch guard matches only the same worker and action within the same tenant',()=>{
