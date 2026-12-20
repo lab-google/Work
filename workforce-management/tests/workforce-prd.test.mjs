@@ -1877,3 +1877,43 @@ test('public trial draft move retains exact duration and draft version, staff, b
  assert.throws(()=>verify({...data,memberBranches:[{...data.memberBranches[0],active_until:'2027-01-21'}]},seed,next,version),/跨店支援授權/);
  assert.throws(()=>verify({...data,closures:[{tenant_id,year:2027,month:1}]},seed,next,version),/已月結/);
 });
+
+test('trial punctuality scan needs one scoped completed raw pair, respects strict grace and preserves historical cases',()=>{
+ const start=src.indexOf('function wfTrialPunctualityPlan('),end=src.indexOf('function wfCanTrialPunctualityScan(',start);
+ const a=src.indexOf('function wfAttendanceRulePayload('),b=src.indexOf('function wfTrialSave(',a);
+ const ctx=vm.createContext({wfAttendanceCaseDates:(from,to)=>({begin:from+'T00:00:00+08:00',end:new Date(Date.parse(to+'T00:00:00+08:00')+864e5).toISOString()})});
+ vm.runInContext(src.slice(a,b)+src.slice(start,end),ctx);
+ const tenant='test',branch='source-branch',otherBranch='other-branch',m='m',d1='2026-12-29',d2='2026-12-30';
+ const stamp=(d,c)=>d+'T'+c+':00+08:00';
+ const tracked={id:'night',tenant_id:tenant,member_id:m,branch_id:branch,status:'published',starts_at:stamp(d1,'22:00'),ends_at:stamp(d2,'06:00')};
+ const pin={id:'in',tenant_id:tenant,member_id:m,branch_id:branch,kind:'IN',punched_at:stamp(d1,'22:12')};
+ const pout={id:'out',tenant_id:tenant,member_id:m,branch_id:branch,kind:'OUT',punched_at:stamp(d2,'05:49')};
+ const data={tenant:{id:tenant,is_demo:true},attendanceRules:{grace_minutes:10,anomaly_sla_hours:12,quiet_from:'22:00',quiet_until:'08:00'},
+  branches:[{id:branch,tenant_id:tenant},{id:otherBranch,tenant_id:tenant}],
+  members:[{id:m,tenant_id:tenant,status:'active'}],shifts:[tracked],punches:[pin,pout],requests:[],attendanceCases:[]};
+ const plan=(d=d1,at=stamp(d2,'06:01'))=>ctx.wfTrialPunctualityPlan(data,d,d,at);
+ const original=JSON.stringify(data);
+ const valid=plan();
+ assert.equal(valid.reviewed,1);assert.equal(valid.rows.length,2);
+ assert.deepEqual(Array.from(valid.rows,x=>[x.kind,x.deviation_minutes,x.trial_scan_branch_id,x.trial_scan_event_id]),
+  [['late',12,branch,'in'],['early',11,branch,'out']]);
+ assert.ok(valid.rows.every(x=>x.due_at==='2026-12-30T10:01:00.000Z'));
+ assert.equal(JSON.stringify(data),original);
+ assert.equal(plan(d2).rows.length,0);
+ assert.equal(plan(d1,stamp(d2,'05:59')).rows.length,0);
+ data.attendanceCases.push({id:'resolved',tenant_id:tenant,member_id:m,shift_id:'night',kind:'late',status:'resolved',employee_note:'preserve'});
+ assert.deepEqual(Array.from(plan().rows,x=>x.kind),['early']);
+ assert.equal(data.attendanceCases[0].employee_note,'preserve');
+ data.attendanceCases.length=0;
+ pout.branch_id=otherBranch;assert.equal(plan().rows.length,0);pout.branch_id=branch;
+ data.punches.push({...pin,id:'duplicate-looking'});assert.equal(plan().rows.length,0);data.punches.pop();
+ data.punches.push({...pin,tenant_id:'foreign'});assert.equal(plan().rows.length,2);data.punches.pop();
+ data.shifts.push({...tracked,id:'other-shift',starts_at:stamp(d2,'05:40'),ends_at:stamp(d2,'07:00')});assert.equal(plan().rows.length,0);data.shifts.pop();
+ data.requests.push({tenant_id:tenant,member_id:m,kind:'leave',status:'approved',starts_at:stamp(d2,'01:00'),ends_at:stamp(d2,'02:00')});
+ assert.equal(plan().rows.length,0);data.requests.pop();
+ pin.punched_at=stamp(d1,'22:10');pout.punched_at=stamp(d2,'05:50');
+ assert.equal(plan().rows.length,0);
+ assert.equal(plan().reviewed,1);
+ data.punches.pop();assert.equal(plan().reviewed,0);
+ data.tenant.is_demo=false;assert.throws(()=>plan(),/試用掃描範圍/);
+});
