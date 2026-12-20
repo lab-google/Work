@@ -1049,3 +1049,31 @@ test('Trial disabled-member return uses a dedicated in-app chooser while formal 
  assert.match(source,/if\(wfIsEmployeeTrial\(\)\)return new Set\(app.trialEmployeeCode===''\?\[\]/);
  assert.match(source,/member\.id!==chosen\.id\|\|current\.tenant\?\.id!==app\.tenantId/);
 });
+
+test('Trial approval receipt confirms the exact decided application, current manager and tenant before enabling its history link',()=>{
+ const section=(start,end)=>{
+  const a=source.indexOf(start),b=source.indexOf(end,a+start.length);assert.ok(a>=0&&b>a);
+  return source.slice(a,b);
+ };
+ const checked=new Function(section('function wfTrialRoutedRequestKind(','// Preview and commit')+
+  section('function wfTrialReviewReceiptRow(','function wfTrialReviewReceiptMarkup(')+
+  ';return wfTrialReviewReceiptRow;')();
+ const tenant_id='trial';
+ const member=(id,role='employee',more={})=>({id,tenant_id,role,status:'active',...more});
+ const actor=member('middle','manager'),upper=member('upper','manager'),other=member('other','manager');
+ const applicant=member('worker','employee',{reports_to:actor.id});
+ const row={id:'exact-a',tenant_id,member_id:applicant.id,reviewer_member_id:actor.id,kind:'leave',status:'approved',
+  decided_by:actor.id,decided_at:'2026-12-20T05:00:00Z',starts_at:'2026-12-21T01:00:00Z',ends_at:'2026-12-21T02:00:00Z'};
+ const data={tenant:{id:tenant_id,is_demo:true},members:[actor,upper,other,applicant],requests:[row]};
+ const proof={...row};
+ assert.equal(checked(data,actor,proof),row);
+ for(const input of [upper,other,applicant,{...actor,status:'inactive'},{...actor,tenant_id:'foreign'},
+  {...actor,org_review_enabled:false},{...actor,org_review_kinds:['overtime']}])assert.equal(checked(data,input,proof),null);
+ for(const mismatch of [{id:'alternate'},{status:'pending'},{status:'rejected'},{member_id:other.id},
+  {decided_at:'2026-12-20T05:01:00Z'},{starts_at:'2026-12-21T01:01:00Z'},{tenant_id:'foreign'}])
+  assert.equal(checked(data,actor,{...proof,...mismatch}),null);
+ assert.equal(checked({...data,requests:[row,row]},actor,proof),null);
+ assert.equal(checked({...data,tenant:{id:tenant_id,is_demo:false}},actor,proof),null);
+ const denied={...row,status:'rejected'};data.requests=[denied];
+ assert.equal(checked(data,actor,denied),denied);
+});

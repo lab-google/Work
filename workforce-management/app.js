@@ -866,7 +866,9 @@ async function demo(action='snapshot',data={}){
   }
   Object.assign(request,{status:data.status,decision_note:data.note,decided_at:now,decided_by:wfIsEmployeeTrial()?actor.id:null});
   add('notifications',{recipient_member_id:request.member_id,request_id:request.id,request_decision:request.status,title:'申請審核結果',
-   body:kind(request.kind)+'申請'+(data.status==='approved'?'已核准':'已駁回')+(data.note?'：'+data.note:''),created_at:now,read_at:null});break;
+   body:kind(request.kind)+'申請'+(data.status==='approved'?'已核准':'已駁回')+(data.note?'：'+data.note:''),created_at:now,read_at:null});
+  result={id:request.id,tenant_id:request.tenant_id,member_id:request.member_id,status:request.status,
+   decided_by:request.decided_by,decided_at:request.decided_at};break;
  }
  case 'withdraw':{const request=find('requests',data.id);if(wfTrialHandoffView(d,request).status!=='pending'||(wfIsEmployeeTrial()||request.kind==='cover')&&(!wfIsEmployeeTrial()||request.member_id!==wfTrialActor(d)?.id))throw Error('只能撤回本人待審申請');request.status='withdrawn';break;}
  case 'notify_read':{const note=find('notifications',data.id);if(wfIsEmployeeTrial()&&note.recipient_member_id!==wfTrialActor(d)?.id)throw Error('只能讀取本人通知');note.read_at=now;break;}
@@ -2307,8 +2309,16 @@ async function wfReviewRequest(id,approved,reason='',form=null,trialLeaveReview=
   throw error;
  }
  if(form?.isConnected)closeModal();
- if(app.mode==='demo'&&app.tab==='approvals'&&typeof wfIsEmployeeTrial==='function'&&wfIsEmployeeTrial())
+ if(app.mode==='demo'&&app.tab==='approvals'&&typeof wfIsEmployeeTrial==='function'&&wfIsEmployeeTrial()){
+  const proof=result&&result.id===id&&result.status===decision&&result.member_id===request.member_id?
+   {...result,starts_at:request.starts_at,ends_at:request.ends_at}:null;
+  const confirmed=wfTrialReviewReceiptRow(app.data,wfTrialActor(app.data),proof);
+  wfTrialReviewReceipt=confirmed?proof:null;
+  render();
+  if(confirmed){$('wfTrialReviewReceipt')?.querySelector('button')?.focus({preventScroll:true});return;}
   $('appContent').querySelector('[data-wf-trial-review-view][aria-pressed="true"]')?.focus({preventScroll:true});
+  banner('本次操作後尚無法核對原申請，請到處理紀錄重新查閱。',true);return;
+ }
  if(staged&&result?.status==='pending')banner('已完成本層簽核，待下一位主管核准');
  else banner(approved?'這筆申請已核准':'這筆申請已駁回');
 }
@@ -10093,9 +10103,9 @@ function wfSurfaceMenu(){
  if(title){$('pageTitle').textContent=title;$('pageName').textContent=title;}
 }
 const wfSurfaceSetTab=setTab;
-let wfTrialReviewView='pending';
+let wfTrialReviewView='pending',wfTrialReviewReceipt=null;
 setTab=function(tab){
- if(tab!==app.tab&&app.tab==='approvals')wfTrialReviewView='pending';
+ if(tab!==app.tab&&app.tab==='approvals'){wfTrialReviewView='pending';wfTrialReviewReceipt=null;}
  if(tab!==app.tab){wfSharedScheduleResult=null;app.anomalyManagement=false;}
  if((wfMiniMode||wfAdminMode)&&!wfSurfaceTabs().has(tab))return;
  return wfSurfaceSetTab(tab);
@@ -10555,8 +10565,11 @@ function wfResponsiveRecordTable(label,fields,rows,coverRows=null){
  const header=fields.map(([,name])=>'<th role="columnheader" scope="col">'+esc(name)+'</th>').join('');
  const body=rows.map((values,n)=>{
   const anchor=coverRows?.rows[n];
-  const attrs=anchor?.kind==='cover'&&['own','review'].includes(coverRows.view)?
-   ' tabindex="-1" data-wf-cover-'+coverRows.view+'="'+esc(anchor.id)+'"':'';
+  const coverAnchor=anchor?.kind==='cover'&&['own','review'].includes(coverRows.view);
+  const reviewAnchor=anchor&&coverRows.view==='review'&&wfTrialRoutedRequestKind(anchor.kind);
+  const attrs=(coverAnchor||reviewAnchor?' tabindex="-1"':'')+
+   (coverAnchor?' data-wf-cover-'+coverRows.view+'="'+esc(anchor.id)+'"':'')+
+   (reviewAnchor?' data-wf-review-id="'+esc(anchor.id)+'"':'');
   return '<tr role="row" class="wf-trial-request-row"'+attrs+'>'+fields.map(([key,name],i)=>
   '<td role="cell" data-field="'+key+'"><span class="wf-trial-field-label" aria-hidden="true">'+esc(name)+'</span>'+
   '<div class="wf-trial-field-value">'+values[i]+'</div></td>').join('')+'</tr>';
@@ -10577,6 +10590,35 @@ function wfTrialReviewLists(data,actor){
  return queue;
 }
 const wfTrialReviewViewNames={pending:'待我審核',processed:'處理紀錄'};
+// A trial receipt is shown only after matching the write to the authoritative local readback.
+function wfTrialReviewReceiptRow(data,actor,proof){
+ const tenant=data?.tenant?.is_demo===true&&data.tenant.id;
+ if(!tenant||actor?.tenant_id!==tenant||actor.role!=='manager'||actor.status!=='active'||proof?.tenant_id!==tenant||
+    proof.decided_by!==actor.id||!proof.id||!['approved','rejected'].includes(proof.status)||
+    !Number.isFinite(Date.parse(proof.decided_at)))return null;
+ const rows=(data.requests||[]).filter(r=>r.id===proof.id&&r.tenant_id===tenant);
+ const [row]=rows;
+ if(rows.length!==1||!wfTrialRoutedRequestKind(row.kind)||!wfTrialCanReview(data,row,actor)||
+   !['member_id','status','decided_by','decided_at','starts_at','ends_at'].every(k=>row[k]===proof[k]))return null;
+ return row;
+}
+function wfTrialReviewReceiptMarkup(row){
+ if(!row)return '';
+ return '<div class="notice" id="wfTrialReviewReceipt"><p role="status"><strong>本次簽核已完成</strong> '+status(row.status)+
+  ' · '+personLabel(row.member_id)+' · '+esc(wfRequestTypeLabel(row))+'</p>'+wfRequestPeriodCell(row)+
+  '<div class="flex"><button type="button" class="btn small" data-wf-trial-review-receipt="'+esc(row.id)+'">查看這筆處理紀錄</button></div></div>';
+}
+function wfOpenTrialReviewReceipt(button){
+ if(!wfIsEmployeeTrial()||app.tab!=='approvals'||app.busy||!button.isConnected)return;
+ const current=wfTrialRead(),row=wfTrialReviewReceiptRow(current,wfTrialActor(current),wfTrialReviewReceipt);
+ if(!row||row.tenant_id!==app.tenantId||row.id!==button.dataset.wfTrialReviewReceipt){
+  wfTrialReviewReceipt=null;void reload(true);
+  throw Error('無法確認這筆處理紀錄或目前的查閱權限。');
+ }
+ app.data=current;wfTrialReviewView='processed';render();
+ const open=$('appContent').querySelector('[data-wf-review-id="'+CSS.escape(row.id)+'"]');
+ if(open){open.focus({preventScroll:true});open.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});}
+}
 function wfTrialReviewQueue(){
  const actor=wfTrialEmployee(),lists=wfTrialReviewLists(app.data,actor);
  const rows=lists[wfTrialReviewView].map(r=>{
@@ -10592,7 +10634,8 @@ function wfTrialReviewQueue(){
    label+' <span>'+lists[key].length+'</span></button>').join('')+'</div>';
  const results=rows.length?wfResponsiveRecordTable('我的簽核工作清單',wfTrialReviewFields,rows,{view:'review',rows:lists[wfTrialReviewView]}):
   '<p role="status">'+(wfTrialReviewView==='pending'?'目前沒有待你審核的申請。':'目前無已處理申請。')+'</p>';
- $('appContent').innerHTML=panel('我的簽核工作清單',chooser+results+
+ const receipt=wfTrialReviewReceiptRow(app.data,actor,wfTrialReviewReceipt);
+ $('appContent').innerHTML=panel('我的簽核工作清單',chooser+wfTrialReviewReceiptMarkup(receipt)+results+
   '<p class="muted">僅顯示指派給你的在職下屬申請。已核准、駁回或撤回的申請可在處理紀錄核對。</p>')+
   wfTrialAvailabilityPanel(app.data,actor,true)+wfTrialLeaveCancelPanel(app.data,actor,true);
 }
@@ -11035,7 +11078,7 @@ function wfEmployeeTrialRender(){
  }
 }
 function wfSwitchTrialEmployee(code){
- wfTrialReviewView='pending';app.trialEmployeeCode=code;app.focusMember='';app.requestFilter='all';wfWeeklyReport=null;wfWeeklyRequest=null;wfTrialWeeklyAttempt=null;wfSharedScheduleResult=null;wfEmployeeScheduleChoice=null;closeModal();setTab('overview');banner('已切換試用員工身分');
+ wfTrialReviewView='pending';wfTrialReviewReceipt=null;app.trialEmployeeCode=code;app.focusMember='';app.requestFilter='all';wfWeeklyReport=null;wfWeeklyRequest=null;wfTrialWeeklyAttempt=null;wfSharedScheduleResult=null;wfEmployeeScheduleChoice=null;closeModal();setTab('overview');banner('已切換試用員工身分');
 }
 document.addEventListener('change',e=>{
  if(!wfIsEmployeeTrial()||app.busy)return;
@@ -11059,6 +11102,12 @@ $('appContent').addEventListener('submit',e=>{
 });
 document.addEventListener('click',e=>{
  if(!wfIsEmployeeTrial())return;
+ const receipt=e.target.closest('#appContent [data-wf-trial-review-receipt]');
+ if(receipt){
+  try{wfOpenTrialReviewReceipt(receipt);}
+  catch(error){banner(error.message,true);}
+  return;
+ }
  const overtimeEvidence=e.target.closest('#appContent [data-wf-overtime-evidence]');
  if(overtimeEvidence){
   try{wfOpenTrialOvertimeEvidence(overtimeEvidence.dataset.wfOvertimeEvidence);}
