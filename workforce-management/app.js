@@ -642,6 +642,11 @@ async function demo(action='snapshot',data={}){
  }
  case 'shift_move':{
   const source=find('shifts',data.id),next={...source,starts_at:data.starts_at,ends_at:data.expected_end,updated_at:now};
+  if(typeof wfIsEmployeeTrial==='function'&&wfIsEmployeeTrial())throw Error('員工試用不提供班次改期。');
+  if(typeof wfAdminMode==='boolean'&&wfAdminMode){
+   if(app.tab!=='schedule'||!wfCanEditSchedule())throw Error('目前沒有試用草稿改期權限。');
+   wfTrialVerifyDraftShiftMove(d,source,next,data.trialDraftVersion);
+  }
   wfValidateTrialShift(d.shifts,next);Object.assign(source,next);
   if(source.trial_template)wfTrialClearMismatchedShiftTemplate(source);
   break;
@@ -6297,14 +6302,28 @@ schedule=function(){
 };
 let wfShiftMove=null,draggingShift=null;
 const wfShiftMoveFields=['id','tenant_id','member_id','branch_id','status','starts_at','ends_at','updated_at'];
+function wfTrialVerifyDraftShiftMove(data,source,next,version){
+ const tenant=data?.tenant?.id;
+ if(!data?.tenant?.is_demo||!tenant||source?.tenant_id!==tenant||source.status!=='draft'||
+    !Number.isFinite(Date.parse(source.updated_at))||!Array.isArray(version)||version.length!==wfShiftMoveFields.length||
+    wfShiftMoveFields.some((name,i)=>source[name]!==version[i]))
+  throw Error('草稿已更動或已發布；未改期，請重新核對班表。');
+ const {start,end}=wfShiftInterval(source),moved=wfShiftInterval(next);
+ if(moved.end-moved.start!==end-start||moved.start===start)throw Error('改期須保留原班次長度。');
+ if(wfTrialPeriodIsClosed(data,source)||wfTrialPeriodIsClosed(data,next))
+  throw Error('原班次或新日期涉及已月結月份，未改期。');
+ wfTrialAdminShiftEligible(data,next);
+}
 function wfShiftMoveSource(id){
- if(app.tab!=='schedule'||!wfCanEditSchedule())return null;
+ if(app.tab!=='schedule'||!wfCanEditSchedule()||typeof wfIsEmployeeTrial==='function'&&wfIsEmployeeTrial())return null;
  const row=calendarRows().find(x=>x.id===id&&['draft','published'].includes(x.status));
- if(!row||app.mode==='real'&&(row.tenant_id!==app.tenantId||!row.updated_at))return null;
+ const trialDraft=app.mode==='demo'&&typeof wfAdminMode==='boolean'&&wfAdminMode;
+ if(!row||((app.mode==='real'||trialDraft)&&(row.tenant_id!==app.tenantId||!row.updated_at))||
+    trialDraft&&row.status!=='draft')return null;
  const start=Date.parse(row.starts_at),end=Date.parse(row.ends_at);
  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return null;
  return {id,row,scope:wfWorkspaceScope(),snapshot:app.data,date:app.date,view:app.scheduleView,
-  acting:app.mode==='real'?role():null,tenant:app.tenantId,user:app.user?.id,mode:app.mode,
+  acting:app.mode==='real'?role():null,tenant:app.tenantId,user:app.user?.id,mode:app.mode,trialDraft,
   start,end,values:wfShiftMoveFields.map(k=>row[k])};
 }
 function wfShiftMoveCurrent(c){
@@ -6342,6 +6361,7 @@ function changeShiftDate(id,day=''){
   '<input id="shiftNewStart" type="datetime-local" step="0.001" required value="'+esc(local)+'" aria-describedby="wfShiftMovePreview"></div>'+
   '<p id="wfShiftMovePreview" role="status"></p>'+
   '<p class="muted">調整日期不會改變班次長度，已月結或時間衝突的班次不可調整。</p>'+
+  (source.trialDraft?'<p class="notice">只更新原草稿，員工仍看不到。請在核對後另行發布。</p>':'')+
   '<div class="modal-actions"><button type="button" class="btn" data-action="closeModal">取消</button>'+
   '<button type="submit" class="btn primary" disabled>確認改期</button></div></form>');
  wfShiftMove={...source,form:$('wfShiftMoveForm'),saving:false};
@@ -6361,7 +6381,7 @@ async function wfSaveShiftMove(source,preview,check){
  }
  check();source.dispatched=true;
  await action('shift_move',{id:source.id,starts_at:new Date(preview.start).toISOString(),
-  expected_end:new Date(preview.end).toISOString()});
+  expected_end:new Date(preview.end).toISOString(),...(source.trialDraft?{trialDraftVersion:source.values}:{})});
 }
 async function commitShiftMove(source){
  const check=()=>{
@@ -9898,8 +9918,9 @@ function wfTrialRosterSection(main){
  section.querySelector('summary').addEventListener('click',()=>{wfTrialRosterDisclosure={scope,open:!section.open};});
  section.addEventListener('toggle',()=>{if(section.isConnected)wfTrialRosterDisclosure={scope,open:section.open};});
  section.append(calendar,rows);
- // Keep the public demo focused on draft, publish, and explicit cancellation.
- section.querySelectorAll('[data-extra="moveShift"]').forEach(b=>b.remove());
+ // Reviewable button is available to unpublished drafts only. Never drag or edit a published trial shift.
+ const drafts=new Set((app.data.shifts||[]).filter(s=>s.status==='draft'&&s.tenant_id===app.tenantId).map(s=>s.id));
+ section.querySelectorAll('[data-extra="moveShift"]').forEach(b=>{if(!drafts.has(b.dataset.id))b.remove();});
  section.querySelectorAll('[draggable="true"]').forEach(card=>card.draggable=false);
  return section;
 }
@@ -10320,7 +10341,7 @@ function wfTrialLeaveCancelReviewer(data,member){
  const reviewer=(data?.members||[]).find(x=>x.id===member?.reports_to&&x.tenant_id===tenant&&x.status==='active');
  return member?.tenant_id===tenant&&reviewer&&wfTrialReviewScope(data,member,'leave_cancellation',reviewer)?reviewer:null;
 }
-function wfTrialLeaveCancelClosed(data,row){
+function wfTrialPeriodIsClosed(data,row){
  const from=Date.parse(row.starts_at),to=Date.parse(row.ends_at),tenant=data.tenant.id;
  return (data.closures||[]).some(c=>{
   if(c.tenant_id!==tenant)return false;
@@ -10346,7 +10367,7 @@ function wfTrialLeaveCancelSnapshot(data,actor,id,decision,at=Date.now()){
   (approver.id!==actor.id||!wfTrialReviewScope(data,member,'leave_cancellation',actor)||
    c.member_id!==member.id||c.reviewer_member_id!==actor.id||c.leave_kind!==r.leave_kind||
    c.starts_at!==r.starts_at||c.ends_at!==r.ends_at||c.original_decided_at!==(r.decided_at||null)))return null;
- if(decision!=='rejected'&&(!wfEligibleOwnLeaveChange(r,member.id,'cancel',at)||wfTrialLeaveCancelClosed(data,r)))return null;
+ if(decision!=='rejected'&&(!wfEligibleOwnLeaveChange(r,member.id,'cancel',at)||wfTrialPeriodIsClosed(data,r)))return null;
  return {tenant,actor:actor.id,request:r.id,cancellation:c?.id||null,member:member.id,reviewer:approver.id,leave:r.leave_kind,
   starts:r.starts_at,ends:r.ends_at,decided:r.decided_at||null,created:c?.created_at||null};
 }

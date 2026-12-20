@@ -1687,7 +1687,7 @@ test('browser trial approved leave cancellation only affects one exact original 
  const {snapshot,apply,closed}=new Function('wfTrialReviewScope',
   code('function wfHasPendingLeaveChange(','function wfAssertOwnLeaveChange(')+
   code('function wfTrialLeaveCancelReviewer(','function wfTrialOwnLeaveCancelControl(')+
-  ';return {snapshot:wfTrialLeaveCancelSnapshot,apply:wfTrialLeaveCancelApply,closed:wfTrialLeaveCancelClosed};')(
+  ';return {snapshot:wfTrialLeaveCancelSnapshot,apply:wfTrialLeaveCancelApply,closed:wfTrialPeriodIsClosed};')(
    (_,member,kind,m)=>m.role==='manager'&&kind==='leave_cancellation'&&m.id===member.reports_to&&m.id!==member.id&&m.enabled!==false);
  const tenant_id='T',now='2026-12-20T01:40:00Z',stamp=Date.parse(now);
  const member=(id,role,reports_to=null)=>({id,role,reports_to,tenant_id,status:'active'});
@@ -1722,4 +1722,30 @@ test('browser trial approved leave cancellation only affects one exact original 
  assert.equal(a.decided_at,'2026-12-19T02:00:00Z');assert.equal(a.decided_by,'M');
  assert.throws(()=>go(manager,'cancel-a','approved',stale),/沒有更動/);
  assert.deepEqual(data.shifts,[{id:'original-published'}]);
+});
+
+test('public trial draft move retains exact duration and draft version, staff, branch and month boundaries',()=>{
+ const code=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i);assert.ok(i>0&&j>i);return src.slice(i,j);};
+ const deps=code('function wfShiftInterval(','function wfValidateTrialShift(')+
+  code('function wfTrialAdminShiftEligible(','// The preview uses the same trial check')+
+  code('function wfTrialPeriodIsClosed(','function wfTrialLeaveCancelSnapshot(')+
+  code('const wfShiftMoveFields=','function wfShiftMoveSource(');
+ const verify=new Function('taiDay',deps+';return wfTrialVerifyDraftShiftMove;')(
+  value=>new Date(Date.parse(value)+8*3600000).toISOString().slice(0,10)
+ );
+ const tenant_id='T',member_id='S',branch_id='support';
+ const seed={id:'draft',tenant_id,member_id,branch_id,status:'draft',
+  starts_at:'2027-01-20T22:10:00+08:00',ends_at:'2027-01-21T01:10:00+08:00',updated_at:'2026-12-20T10:10:00+08:00'};
+ const next={...seed,starts_at:'2027-01-22T22:10:00+08:00',ends_at:'2027-01-23T01:10:00+08:00'};
+ const version=['draft','T','S','support','draft',seed.starts_at,seed.ends_at,seed.updated_at];
+ const data={tenant:{id:tenant_id,is_demo:true},members:[{id:member_id,tenant_id,status:'active',branch_id:'home'}],
+  branches:[{id:'home',tenant_id},{id:branch_id,tenant_id}],memberBranches:[{tenant_id,member_id,branch_id,
+    active_from:'2027-01-20',active_until:'2027-01-22'}],closures:[]};
+ assert.doesNotThrow(()=>verify(data,seed,next,version));
+ assert.throws(()=>verify(data,{...seed,status:'published'},next,version),/已發布/);
+ assert.throws(()=>verify(data,{...seed,starts_at:'2027-01-20T22:11:00+08:00'},next,version),/未改期/);
+ assert.throws(()=>verify(data,{...seed,tenant_id:'foreign'},next,version),/未改期/);
+ assert.throws(()=>verify(data,seed,{...next,ends_at:'2027-01-23T01:11:00+08:00'},version),/保留原班次長度/);
+ assert.throws(()=>verify({...data,memberBranches:[{...data.memberBranches[0],active_until:'2027-01-21'}]},seed,next,version),/跨店支援授權/);
+ assert.throws(()=>verify({...data,closures:[{tenant_id,year:2027,month:1}]},seed,next,version),/已月結/);
 });
