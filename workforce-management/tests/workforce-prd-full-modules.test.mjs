@@ -221,3 +221,23 @@ test('SQL migrations for new PRD modules enforce wm_ prefix, RLS, and revoke ano
     assert.ok(!/public\.(so_|qm_|ti_)/i.test(sql), `${file} must not touch other products tables`);
   }
 });
+
+test('prd-ui.mjs renders all extended PRD panels safely with HTML escaping', async () => {
+  const ui = await import('../prd-ui.mjs');
+  const state = ui.createDefaultExtState();
+  state.skills.push({ id: 'sk-xss', name: '<img src=x onerror=alert(1)>', category: 'skill', requires_expiry: false, expiry_warn_days: 30, active: true });
+  const ws = { members: [{ id: 'm-1', display_name: '測試員工', status: 'active' }] };
+
+  const empHtml = ui.renderAdminEmployeesPanels(state, ws);
+  assert.ok(empHtml.includes('data-prd-ui="skills"'));
+  assert.ok(empHtml.includes('data-prd-ui="lifecycle"'));
+  assert.ok(!empHtml.includes('<img src=x onerror=alert(1)>'));
+  assert.ok(empHtml.includes('&lt;img src=x onerror=alert(1)&gt;'));
+
+  assert.ok(ui.renderAdminSchedulePanel(state, ws).includes('data-prd-ui="compliance"'));
+  assert.ok(ui.renderAdminReportsPanel(state).includes('data-prd-ui="comp_time"'));
+  assert.ok(ui.renderAdminSettingsPanel(state).includes('data-prd-ui="brand_quiet"'));
+  assert.ok(ui.renderEmployeeSchedulePanel(state).includes('data-prd-ui="exchange"'));
+  assert.ok(ui.renderEmployeePunchPanel(state).includes('data-prd-ui="field_punch"'));
+});
+
