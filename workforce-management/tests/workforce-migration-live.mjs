@@ -147,7 +147,15 @@ try{
     assert.equal(await child.locator('[data-org="editUnit"]').count(),0);
    await child.locator('[data-org="grantUnit"]').first().click();
    const grant=p.locator('form[data-form="wf_org_grant_unit"]');
-   const chosen=await grant.locator('[name="p_member"]').inputValue();
+   const chosen=await p.evaluate(()=>{
+    const d=JSON.parse(localStorage.getItem('wm_work_trial_v4')||'{}');
+    const invited=d.members?.find(m=>m.display_name==='示範員工'&&m.status==='active');
+    if(invited)return invited.id;
+    const busy=new Set((d.requests||[]).filter(r=>r.status==='pending').map(r=>r.approver_member_id||r.assigned_reviewer_id).filter(Boolean));
+    return d.members?.find(m=>['employee','manager'].includes(m.role)&&m.status==='active'&&!busy.has(m.id))?.id||'';
+   });
+   assert.ok(chosen,'Expected an active candidate without pending reviews');
+   await grant.locator('[name="p_member"]').selectOption(chosen);
    await grant.locator('[name="p_review"]').uncheck();
    await grant.locator('[type="submit"]').click();await p.locator('#overlay').waitFor({state:'hidden'});
    await p.waitForFunction(id=>{const d=JSON.parse(localStorage.getItem('wm_work_trial_v4')||'{}');const u=d.departments?.find(x=>x.name==='平行體系的下級'),m=d.members?.find(x=>x.id===id);return !!u&&u.cross_location===true&&!!u.parent_department_id&&m?.role==='manager'&&m.org_review_enabled===false&&m.org_managed_unit_ids?.includes(u.id);},chosen);

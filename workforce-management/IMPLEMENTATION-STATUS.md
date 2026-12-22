@@ -172,3 +172,15 @@
 - **程式與網站同步：** `main` 的 `app.js` 與 `gh-pages/workforce/`、`gh-pages/workforce-mini/` 內容雜湊一致，`release` 保持舊版本；新主站 `build.txt` 為 `16b6572861d992238db2614c8b1dbea5eb10db1d`。
 - **新版封存**：33 類授權營運資料與本機檔案驗證已上線測試站；原個人收件匣 13／75 筆的缺漏已由完整授權 RPC 修正。敏感身分憑證、Storage 附件、Auth 及時薪資訊未包含，不能當完整災難恢復。
 - **尚未實測／未完成**：真實 LINE 好友綁定、發送後實際送達與封鎖回退、iPhone/Android GPS 和動態 QR 現場測試、127 組全角色情境實作／逐項 E2E、完整臺灣人事法遵、外部離站自動備份及資料庫完整還原演練。以上不能因瀏覽器或 CI 成功而標記為 100% 通過。
+
+## 2026-12-22｜CI 修復與 PRD 進階核心模組補齊（分支 `feat/prd-full-implementation`）
+
+- **CI 紅燈修復**：修正 `tests/workforce-migration-live.mjs` 在 `grantUnit` 取消 `p_review` 時預設選到仍有待審申請主管導致 `#overlay` 保持開啟逾時的問題，改選剛建立的無待審試用員工。
+- **新增 5 份 Additive SQL Migrations（皆採 `wm_` 前綴、RLS、`REVOKE ALL FROM anon, public`，待具備 Supabase 管理權限時套用至共用資料庫）**：
+  1. `20261222010000_workforce_shift_share_handoff_swap.sql`（HR-SCH-06 / SCH-16~18）：班次顯式分享（`wm_shift_shares`）與三方換班／代班狀態機（`wm_shift_exchanges` + 4 支授權 RPC）。
+  2. `20261222020000_workforce_skills_certifications_scheduling.sql`（HR-ORG-05 / ORG-14 / SCH-20）：技能／證照定義、員工效期追蹤與班型必要資格欄位。
+  3. `20261222030000_workforce_employment_lifecycle_schedule.sql`（HR-ORG-03 / ORG-15~16）：未來生效離職／留停／復職排程（`wm_employment_events`）與交接阻礙檢查 RPC。
+  4. `20261222040000_workforce_comp_time_and_labor_rules.sql`（HR-LVE-05 / HR-SCH-05 / HR-RPT-06）：不可變加班補休帳本（`wm_comp_time_ledger`）與版本化勞動制度規則欄位。
+  5. `20261222050000_workforce_quiet_hours_field_punch_branding.sql`（HR-ATT-08~09 / HR-OPS / OPS-08）：企業品牌設定、跨午夜靜音時段、5 年出勤保存下限保護與外勤例外打卡註記。
+- **前端核心領域模組與建置整合**：新增 `workforce-management/prd-modules.mjs` 並納入 `cf-pages-build.mjs` 及 `/admin/`、`/employee/`、`/mini/` 入口；新增 `tests/workforce-prd-full-modules.test.mjs` 並加入 CI 核心測試清單（合計 331 項 Node 測試全數通過）。
+- **仍需外部憑證／實機／人工確認的項目（不宣稱已完成）**：上述 5 份 SQL migration 尚未寫入共用正式 Supabase（缺少 `SUPABASE_ACCESS_TOKEN`）；真實手機 LINE 綁定與推播送達、iOS/Android GPS 實測、臺灣勞基法實務法遵審查、正式金流訂閱串接與 `work.monsterport.com` 正式站發布仍待外部條件就緒後完成。
