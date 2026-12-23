@@ -512,17 +512,18 @@ export function buildPayrollHandoffExport({ tenantId, periodLabel, rows = [] }) 
     'unpaired_punch_days',
     'compliance_notice'
   ];
+  const num=(n,digits=2)=>n===null||n===undefined||n===''||!Number.isFinite(Number(n))?'':Number(n).toFixed(digits);
   const lines = [header.map(safeCsvCell).join(',')];
   for (const r of rows) {
     lines.push([
       r.employee_code || '',
       r.display_name || '',
-      Number(r.regular_hours_estimate || 0).toFixed(2),
-      Number(r.overtime_hours_approved || 0).toFixed(2),
-      Number(r.paid_leave_hours || 0).toFixed(2),
-      Number(r.unpaid_leave_hours || 0).toFixed(2),
-      Number(r.comp_time_available_hours || 0).toFixed(2),
-      Number(r.unpaired_punch_days || 0),
+      num(r.regular_hours_estimate),
+      num(r.overtime_hours_approved),
+      num(r.paid_leave_hours),
+      num(r.unpaid_leave_hours),
+      num(r.comp_time_available_hours),
+      num(r.unpaired_punch_days,0),
       '行政試算，須經企業薪資與法遵複核'
     ].map(safeCsvCell).join(','));
   }
@@ -607,4 +608,23 @@ if (typeof window !== 'undefined') {
     validateTenantBranding,
     buildFieldExceptionPunch
   });
+}
+
+// A balance is for one identified member of one tenant. Never deliver a pooled company balance.
+export function compTimeAccount(entries,tenant,member,asOf) {
+  const dateOK=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+  if(!tenant||!member||!dateOK(asOf)||!Array.isArray(entries))throw Error('補休來源未確認');
+  const ids=new Set(),types=new Set(['accrual','usage','payout_transfer','adjustment','expiry']);
+  for(const x of entries){
+    if(!x.id||ids.has(x.id)||x.tenant_id!==tenant||x.member_id!==member||!types.has(x.entry_type)||
+       !dateOK(x.effective_date)||!Number.isFinite(Number(x.hours))||Number(x.hours)===0||
+       (x.entry_type==='accrual'&&Number(x.hours)<0)||x.expires_on&&(!dateOK(x.expires_on)||x.expires_on<x.effective_date))throw Error('補休明細與所選員工無法核對，未產生餘額');
+    ids.add(x.id);
+  }
+  const seen=entries.filter(x=>x.effective_date<=asOf),sum=computeCompTimeBalance(seen,asOf);
+  const claimed=seen.filter(e=>['usage','payout_transfer','expiry'].includes(e.entry_type)||e.entry_type==='adjustment'&&Number(e.hours)<0);
+  const ambiguous=seen.some(a=>a.entry_type==='accrual'&&a.expires_on&&a.expires_on<asOf&&claimed.some(c=>c.effective_date>=a.effective_date&&(c.effective_date<=a.expires_on||c.entry_type==='expiry')));
+  const negative=sum.accrued_hours+sum.adjustment_hours-sum.used_hours-sum.expired_hours-sum.payout_transfer_hours<-.00001;
+  return {rows:seen.slice().sort((a,b)=>b.effective_date.localeCompare(a.effective_date)||String(b.created_at||'').localeCompare(String(a.created_at||''))||String(b.id).localeCompare(String(a.id))),
+    available:ambiguous||negative?null:sum.available_hours,reason:ambiguous?'舊明細有到期與扣用，無法唯一核對剩餘批次。':negative?'扣用超過可核對的已登錄時數。':'',sum};
 }

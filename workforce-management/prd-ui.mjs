@@ -13,7 +13,7 @@ import {
   evaluateMemberQualifications,
   scheduleEmploymentLifecycleEvent,
   applyDueEmploymentEvents,
-  computeCompTimeBalance,
+  compTimeAccount,
   evaluateLaborComplianceRules,
   buildPayrollHandoffExport,
   isWithinQuietHours,
@@ -40,9 +40,7 @@ export function createDefaultExtState() {
     ],
     memberSkills: [],
     employmentEvents: [],
-    compTimeLedger: [
-      { id: 'ct-seed-1', member_id: 'trial-emp', entry_type: 'accrual', hours: 4, effective_date: '2026-12-01', expires_on: '2027-06-01', note: '核准加班轉補休（示範）' }
-    ],
+    compTimeLedger: [], // From earlier trial versions only; anonymous balances are never allocated by guess.
     laborRules: { labor_regime: 'standard', min_rest_minutes: 660, max_consecutive_days: 6, max_weekly_hours: 40 },
     branding: { brand_display_name: '', brand_logo_url: '', brand_primary_color: '' },
     quietHours: { enabled: false, startHHMM: '22:00', endHHMM: '07:00' },
@@ -203,25 +201,109 @@ export function renderAdminSchedulePanel(state, ws) {
   return renderPanelShell('compliance', '排班資格與勞動法遵檢核（PRD HR-SCH-05 / SCH-20）', r.labor_regime, html);
 }
 
-export function renderAdminReportsPanel(state) {
-  const summary = computeCompTimeBalance(state.compTimeLedger, taipeiDateKey(Date.now()));
-  const html = `
-    <p class="muted">追蹤不可變加班補休帳本，並匯出標準薪資系統介接檔（標註為行政試算，不等同正式核薪，PRD HR-LVE-05 / HR-RPT-06）。</p>
-    <p><strong>目前可用補休：</strong>${summary.available_hours} 小時（累計 ${summary.accrued_hours}｜已用 ${summary.used_hours}｜已過期 ${summary.expired_hours}）</p>
-    <form data-prd-form="add_comp_time" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-      <select name="entry_type">
-        <option value="accrual">加班轉補休（+）</option>
-        <option value="usage">使用補休（-）</option>
-        <option value="payout_transfer">到期轉加班費（-）</option>
-      </select>
-      <input type="number" name="hours" step="0.5" min="0.5" max="24" value="2" required style="width:88px" />
-      <input name="note" maxlength="120" placeholder="備註（選填）" />
-      <button type="submit" class="btn small">登錄補休帳本</button>
-      <button type="button" class="btn small primary" data-prd-action="export_payroll_handoff">下載薪資介接 CSV</button>
-    </form>
-    <div data-prd-msg="comp_time" class="muted" role="status"></div>
-  `;
-  return renderPanelShell('comp_time', '加班補休帳本與薪資介接匯出（PRD HR-LVE-05 / HR-RPT-06）', `可用 ${summary.available_hours}h`, html);
+const compTypes={accrual:'加班轉補休',usage:'使用補休',payout_transfer:'轉出備核',expiry:'到期',adjustment:'調整'};
+const twStamp=value=>new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(value));
+let compView=null;
+function compSource(){
+ let adapter;document.dispatchEvent(new CustomEvent('wm-comp-account-source',{detail:{receive:x=>{adapter=x;}}}));return adapter;
+}
+export function renderAdminReportsPanel(v={}){
+ const {ctx,curr,account,sources=[],selected='',busy=false,msg='',legacy=0}=v;
+ const person=curr?esc(curr.code+' · '+curr.name):'';
+ const amount=account?(account.available===null?'待核對':esc(account.available)+' 小時'):'尚未查詢';
+ const picker=ctx?.admin?'<label for="wfCompMember">要查哪位員工？</label> <select id="wfCompMember" '+(busy?'disabled':'')+'><option value="">請選擇員工</option>'+
+   ctx.people.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===selected?'selected':'')+'>'+esc(p.code+' · '+p.name)+'</option>').join('')+'</select>':
+   '<p>只顯示你自己的補休帳本。</p>';
+ const details=account?'<div class="notice" data-comp-balance><strong>'+person+'｜可用補休：'+amount+'</strong>'+
+   (account.reason?'<p>'+esc(account.reason)+' 保留原明細，不以零取代。</p>':'')+'</div>'+
+   (account.rows.length?'<details data-comp-history><summary>查看逐筆紀錄（'+account.rows.length+' 筆）</summary><ul>'+
+    account.rows.map(r=>'<li>'+esc(r.effective_date)+' · '+esc(compTypes[r.entry_type])+' '+esc(r.hours)+' 小時'+
+     (r.source_from?' · 原核准時段 '+esc(twStamp(r.source_from))+'～'+esc(twStamp(r.source_until)):r.source_request_id?' · 有原申請紀錄':'')+'</li>').join('')+'</ul></details>':'<p>這位員工目前沒有已登錄的補休。</p>'):'';
+ const write=ctx?.trial&&ctx?.admin?'<form data-prd-form="add_comp_time"><fieldset '+(!account||busy||!curr?.active?'disabled':'')+'><legend>為所選員工登錄（本機試用）</legend>'+
+   '<label>異動 <select required name="entry_type"><option value="">請選擇異動</option><option value="accrual" '+(!sources.length?'disabled':'')+'>加班轉補休（＋）</option><option value="usage">使用補休（－）</option><option value="payout_transfer">轉出備核（－，不代表已付款）</option></select></label>'+
+   (account&&!sources.length?'<p class="muted">目前沒有可轉入的核准加班時段。請先核對這位員工的上下班卡；已轉完的時段不會再列出。</p>':'')+
+   '<div data-comp-source-fields hidden><label>本人已核准且有完整原卡的加班 <select name="source"><option value="">選取核對過的時段</option>'+
+    sources.map(r=>'<option value="'+esc(r.id)+'">'+esc(twStamp(r.from))+'～'+esc(twStamp(r.to))+' · 原卡重疊 '+esc(r.observed)+' 分，可轉 '+esc(r.minutes)+' 分</option>').join('')+'</select></label>'+
+   '<label><input type="checkbox" name="confirmed"> 已確認本人選擇補休</label></div>'+
+   '<label>時數 <input type="number" name="hours" required min="0.5" max="24" step="0.5" placeholder="例如 1.5"></label>'+
+   '<label>登錄原因 <input name="note" required maxlength="120"></label>'+
+   '<button class="btn small" type="submit">登錄補休帳本</button></fieldset></form>':'';
+ const body=(ctx?.trial?'<p class="muted">本機試用，不會發薪或修改原始打卡。</p>':'<p class="muted">讀取目前企業登錄的補休明細；不以試用資料代替正式紀錄。此頁正式資料目前僅供查閱。</p>')+picker+
+   (selected?'<button type="button" class="btn small" data-comp-action="read" '+(busy?'disabled':'')+'>重新查詢</button>':'')+
+   details+write+(legacy?'<p class="muted">舊試用有 '+legacy+' 筆未指定員工的紀錄；保留原資料，不併入任何人的餘額。</p>':'')+
+   (account?'<button class="btn small" type="button" data-prd-action="export_payroll_handoff" '+(busy?'disabled':'')+'>下載'+person+'的補休介接 CSV</button>':'')+
+   (ctx?.trial&&ctx.admin?'<button class="btn small" type="button" data-comp-action="export-all" '+(busy?'disabled':'')+'>下載全體試用員工補休介接 CSV</button>':'')+
+   '<p class="muted">僅提供可核對的補休；未取得的工時與薪資欄位留白，不是正式薪資單。</p><p data-prd-msg="comp_time" role="status" tabindex="-1">'+esc(msg)+'</p>';
+ return renderPanelShell('comp_time',ctx?.admin?'員工補休帳本與介接匯出':'我的補休帳本',person?person+' · '+amount:'按員工查詢',body);
+}
+function compCurrent(v,id=v?.selected){
+ const a=compSource(),c=a?.context();return a&&v&&compView===v&&c&&c.scope===v.ctx.scope&&v.selected===id&&
+   (!id||c.people.some(p=>p.id===id))?{a,c}:null;
+}
+function compPaint(v,focus=null){
+ const h=document.getElementById('wfCompPanelHost');if(!h||!compCurrent(v))return;
+ const prior=h.querySelector('details[data-prd-ui=comp_time]'),opened=prior?.open??v.open??false;
+ h.innerHTML=renderAdminReportsPanel(v);h.querySelector('details').open=opened;
+ if(focus)h.querySelector(focus)?.focus({preventScroll:true});
+}
+async function compRead(v,id,success=''){
+ const hit=compCurrent(v,id);if(!hit||!id)return;
+ const seq=++v.seq;v.busy=true;v.msg='正在查詢所選員工…';v.account=null;v.sources=[];compPaint(v);
+ try{
+  const read=await hit.a.load(hit.c.scope,id);if(!compCurrent(v,id)||seq!==v.seq)return;
+  const account=compTimeAccount(read.records,hit.c.tenant,id,hit.c.date);Object.assign(v,{account,sources:read.sources,msg:success||'已讀取所選員工的帳本。'});
+ }catch(e){if(compCurrent(v,id)&&seq===v.seq)v.msg=e.message||'資料讀取失敗，未產生餘額。';}
+ finally{if(compCurrent(v,id)&&seq===v.seq){v.busy=false;compPaint(v,success?'[data-prd-msg=comp_time]':null);}}
+}
+function compSelect(v,id){
+ const cc=compCurrent(v);if(!cc||v.busy)return;
+ v.selected=id;v.curr=cc.c.people.find(p=>p.id===id)||null;v.account=null;v.sources=[];v.msg='';v.seq++;compPaint(v,'#wfCompMember');
+ if(v.curr)void compRead(v,id);
+}
+function mountCompPanel(container){
+ const a=compSource(),ctx=a?.context();
+ if(!ctx){compView=null;container.querySelector('#wfCompPanelHost')?.remove();return;}
+ let h=container.querySelector('#wfCompPanelHost'),v=compView;const fresh=!h;
+ if(!h){h=document.createElement('section');h.id='wfCompPanelHost';container.appendChild(h);}
+ if(!v||v.ctx.scope!==ctx.scope){
+  const selected=ctx.admin?'':ctx.person;v=compView={ctx,selected,curr:ctx.people.find(p=>p.id===selected)||null,seq:0,busy:false,account:null,sources:[],msg:'',legacy:0};
+ }else{
+  if(!fresh)return;v.ctx=ctx;
+  if(v.selected&&!ctx.people.some(p=>p.id===v.selected)){v.selected='';v.curr=null;}
+  v.account=null;v.sources=[];v.busy=false;v.seq++;
+ }
+ // Old entries have no trustworthy owner. Never assign even the historical sample to the first employee.
+ if(ctx.admin&&ctx.trial){try{const old=JSON.parse(localStorage.getItem(EXT_STORAGE_KEY)||'null');v.legacy=Array.isArray(old?.compTimeLedger)?old.compTimeLedger.filter(x=>x.member_id==='trial-emp'&&x.id!=='ct-seed-1').length:0;}catch{v.legacy=0;}}
+ compPaint(v);
+ if(v.selected&&ctx.trial)void compRead(v,v.selected);
+}
+async function compSubmit(form){
+ const v=compView,id=v?.selected,hit=compCurrent(v,id);if(!hit||!v.account||v.busy)return;
+ const f=new FormData(form);v.busy=true;
+ const input={kind:String(f.get('entry_type')),hours:f.get('hours'),source:f.get('source'),note:f.get('note'),confirmed:f.has('confirmed')};
+ try{
+  await hit.a.record(hit.c.scope,id,input);if(!compCurrent(v,id))return;
+  await compRead(v,id,'已登錄在 '+v.curr.code+' 的試用帳本。');
+ }catch(e){if(compCurrent(v,id)){v.busy=false;v.msg=e.message;const status=form.closest('details')?.querySelector('[data-prd-msg=comp_time]');if(status){status.textContent=v.msg;status.focus();}}}
+}
+async function compExport(v,all){
+ const hit=compCurrent(v);if(!hit||v.busy||all&&(!hit.c.trial||!hit.c.admin)||!all&&!v.account)return;
+ const people=all?hit.c.people:hit.c.people.filter(p=>p.id===v.selected);
+ v.busy=true;compPaint(v);
+ try{
+  const rows=[];
+  for(const person of people){
+    const read=await hit.a.load(hit.c.scope,person.id),a=compTimeAccount(read.records,hit.c.tenant,person.id,hit.c.date);
+    if(!compCurrent(v))return;
+    if(a.available===null)throw Error(person.code+' 餘額待核對，未下載不完整的介接檔。');
+    rows.push({employee_code:person.code,display_name:person.name,comp_time_available_hours:a.available});
+  }
+  const scope=compCurrent(v);if(!scope||all&&JSON.stringify(scope.c.people)!==JSON.stringify(people))throw Error('名冊已變更，請重新查詢。');
+  const out=buildPayrollHandoffExport({tenantId:hit.c.tenant,periodLabel:hit.c.date,rows}),url=URL.createObjectURL(new Blob([out.csv],{type:'text/csv;charset=utf-8'}));
+  const link=document.createElement('a');link.href=url;link.download='work-comp-time-'+(all?'all':v.curr.code)+'-'+hit.c.date+'.csv';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  v.msg='已下載 '+rows.length+' 位員工截至 '+hit.c.date+' 的補休資料。';
+ }catch(e){if(compCurrent(v))v.msg=e.message||'資料不足，未下載。';}
+ finally{if(compCurrent(v)){v.busy=false;compPaint(v,'[data-prd-msg=comp_time]');}}
 }
 
 export function renderAdminSettingsPanel(state) {
@@ -282,6 +364,8 @@ function mountPanels() {
   const container = document.getElementById('appContent');
   if (!container || container.querySelector('.loading')) return;
   const tab = activeTabId();
+  if(tab==='reports'){mountCompPanel(container);return;}
+  compView=null;
   const state = readExtState();
   const ws = readTrialWorkspace();
   applyTenantBrandingVisual(state.branding);
@@ -290,7 +374,6 @@ function mountPanels() {
   if (isAdminSurface()) {
     if (tab === 'employees') html = renderAdminEmployeesPanels(state, ws);
     else if (tab === 'schedule') html = renderAdminSchedulePanel(state, ws);
-    else if (tab === 'reports') html = renderAdminReportsPanel(state);
     else if (tab === 'settings') html = renderAdminSettingsPanel(state);
   } else {
     if (tab === 'schedule') html = renderEmployeeSchedulePanel(state);
@@ -316,12 +399,24 @@ function mountPanels() {
 }
 
 function bindEvents() {
+  document.addEventListener('toggle',e=>{if(compView&&e.target.matches?.('details[data-prd-ui=comp_time]')&&e.target.isConnected)compView.open=e.target.open;},true);
+  document.addEventListener('change',e=>{
+    if(e.target.id==='wfCompMember'&&compView)compSelect(compView,e.target.value);
+    const f=e.target.closest('form[data-prd-form=add_comp_time]');
+    if(f&&e.target.name==='entry_type')f.querySelector('[data-comp-source-fields]').hidden=e.target.value!=='accrual';
+  });
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('[data-comp-action]');if(!b||!compView)return;
+    if(b.dataset.compAction==='read')void compRead(compView,compView.selected);
+    if(b.dataset.compAction==='export-all')void compExport(compView,true);
+  });
   document.addEventListener('submit', event => {
     const form = event.target?.closest?.('form[data-prd-form]');
     if (!form) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     const kind = form.dataset.prdForm;
+    if(kind==='add_comp_time'){void compSubmit(form);return;}
     const fd = new FormData(form);
     const state = readExtState();
     const ws = readTrialWorkspace();
@@ -384,19 +479,6 @@ function bindEvents() {
             ? `檢出 ${report.warnings.length} 項提醒：${report.warnings.map(w => w.message).join('；')}`
             : '所選員工目前排班未檢出違反設定門檻（仍須依適用制度法遵確認）。';
         }
-      } else if (kind === 'add_comp_time') {
-        state.compTimeLedger.push({
-          id: 'ct-' + Date.now(),
-          member_id: 'trial-emp',
-          entry_type: String(fd.get('entry_type') || 'accrual'),
-          hours: Number(fd.get('hours') || 0),
-          effective_date: taipeiDateKey(Date.now()),
-          note: String(fd.get('note') || '')
-        });
-        writeExtState(state);
-        mountPanels();
-        const msg = document.querySelector('[data-prd-msg="comp_time"]');
-        if (msg) msg.textContent = '已登錄補休帳本異動';
       } else if (kind === 'save_brand_quiet') {
         const branding = validateTenantBranding({
           displayName: String(fd.get('displayName') || ''),
@@ -439,6 +521,7 @@ function bindEvents() {
     const btn = event.target?.closest?.('[data-prd-action]');
     if (!btn) return;
     const action = btn.dataset.prdAction;
+    if(action==='export_payroll_handoff'){if(compView)void compExport(compView,false);return;}
     const state = readExtState();
     const ws = readTrialWorkspace();
     if (action === 'apply_due_lifecycle') {
@@ -452,32 +535,6 @@ function bindEvents() {
       mountPanels();
       const msg = document.querySelector('[data-prd-msg="lifecycle"]');
       if (msg) msg.textContent = `已檢查到期異動，本次套用 ${res.appliedCount} 筆`;
-    } else if (action === 'export_payroll_handoff') {
-      const comp = computeCompTimeBalance(state.compTimeLedger, taipeiDateKey(Date.now()));
-      const rows = (ws?.members || [{ employee_code: 'W001', display_name: '示範員工' }]).map(m => ({
-        employee_code: m.employee_code || '',
-        display_name: m.display_name || '',
-        regular_hours_estimate: 160,
-        overtime_hours_approved: 0,
-        paid_leave_hours: 0,
-        unpaid_leave_hours: 0,
-        comp_time_available_hours: comp.available_hours,
-        unpaired_punch_days: 0
-      }));
-      const handoff = buildPayrollHandoffExport({
-        tenantId: ws?.tenant?.id || 'demo',
-        periodLabel: taipeiDateKey(Date.now()).slice(0, 7),
-        rows
-      });
-      const blob = new Blob([handoff.csv], { type: 'text/csv;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `work-payroll-handoff-${handoff.period}.csv`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      const msg = document.querySelector('[data-prd-msg="comp_time"]');
-      if (msg) msg.textContent = `已匯出 ${handoff.row_count} 筆薪資介接 CSV（行政試算）`;
     }
   });
 }

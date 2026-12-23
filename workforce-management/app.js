@@ -11930,3 +11930,68 @@ document.addEventListener('click',e=>{
  wfTrialStaffAvailabilityFilter=null;
  render();$('wfTrialAvailabilityDay')?.focus({preventScroll:true});
 });
+
+// Single adapter for the public trial and the signed-in employee report. It never returns a login token.
+// Freshly authorize by native workspace identity whenever a read, export or local trial entry is requested.
+function wfCompContext(){
+ if(app.tab!=='reports'||!app.data||!['real','demo'].includes(app.mode))return null;
+ const trial=app.mode==='demo',tenant=app.tenantId,people=(app.data.members||[]).filter(m=>m.tenant_id===tenant&&m.id&&m.employee_code);
+ const actor=trial?(wfAdminMode?people.find(m=>m.role==='owner'):wfTrialActor(app.data)):wfMyMember();
+ if(!actor||actor.tenant_id!==tenant||actor.status!=='active'||(!trial&&(!app.token||actor.user_id!==app.user?.id)))return null;
+ const admin=wfAdminMode&&['owner','hr'].includes(actor.role);
+ const list=(admin?people:people.filter(m=>m.id===actor.id)).map(m=>({id:m.id,code:m.employee_code,name:m.display_name,active:m.status==='active'}));
+ if(!list.length||new Set(list.map(m=>m.id)).size!==list.length||new Set(list.map(m=>m.code)).size!==list.length)return null;
+ return {scope:[wfWorkspaceScope(),actor.id,actor.role,wfAdminMode,today()].join('|'),tenant,trial,admin,person:actor.id,date:today(),people:list};
+}
+function wfCompCheck(scope,id){
+ const c=wfCompContext();if(!c||c.scope!==scope||id&&!c.people.some(x=>x.id===id))throw Error('企業、月份或員工已變動，請重新讀取補休帳本。');return c;
+}
+function wfTrialCompSources(d,c,id){
+ if(!c.admin||!c.trial)return [];
+ const person=d.members.find(m=>m.tenant_id===c.tenant&&m.id===id&&m.status==='active');if(!person)return [];
+ const credits=(d.compTimeLedger||[]).filter(x=>x.tenant_id===c.tenant&&x.member_id===id&&x.entry_type==='accrual');
+ return d.requests.filter(r=>r.tenant_id===c.tenant&&r.member_id===id&&r.kind==='overtime'&&r.status==='approved').flatMap(request=>{
+  const proof=wfTrialOvertimeEvidence(d,{request,applicant:person,tenant:c.tenant});
+  if(proof.kind!=='compared'||proof.overlap<=0)return [];
+  // A single actual span cannot fund two overlapping approved requests through this flow.
+  const used=credits.filter(x=>x.source_request_id===request.id);
+  if(used.some(x=>x.source_from!==request.starts_at||x.source_until!==request.ends_at||!Number.isFinite(Number(x.hours))||Number(x.hours)<=0))return [];
+  const remaining=Math.floor(proof.overlap)-Math.round(used.reduce((n,x)=>n+Number(x.hours)*60,0));
+  const overlap=credits.some(x=>x.source_request_id!==request.id&&
+     x.source_from&&x.source_until&&Date.parse(x.source_from)<Date.parse(request.ends_at)&&Date.parse(request.starts_at)<Date.parse(x.source_until));
+  return overlap||remaining<30?[]:[{id:request.id,from:request.starts_at,to:request.ends_at,minutes:remaining,observed:Math.floor(proof.overlap)}];
+ });
+}
+async function wfLoadCompAccount(scope,id){
+ const c=wfCompCheck(scope,id),check=()=>wfCompCheck(scope,id);
+ if(c.trial){const d=wfTrialRead();return {records:(d.compTimeLedger||[]).filter(x=>x.tenant_id===c.tenant&&x.member_id===id),sources:wfTrialCompSources(d,c,id)};}
+ const verify=async()=>{
+  check();const rows=await query('wm_members',new URLSearchParams({select:'id,tenant_id,user_id,role,status',tenant_id:'eq.'+c.tenant,user_id:'eq.'+app.user.id,status:'eq.active',limit:'2'}).toString());
+  check();if(rows.length!==1||rows[0].id!==c.person||rows[0].tenant_id!==c.tenant||rows[0].user_id!==app.user.id||rows[0].role!==role()||rows[0].status!=='active')throw Error('目前企業身分尚未核對，未讀取補休。');
+ };
+ await verify();const records=await wfReadTenantKeyset('wm_comp_time_ledger',{select:'id,tenant_id,member_id,entry_type,hours,source_request_id,effective_date,expires_on,created_at',
+  member_id:'eq.'+id},c.tenant,check,'該員工補休帳本');
+ await verify();if(records.some(r=>r.member_id!==id))throw Error('補休來源不符，未顯示或匯出。');
+ return {records,sources:[]};
+}
+async function wfSaveCompTrial(scope,id,input){
+ const {compTimeAccount}=await import('./prd-modules.mjs'),c=wfCompCheck(scope,id);
+ if(!c.trial||!c.admin||!c.people.find(p=>p.id===id)?.active)throw Error('只有企業公開試用可在此登錄。');
+ const d=wfTrialRead(),records=d.compTimeLedger||[],account=compTimeAccount(records.filter(x=>x.tenant_id===c.tenant&&x.member_id===id),c.tenant,id,c.date);
+ const h=Number(input.hours),kind=input.kind,note=String(input.note||'').trim();
+ if(!Number.isFinite(h)||h<=0||h>24||!Number.isInteger(h*2)||!['accrual','usage','payout_transfer'].includes(kind)||!note||note.length>120)throw Error('請填寫原因，時數須為 0.5 至 24 小時（每 0.5 小時）。');
+ let source=null;
+ if(kind==='accrual'){
+  source=wfTrialCompSources(d,c,id).find(r=>r.id===input.source);
+  if(!source||!input.confirmed||h*60>source.minutes)throw Error('請核對本人核准且有原卡的加班、確認補休選擇，並勿超過實際時數。');
+ }else if(account.available===null||h>account.available)throw Error('這位員工的已確認補休餘額不足，未登錄。');
+ const item={id:crypto.randomUUID(),tenant_id:c.tenant,member_id:id,entry_type:kind,hours:h,effective_date:c.date,
+  created_by:c.person,created_at:new Date().toISOString(),note,...(source?{source_request_id:source.id,source_from:source.from,source_until:source.to}:{})};
+ d.compTimeLedger=[...records,item];wfTrialPersist(d);
+ let saved;try{saved=JSON.parse(localStorage.getItem(wfTrialKey));}catch{}
+ if(!saved||saved.tenant?.id!==c.tenant||!(saved.compTimeLedger||[]).some(x=>x.id===item.id&&x.member_id===id))throw Error('瀏覽器未能確認保存，請重讀此帳本，不要直接重送。');
+ return item.id;
+}
+document.addEventListener('wm-comp-account-source',event=>{
+ if(typeof event.detail?.receive==='function')event.detail.receive({context:wfCompContext,load:wfLoadCompAccount,record:wfSaveCompTrial});
+});
