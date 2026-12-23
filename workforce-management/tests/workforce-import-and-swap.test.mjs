@@ -1165,7 +1165,7 @@ test('browser-local replan verifies scope, current input and reviewed drafts wit
  const model=new Function('app','DEMO_ID','dayAdd','taiDay','wfValidWeeklyDate',body)(
   {mode:'demo'},tenant,dayAdd,taiDay,value=>value===day);
  const start=day+'T14:00:00+08:00',end=day+'T15:00:00+08:00';
- const data={tenant:{id:tenant},branches:[{id:'X',tenant_id:tenant},{id:'Y',tenant_id:tenant}],
+ const data={tenant:{id:tenant,is_demo:true},branches:[{id:'X',tenant_id:tenant},{id:'Y',tenant_id:tenant}],
   members:['w1','w2'].map(id=>({id,tenant_id:tenant,employee_code:id,branch_id:'X',status:'active'})),
   shifts:[{id:'pinned',tenant_id:tenant,member_id:'w1',branch_id:'X',status:'published',starts_at:start,ends_at:end}],
   requests:[{id:'leave',tenant_id:tenant,member_id:'w1',kind:'leave',status:'approved',starts_at:start,ends_at:end}],
@@ -1174,10 +1174,100 @@ test('browser-local replan verifies scope, current input and reviewed drafts wit
  assert.throws(()=>model.wfTrialAutoInputs(data,'different','X',day),/目前試用企業/);
  const baseline=structuredClone(data),source=model.wfTrialAutoInputs(data,tenant,'X',day);
  assert.deepEqual(source.input.requirements.map(r=>r.id),['needed-X']);
+ // The same planner powers the preview and confirmation. Both must see scope,
+ // while other tenant fields and other tenants' records stay out of the plan.
+ assert.deepEqual(source.input.tenant,{id:tenant,is_demo:true});
+ assert.deepEqual(model.wfTrialAutoInputs({...data,tenant:{id:tenant,is_demo:false}},tenant,'X',day).input.tenant,{id:tenant,is_demo:false});
+ const off={id:'off',tenant_id:tenant,member_id:'w2',available:false,starts_at:start,ends_at:end,trial_availability_review:true};
+ for(const [change,want] of [
+  [{status:'pending'},false],[{status:'approved'},false],[{status:'rejected'},true],
+  [{status:'approved',tenant_id:'different'},true],
+  [{status:'approved',starts_at:end,ends_at:day+'T16:00:00+08:00'},true],
+ ]){
+  const d={...data,availability:[{...off,...change}]},frame=model.wfTrialAutoInputs(d,tenant,'X',day);
+  assert.equal(model.proposeWorkforceWeek(frame.input,day).suggestions.some(s=>s.member_id==='w2'),want,JSON.stringify(change));
+ }
+
  const assignments=model.proposeWorkforceWeek(source.input,day).suggestions;
  assert.deepEqual(assignments.map(s=>[s.member_id,s.branch_id]),[['w2','X']]);
  const trialReplan={tenant,branch:'X',date:day,fingerprint:source.fingerprint};
  assert.deepEqual(model.wfTrialVerifiedAutoDrafts(data,{assignments,trialReplan}),assignments);
+ const rule=(cap,when=day)=>({...data,scheduleRules:{effective_from:when,max_shift_minutes:cap,min_rest_minutes:660,max_week_minutes:2400}});
+ for(const [cap,effective,expected] of [[59,day,0],[60,day,1],[0,day,1],[59,'2026-12-23',1]]){
+  const d=rule(cap,effective),preview=model.wfTrialAutoInputs(d,tenant,'X',day);
+  const result=model.proposeWorkforceWeek(preview.input,day);
+  assert.equal(result.suggestions.length,expected);
+  if(!expected){assert.equal(result.gaps[0].minutes,60);assert.equal(result.gaps[0].cap,59);assert.equal(result.gaps[0].missing,1);}
+ }
+ const settings={effective_from:'2026-01-01',max_shift_minutes:1440,min_rest_minutes:0,max_week_minutes:0};
+ const scenario=(wd,from,to,prior,setting)=>{
+  const d={...data,scheduleRules:{...settings,...setting},members:[data.members[1]],requests:[],requirements:[{...data.requirements[0],weekday:wd,starts_local:from,ends_local:to}],
+   shifts:prior.map(([a,b,status='published',scope=tenant])=>({id:a,tenant_id:scope,member_id:'w2',branch_id:'Y',status,starts_at:a+'+08:00',ends_at:b+'+08:00'}))};
+  const frame=model.wfTrialAutoInputs(d,tenant,'X',day);return model.proposeWorkforceWeek(frame.input,day);
+ };
+ const prior=[['2026-12-21T18:00:00','2026-12-21T23:00:00']];
+ assert.equal(scenario(2,'14:00','15:00',prior,{min_rest_minutes:900}).suggestions.length,1);
+ assert.equal(scenario(2,'14:00','15:00',prior,{min_rest_minutes:901}).gaps[0].rest,901);
+ assert.equal(scenario(2,'14:00','15:00',prior,{max_week_minutes:360}).suggestions.length,1);
+ assert.equal(scenario(2,'14:00','15:00',prior,{max_week_minutes:359}).gaps[0].weekly,359);
+ assert.equal(scenario(2,'14:00','15:00',prior,{max_week_minutes:1,effective_from:'2026-12-23'}).suggestions.length,1);
+ // Next shift's start determines rest rules, including a later existing shift in another store.
+ assert.equal(scenario(2,'14:00','15:00',[['2026-12-23T06:00:00','2026-12-23T09:00:00']],{min_rest_minutes:901,effective_from:'2026-12-23'}).gaps[0].rest,901);
+ // Sunday night into Monday: clip both the existing shifts and the new proposal to each Taiwan week.
+ const cross=[['2026-12-20T23:40:00','2026-12-21T00:10:00']];
+ assert.equal(scenario(1,'09:00','10:00',cross,{max_week_minutes:70}).suggestions.length,1);
+ assert.equal(scenario(1,'09:00','10:00',cross,{max_week_minutes:69}).gaps[0].weekly,69);
+ const next=[['2026-12-28T09:00:00','2026-12-28T09:30:00']];
+ assert.equal(scenario(0,'23:30','00:30',next,{max_week_minutes:60}).suggestions.length,1);
+ assert.equal(scenario(0,'23:30','00:30',next,{max_week_minutes:59}).gaps[0].weekly,59);
+ assert.equal(scenario(0,'23:30','00:30',next,{max_week_minutes:59,effective_from:'2026-12-28'}).gaps[0].weekly,59);
+ for(const prior of [[['2026-12-21T14:00:00','2026-12-21T20:00:00','cancelled']],[['2026-12-21T14:00:00','2026-12-21T20:00:00','published','elsewhere']]]){
+  assert.equal(scenario(2,'14:00','15:00',prior,{min_rest_minutes:1440,max_week_minutes:60}).suggestions.length,1);
+ }
+ // A full review batch is not proof of a shortage. Stop after the first
+ // verified overflow and never store or submit unchecked names.
+ const staffed=n=>({...data,requests:[],shifts:[],members:Array.from({length:n},(_,i)=>({id:'id'+i,tenant_id:tenant,employee_code:'W'+i,branch_id:'X',status:'active'}))});
+ const batch=(n,needed,shifts=[])=>{const d={...staffed(n),shifts,requirements:[{...data.requirements[0],needed}]};
+  const frame=model.wfTrialAutoInputs(d,tenant,'X',day),res=model.proposeWorkforceWeek(frame.input,day);
+  return {d,res,review:{tenant,branch:'X',date:day,fingerprint:frame.fingerprint}};};
+ for(const [n,need,expected,next,gap] of [[29,30,29,false,1],[30,30,30,false,0],[30,31,30,false,1],[31,30,30,false,0],[31,31,30,true,0]]){
+  const {res}=batch(n,need);assert.equal(res.suggestions.length,expected);assert.equal(Boolean(res.continuation),next);
+  assert.equal(res.gaps.reduce((a,g)=>a+g.missing,0),gap);
+ }
+ const page1=batch(31,32);assert.equal(page1.res.continuation.start,new Date(start).toISOString());
+ assert.equal(model.wfTrialVerifiedAutoDrafts(page1.d,{assignments:page1.res.suggestions,trialReplan:page1.review}).length,30);
+ const wrote=page1.res.suggestions.map((r,i)=>({...r,tenant_id:tenant,id:'draft'+i,status:'draft'}));
+ const page2=batch(31,32,wrote);assert.equal(page2.res.suggestions.length,1);assert.equal(page2.res.continuation,undefined);
+ assert.equal(page2.res.gaps[0].missing,1);assert.ok(!wrote.some(s=>s.member_id===page2.res.suggestions[0].member_id));
+ assert.throws(()=>model.wfTrialVerifiedAutoDrafts(page2.d,{assignments:page1.res.suggestions,trialReplan:page1.review}),/重新預覽/);
+ const support={tenant_id:tenant,branch_id:'X',member_id:'helper',active_from:day,active_until:day};
+ const travelData={...data,branches:data.branches,members:[...data.members,{id:'helper',tenant_id:tenant,employee_code:'00-first',branch_id:'Y',status:'active'}],
+  memberBranches:[support],requirements:[{...data.requirements[0],needed:2}]};
+ const travelPlan=d=>{const frame=model.wfTrialAutoInputs(d,tenant,'X',day);return {frame,rows:model.proposeWorkforceWeek(frame.input,day).suggestions};};
+ const travel=travelPlan(travelData),travelReview={tenant,branch:'X',date:day,fingerprint:travel.frame.fingerprint};
+ assert.deepEqual(travel.rows.map(x=>x.member_id),['w2','helper']); // use home staff first even with a lower-numbered visitor
+ assert.match(travel.rows[1].reason,/跨店支援/);
+ assert.deepEqual(model.wfTrialVerifiedAutoDrafts(travelData,{assignments:travel.rows,trialReplan:travelReview}),travel.rows);
+ for(const g of [{...support,tenant_id:'elsewhere'},{...support,member_id:'different'},{...support,branch_id:'Y'},
+  {...support,active_from:'2026-12-23'},{...support,active_until:'2026-12-21'},{...support,active_from:''},
+  {...support,active_from:'2026-02-30'},{...support,active_until:'2026-99-99'}]){
+  assert.deepEqual(travelPlan({...travelData,memberBranches:[g]}).rows.map(x=>x.member_id),['w2']);
+ }
+ assert.deepEqual(travelPlan({...travelData,memberBranches:[{...support,active_until:null}]}).rows.map(x=>x.member_id),['w2','helper']);
+ assert.deepEqual(travelPlan({...travelData,memberBranches:[support,{...support}]}).rows.map(x=>x.member_id),['w2','helper']);
+ assert.throws(()=>model.wfTrialVerifiedAutoDrafts({...travelData,memberBranches:[]},{assignments:travel.rows,trialReplan:travelReview}),/重新預覽/);
+ for(const blocked of [{availability:[{...off,member_id:'helper',status:'approved'}]},
+  {requests:[...data.requests,{...data.requests[0],member_id:'helper'}]},
+  {shifts:[...data.shifts,{...data.shifts[0],member_id:'helper',branch_id:'Y'}]}]){
+  assert.deepEqual(travelPlan({...travelData,...blocked}).rows.map(x=>x.member_id),['w2']);
+ }
+ const away={...travelData,memberBranches:[support,{...support,branch_id:'Y'}]};
+ assert.equal(travelPlan(away).frame.fingerprint,travel.frame.fingerprint);
+ const source60=model.wfTrialAutoInputs(rule(60),tenant,'X',day),review60={...trialReplan,fingerprint:source60.fingerprint};
+ assert.deepEqual(model.wfTrialVerifiedAutoDrafts(rule(60),{assignments,trialReplan:review60}),assignments);
+ assert.throws(()=>model.wfTrialVerifiedAutoDrafts(rule(59),{assignments,trialReplan:review60}),/重新預覽/);
+ assert.throws(()=>model.wfTrialAutoInputs(rule('60'),tenant,'X',day),/無法核對/);
+
  assert.throws(()=>model.wfTrialVerifiedAutoDrafts(data,{assignments}),/尚未審閱/);
  assert.throws(()=>model.wfTrialVerifiedAutoDrafts(data,{trialReplan,assignments:assignments.map(x=>({...x,member_id:'w1'}))}),/重新預覽/);
  assert.throws(()=>model.wfTrialVerifiedAutoDrafts(data,{trialReplan:{...trialReplan,branch:'Y'},assignments}),/重新預覽/);

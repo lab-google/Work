@@ -1170,8 +1170,8 @@ test('trial organization preserves currently actionable explicit approvals witho
 });
 
 test('trial rest plans use configured half-open Taiwan start, actually selected shifts, and changed advice signatures',()=>{
- const a=source.indexOf('function wfTrialRestPlan('),b=source.indexOf('function wfTrialAdminShiftTransition(',a);
- const plan=new Function('wfValidWeeklyDate','taiDay',source.slice(a,b)+';return wfTrialRestPlan;')(
+ const a=source.indexOf('function wfTrialWindowLoadMs('),b=source.indexOf('function wfTrialAdminShiftTransition(',a);
+ const plan=new Function('wfValidWeeklyDate','taiDay',source.slice(a,b)+';return wfTrialPublishPlan;')(
   day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day),s=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei'}).format(new Date(s)));
  const slot=(id,start,end,status='published',overrides={})=>({id,member_id:'staff',tenant_id:'demo',branch_id:'home',
   starts_at:start+'+08:00',ends_at:end+'+08:00',status,...overrides});
@@ -1190,4 +1190,18 @@ test('trial rest plans use configured half-open Taiwan start, actually selected 
  const changed={...night,ends_at:'2026-12-28T05:15:00+08:00'};
  assert.notEqual(plan({...base,shifts:[changed]},[soon]).stamp,plan(base,[soon]).stamp);
  assert.equal(plan({...base,tenant:{id:'demo',is_demo:false}},[soon]).cautions.length,0);
+ const week=(limit,effective='2026-12-28')=>({...base,scheduleRules:{effective_from:effective,min_rest_minutes:0,max_week_minutes:limit}});
+ // 300 Monday minutes from the previous Sunday; the rest is in the prior week.
+ const w=week(479),only=f=>f.cautions.filter(x=>x.kind==='week');
+ assert.deepEqual(only(plan(w,[soon])).map(x=>[x.week,x.load/60000,x.maximum]),[['2026-12-28',480,479]]);
+ assert.equal(only(plan(week(480),[soon])).length,0);
+ assert.equal(only(plan(week(0),[soon])).length,0);
+ assert.equal(only(plan(week(400,'2026-12-29'),[soon])).length,0);
+ assert.deepEqual(only(plan(w,[soon,edge])).map(x=>x.load/60000),[600]);
+ assert.equal(only(plan({...w,shifts:[...w.shifts,{...night,id:'skip',status:'cancelled'},{...night,id:'other-worker',member_id:'other'}]},[soon]))[0].load/60000,480);
+ assert.notEqual(plan(w,[soon]).stamp,plan(week(480),[soon]).stamp);
+ const sunday=slot('sunday','2027-01-03T23:00:00','2027-01-04T02:00:00','draft');
+ const switched=plan({...week(119,'2027-01-04'),shifts:[]},[sunday]);assert.deepEqual(only(switched).map(x=>[x.week,x.load/60000]),[['2027-01-04',120]]);
+ const boundary=plan({...week(59),shifts:[]},[sunday]);assert.deepEqual(only(boundary).map(x=>[x.week,x.load/60000]),[['2026-12-28',60],['2027-01-04',120]]);
+
 });

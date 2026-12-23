@@ -487,7 +487,7 @@ main{max-width:1470px;margin:auto;padding:41px 42px 100px}
   overflow-wrap:anywhere;white-space:normal}
  #wfScheduleDetails td[data-label]::before {content:attr(data-label);font-size:.8rem;font-weight:600;color:#52636e;min-width:2.4rem}
  #wfScheduleDetails td[data-label]:empty {display:none}
- #wfScheduleDetails [data-wf-trial-rest-warning] {
+ #wfScheduleDetails [data-wf-trial-publish-warning] {
    inline-size:min(20rem,calc(100vw - 88px));box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;
  }
 }
