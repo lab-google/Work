@@ -2,9 +2,6 @@ name: 工作怪獸｜網站部署與真實驗收
 on:
   push:
     branches: [main]
-    paths:
-      - 'workforce-management/**'
-      - '.github/workflows/line-workforce-pages.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,6 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     name: 建置與程式驗證
     runs-on: ubuntu-latest
     steps:
@@ -67,6 +65,49 @@ jobs:
           enablement: true
       - id: deploy
         uses: actions/deploy-pages@v4
+  cloudflare:
+    name: 發布 Cloudflare Pages 並核對正式網域
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+      - name: 解開同一份 GitHub Pages 建置產物
+        run: |
+          mkdir site
+          tar -xf artifact.tar -C site
+          test "$(cat site/build.txt)" = "$GITHUB_SHA"
+          npm install --no-save --no-package-lock wrangler@4.177.0
+      - name: Wrangler 發布至 monsterport-work 的正式分支
+        env:
+          CLOUDFLARE_ACCOUNT_ID: '2374fd4a241005b20563b35af3bdc320'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::請在 Work 的 Actions Secrets 設定 CLOUDFLARE_API_TOKEN (Cloudflare Pages Edit)"
+            exit 1
+          fi
+          ./node_modules/.bin/wrangler pages deploy site --project-name=monsterport-work \
+            --branch=release --commit-hash="$GITHUB_SHA" --commit-message="Work main $GITHUB_SHA"
+      - name: 驗證 work.monsterport.com
+        run: |
+          for i in $(seq 1 30); do
+            if [ "$(curl -fsS --max-time 10 "https://work.monsterport.com/build.txt?v=$GITHUB_SHA-$i")" = "$GITHUB_SHA" ]; then
+              for entry in index.html admin/index.html employee/index.html mini/index.html; do
+                curl -fsSL --max-time 15 "https://work.monsterport.com/${entry%index.html}?v=$GITHUB_SHA" | cmp - "site/$entry"
+              done
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
   verify:
     name: 新網址與固定測試帳號驗收
     needs: deploy

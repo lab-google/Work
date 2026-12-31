@@ -3,7 +3,7 @@
 - GitHub Pages：https://lab-google.github.io/Work/
 - 試用版：https://lab-google.github.io/Work/?view=trial
 - MINI App 網頁：https://lab-google.github.io/Work/mini/
-- main：開發與 GitHub Pages。MonsterPort 暫不發布。
+- main 每次推送後，GitHub Actions 共用同一份 Pages 產物，平行發布 GitHub Pages 與 https://work.monsterport.com/ 。Wrangler 使用 Work 的 Actions secret `CLOUDFLARE_API_TOKEN`（Cloudflare Pages Edit），指定 `monsterport-work` 的正式分支 `release`。兩站的 `build.txt` 應等於 main 的 commit SHA。
 - 既有 Supabase 資料庫、Auth、LINE OA 後端保留，不重新建置。
 - [專案說明](workforce-management/README.md)
 

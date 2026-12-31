@@ -308,10 +308,19 @@ try{
    // Middle manager may review assigned subordinate requests, not their own or another tree.
    await clickNav(page,'approvals');const queue=page.locator('#appContent');
    assert.ok((await queue.innerText()).includes('陳小美'));assert.ok(!(await queue.innerText()).includes('李小宇'));assert.ok(!(await queue.innerText()).includes('員工試用驗收'));
-   await snap(page,'trial-middle-review');page.once('dialog',d=>d.accept());
-   await queue.getByRole('row').filter({hasText:'陳小美'}).getByRole('button',{name:'核准',exact:true}).click();await queue.getByRole('row').filter({hasText:'陳小美'}).getByText('已核准',{exact:true}).waitFor();
+   await snap(page,'trial-middle-review');
+   async function approveTrialLeave(row){
+    await row.getByRole('button',{name:'核准',exact:true}).click();
+    const form=page.locator('#wfTrialLeaveApprovalForm');
+    await form.waitFor();
+    const ack=form.locator('[name="acknowledged"]');
+    if(await ack.count())await ack.check();
+    await form.getByRole('button',{name:'確認核准請假',exact:true}).click();
+    await row.getByText('已核准',{exact:true}).waitFor();
+   }
+   await approveTrialLeave(queue.getByRole('row').filter({hasText:'陳小美'}));
    await clickNav(page,'overview');await page.locator('#wfTrialRole').selectOption('W006');
-   await clickNav(page,'approvals');const upperRow=queue.getByRole('row').filter({hasText:'員工試用驗收'});await upperRow.waitFor();await snap(page,'trial-superior-review');page.once('dialog',d=>d.accept());await upperRow.getByRole('button',{name:'核准',exact:true}).click();await upperRow.getByText('已核准',{exact:true}).waitFor();
+   await clickNav(page,'approvals');const upperRow=queue.getByRole('row').filter({hasText:'員工試用驗收'});await upperRow.waitFor();await snap(page,'trial-superior-review');await approveTrialLeave(upperRow);
    await clickNav(page,'overview');await page.locator('#wfTrialRole').selectOption('W002');await clickNav(page,'requests');await queue.getByRole('row').filter({hasText:'員工試用驗收'}).getByText('已核准',{exact:true}).waitFor();await snap(page,'trial-middle-approved');
    await clickNav(page,'inbox');await page.getByText('本週班表已發布',{exact:true}).waitFor();await page.locator('[data-action="readNotice"]').first().click();await page.getByText('已讀',{exact:true}).waitFor();
    await page.reload();await page.waitForFunction(()=>document.querySelector('#connectionLabel')?.textContent==='資料已同步');await clickNav(page,'requests');await page.getByText('員工試用驗收',{exact:true}).waitFor();
