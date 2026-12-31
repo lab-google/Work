@@ -725,3 +725,56 @@ main:has(.wf-manage-panel) .page-head{display:none}
 .wm-help details{border-bottom:1px solid var(--wm-line);padding:16px 0}
 .wm-help summary{font-weight:650;cursor:pointer;line-height:1.6}
 .wm-help details p{max-width:52em;line-height:1.85;margin:10px 0 0}
+
+/* Work Monster public and workspace visual system. */
+:root {
+ --wm-ink:#222730;
+ --wm-purple:#514077;
+ --wm-dark:#3f305e;
+ --wm-lilac:#eee8f5;
+ --wm-paper:#f7f5ef;
+ --wm-line:#ddd9ce;
+ --wm-muted:#5e5b61;
+}
+.wm-public{background:var(--wm-paper)}
+.wm-header{position:relative;background:var(--wm-paper);backdrop-filter:none}
+.wm-header-inner,.wm-home-main{max-width:1340px}
+.wm-hero{padding:clamp(32px,7vw,102px) 0;gap:clamp(24px,4vw,64px);border-bottom:1px solid var(--wm-line)}
+.wm-hero h1{font-size:clamp(34px,4.55vw,67px);font-weight:850;line-height:1.2;letter-spacing:-.05em}
+.wm-hero h1 span{color:var(--wm-purple)}
+.wm-lead{max-width:28em}
+.wm-button,.wm-header-actions .wm-button{border-radius:4px}
+.wm-workshot{margin:0;min-width:0;border:1px solid #333746;background:#242936;color:white;padding:12px 12px 0;box-shadow:10px 10px 0 #ded7e9}
+.wm-workshot img{display:block;width:100%;height:auto;aspect-ratio:8/5;object-fit:cover;object-position:top;background:#f3f2f0}
+.wm-workshot figcaption{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 4px;font-size:13px}
+.wm-workshot a{color:#e9dcff}
+.wm-feature-grid{gap:0;background:transparent;border-top:1px solid var(--wm-line);border-left:1px solid var(--wm-line)}
+.wm-feature,.wm-feature:nth-child(n){min-height:145px;background:transparent;border:0;border-right:1px solid var(--wm-line);border-bottom:1px solid var(--wm-line);border-radius:0;box-shadow:none}
+.wm-feature-icon{background:transparent;color:var(--wm-purple);padding:0}
+.wm-role-grid article,.wm-role-grid article:nth-child(2){border-radius:0;background:#ece8df}
+.wm-home-cta{border-radius:0;background:#e8e0f1}
+.wm-film{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:32px;align-items:start}
+.wm-film h2{margin-top:0;font-size:clamp(24px,3vw,38px)}
+.wm-film p{max-width:22em;color:var(--wm-muted)}
+.wm-film video{width:100%;display:block;background:#242936;aspect-ratio:16/9}
+.sidebar{background:#252937;color:#e6e1ec;border-color:#343846}
+.sidebar .brand{border-color:#454657}
+.sidebar .brand b,.sidebar .wm-workspace-wordmark b{color:#fff}
+.sidebar .brand small,.sidebar .wm-brand-tag,.sidebar .sidebar-foot,.sidebar .sidebar-foot small,.sidebar .nav-caption,.sidebar summary{color:#c6bfd1}
+.sidebar nav button,.sidebar nav button span:first-child{color:#eeeaf3}
+.sidebar nav button:hover{background:#383747;color:#fff}
+.sidebar nav button.active{background:#e9ddf7;color:#302443}
+.sidebar nav button.active span:first-child{color:#514077}
+.sidebar .sidebar-foot{border-color:#454657}
+.workspace,.shell{background:#f2f0eb}
+.workspace .topbar{background:#f8f6f0}
+.workspace .page-head h1{letter-spacing:-.035em}
+.panel,.stat,.org-surface,.org-metric{border-radius:5px}
+.cards .stat{border-top:2px solid #706284}
+.workspace .data-table th{background:#eeece7;color:#4e4b55}
+.btn.primary{background:#514077;border-color:#514077}
+@media(max-width:760px){
+ .wm-film,.wm-hero{grid-template-columns:1fr}
+ .wm-workshot{margin-right:8px}
+ .wm-header-nav{gap:15px}
+}

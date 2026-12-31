@@ -1,4 +1,4 @@
-// Static Cloudflare Pages build for Work. Runs only from GitHub release branch.
+// Build one static artifact for GitHub Pages and Cloudflare Pages.
 // No Workers, credentials, or other products' folders are involved.
 import {copyFile, mkdir, rm, readFile, writeFile} from "node:fs/promises";
 import path from "node:path";
@@ -9,7 +9,7 @@ const out=path.join(root,"dist");
 await rm(out,{recursive:true,force:true});
 for(const sub of ['admin','mini','employee'])await mkdir(path.join(out,sub),{recursive:true});
 const common=["app.js","swap-sync.js","prd-modules.mjs","prd-ui.mjs","style.css","brand.svg","address-lookup.mjs","address-engine.mjs"];
-for(const file of ["index.html","style.css","brand.svg"])await copyFile(path.join(root,file),path.join(out,file));
+for(const file of ["index.html","style.css","brand.svg","work-demo.jpg","work-demo.mp4"])await copyFile(path.join(root,file),path.join(out,file));
 for(const file of common)await copyFile(path.join(root,file),path.join(out,"admin",file));
 await copyFile(path.join(root,"admin","index.html"),path.join(out,"admin","index.html"));
 for(const file of common)await copyFile(path.join(root,file),path.join(out,"mini",file));

@@ -357,7 +357,9 @@ try{
    await actor('W011');await clickNav(page,'requests');const consent=page.locator('[data-extra="swapConsent"][data-id="'+request.id+'"]');await consent.waitFor();await snap(page,'trial-swap-consent');
    page.once('dialog',d=>d.accept());await consent.click();await ready();
    await actor('W002');await clickNav(page,'approvals');const approve=row.locator('[data-action="approve"]');await approve.waitFor();await snap(page,'trial-swap-review');
-   page.once('dialog',d=>d.accept());await approve.click();await row.getByText('已核准',{exact:true}).waitFor();await ready();
+   page.once('dialog',d=>d.accept());await approve.click();
+   await page.locator('[data-wf-trial-review-view="processed"]').click();
+   await row.getByText('已核准',{exact:true}).waitFor();await ready();
    const result=await data();assert.equal(result.requests.find(r=>r.id===request.id).status,'approved');assert.equal(result.shifts.find(s=>s.id===source.id).member_id,targetMember.id);assert.equal(result.shifts.find(s=>s.id===target.id).member_id,sourceMember.id);await snap(page,'trial-swap-approved');
    assert.deepEqual(backend,[],'所有公開試用換班操作不得存取後端');assert.deepEqual(errors,[]);
   }finally{await ctx.close();}

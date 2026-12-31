@@ -1955,3 +1955,35 @@ test('trial grants cover New Year requests without replacing existing hours',()=
  assert.equal(data.entitlements[0].hours,0);
  assert.equal(data.entitlements.length,6);
 });
+
+test('returning trial rolls dates forward without changing the original application or adding duplicates',()=>{
+ const refresh=vm.runInNewContext(src.slice(src.indexOf('function wfTrialRefreshExamples('),src.indexOf('function wfTrialRead('))+';wfTrialRefreshExamples',{
+  DEMO_ID:'demo',crypto,dayAdd:(day,n)=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10)
+ });
+ const oldRequest={id:'edited',status:'approved',member_id:'m',kind:'leave',starts_at:'2026-11-01T01:00:00.000Z'};
+ const data={members:[{id:'m',status:'active',employee_code:'W003',branch_id:'b',reports_to:'manager'}],
+  branches:[{id:'b'}],requests:[oldRequest],availability:[],shifts:[],punches:[],trialExamplesThrough:'2026-11-09'};
+ const now=Date.parse('2026-12-31T12:00:00+08:00');
+ assert.equal(refresh(data,'2026-12-31',now),true);
+ assert.ok(data.shifts.some(s=>s.starts_at.startsWith('2027-01-01')));
+ assert.ok(data.punches.some(p=>p.punched_at.startsWith('2026-12-30')));
+ assert.ok(data.requests.some(r=>r.status==='pending'&&r.starts_at.startsWith('2027-01-02')));
+ assert.equal(data.requests[0],oldRequest);
+ assert.equal(refresh(data,'2026-12-31',now),false);
+ assert.equal(data.requests.length,2);
+});
+
+test('workspace loads old pending requests past both the history cap and the first page',async()=>{
+ const loadWorkspace=vm.runInNewContext(src.slice(src.indexOf('async function wfLoadWorkspaceRequests('),src.indexOf('async function reload('))+';wfLoadWorkspaceRequests');
+ const make=(id,created_at='2026-12-31')=>({id,created_at});
+ const pending=Array.from({length:250},(_,i)=>make(String(i+101)));
+ const old=make('950','2025-01-01');
+ const rows=await loadWorkspace('tenant_id=eq.example',()=>{},async(table,q)=>{
+  assert.equal(table,'wm_requests');
+  if(q.includes('limit=300'))return [make('101'),make('999')];
+  if(q.includes('id=gt.350'))return [old];
+  return pending;
+ });
+ assert.equal(rows.length,252);
+ assert.equal(rows.at(-1),old);
+});

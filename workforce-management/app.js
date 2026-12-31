@@ -217,14 +217,7 @@ function wfTrialSeed(){
  const leavePolicies=[['annual','特別休假',true],['personal','事假',true],['sick','病假',true],['other','其他假',false]].map(([leave_kind,label,balance_required])=>row({leave_kind,label,balance_required,effective_from,yearly_basis:'calendar',carryover_hours:0,approval_levels:1,requires_document:false,is_active:true}));
  const entitlements=members.flatMap(m=>leavePolicies.filter(p=>p.balance_required).map(p=>row({member_id:m.id,leave_kind:p.leave_kind,year:Number(today().slice(0,4)),hours:p.leave_kind==='annual'?80:p.leave_kind==='personal'?112:240})));
  const shifts=[],punches=[],requirements=[],requests=[];
- const sampleDay=dayAdd(today(),2);
- for(const [code,kind,leave_kind,start,end,reason] of [['W003','leave','personal','09:00','12:00','家庭事務'],['W011','overtime',null,'18:00','20:00','月度資料整理'],['W002','leave','annual','13:00','18:00','個人行程'],['W005','leave','personal','09:00','12:00','私人事務']]){const m=byCode(code);requests.push(row({member_id:m.id,reviewer_member_id:m.reports_to,kind,leave_kind,starts_at:stamp(sampleDay,start),ends_at:stamp(sampleDay,end),reason,status:'pending',created_at:new Date().toISOString()}));}
  for(const b of branches)for(let weekday=1;weekday<=5;weekday++)requirements.push(row({branch_id:b.id,weekday,starts_local:'09:00',ends_local:'18:00',needed:b===branches[0]?2:1}));
- for(let i=-35;i<=6;i++){const day=dayAdd(today(),i);if([0,6].includes(new Date(day+'T12:00:00Z').getUTCDay()))continue;
-  for(const m of members.slice(1)){shifts.push(row({member_id:m.id,branch_id:m.branch_id,starts_at:stamp(day,'09:00'),ends_at:stamp(day,'18:00'),status:'published',notes:'',updated_at:stamp(day,'08:00')}));
-   if(i<0)for(const [kind,time] of [['IN','09:00'],['BREAK_START','12:00'],['BREAK_END','13:00'],['OUT','18:00']])punches.push(row({member_id:m.id,kind,punched_at:stamp(day,time),source:'admin_demo'}));
-  }
- }
  return {tenant:{id:tenant_id,name:'工作怪獸示範企業',is_demo:true},branches,departments,members,leavePolicies,entitlements,shifts,punches,requirements,requests,
   templates:[['早班','09:00','18:00'],['中班','12:00','21:00'],['晚班','15:00','23:00']].map(([name,starts_local,ends_local])=>row({name,starts_local,ends_local,break_minutes:60})),
   scheduleRules:{effective_from,min_rest_minutes:660,max_shift_minutes:540,max_week_minutes:2400},attendanceRules:{grace_minutes:5,anomaly_sla_hours:48,quiet_from:'22:00',quiet_until:'08:00',org_level_names:['處','部','組'],org_schedule_level:0,org_schedule_scope:0},availabilityPolicy:{cutoff_hours:24},memberBranches:[row({member_id:members[2].id,branch_id:branches[1].id,active_from:effective_from,active_until:null})],availability:[],closures:[],adjustments:[],attendanceCases:[],notifications:[],corrections:[],requestDocs:[],leaveBalances:{},requestStages:[],leaveCancellations:[],leaveAmendments:[],server_at:new Date().toISOString()};
@@ -271,11 +264,58 @@ function wfTrialEnsureYears(data,on=today()){
  data.entitlements=grants;
  return changed;
 }
+// Extend a local fictional workspace without changing dates or restoring deleted examples.
+function wfTrialRefreshExamples(data,on=today(),now=Date.now()){
+ const through=dayAdd(on,6);
+ if(data.trialExamplesThrough>=through)return false;
+ const from=dayAdd(on,-35);
+ const sampleMembers=data.members.filter(m=>m.status==='active'&&/^W0(0[2-9]|1[0-2])$/.test(m.employee_code));
+ const row=fields=>({id:crypto.randomUUID(),tenant_id:DEMO_ID,...fields});
+ const stamp=(day,time)=>new Date(day+'T'+time+':00+08:00').toISOString();
+ const dateOf=value=>dayAdd(value.slice(0,10),Number(value.slice(11,13))>=16?1:0);
+ // Old workspaces previously seeded six days ahead. Treat those dates as already handled.
+ const previous=data.trialExamplesThrough||(data.shifts.length?dayAdd(dateOf(data.server_at||data.shifts[0].updated_at||data.shifts[0].starts_at),6):'');
+ const occupied=new Set(data.shifts.map(s=>s.member_id+'|'+dateOf(s.starts_at)));
+ for(let day=previous>=from?dayAdd(previous,1):from;day<=through;day=dayAdd(day,1)){
+  if([0,6].includes(new Date(day+'T12:00:00Z').getUTCDay()))continue;
+  for(const member of sampleMembers){
+   if(!data.branches.some(b=>b.id===member.branch_id)||occupied.has(member.id+'|'+day))continue;
+   data.shifts.push(row({member_id:member.id,branch_id:member.branch_id,starts_at:stamp(day,'09:00'),ends_at:stamp(day,'18:00'),status:'published',notes:'',updated_at:stamp(day,'08:00'),trial_example:true}));
+  }
+ }
+ const recorded=new Set(data.punches.map(p=>p.member_id+'|'+new Date(p.punched_at).toISOString()));
+ const manual=new Set(data.punches.filter(p=>p.source!=='admin_demo').map(p=>p.member_id+'|'+dateOf(p.punched_at)));
+ const anomalyShifts=new Set((data.attendanceCases||[]).map(c=>c.shift_id));
+ for(const shift of data.shifts){
+  const day=dateOf(shift.starts_at);
+  if(!shift.trial_example||shift.status!=='published'||day<from||day>=on||manual.has(shift.member_id+'|'+day)||anomalyShifts.has(shift.id))continue;
+  if(shift.starts_at!==stamp(day,'09:00')||shift.ends_at!==stamp(day,'18:00'))continue;
+  for(const [kind,time] of [['IN','09:00'],['BREAK_START','12:00'],['BREAK_END','13:00'],['OUT','18:00']]){
+   const at=stamp(day,time),key=shift.member_id+'|'+at;
+   if(recorded.has(key)||Date.parse(at)>now)continue;
+   data.punches.push(row({member_id:shift.member_id,kind,punched_at:at,source:'admin_demo'}));
+   recorded.add(key);
+  }
+ }
+ const examples=[['W003','leave','personal','09:00','12:00','家庭事務'],['W011','overtime',null,'18:00','20:00','月度資料整理'],['W002','leave','annual','13:00','18:00','個人行程'],['W005','leave','personal','09:00','12:00','私人事務']];
+ const sampleDay=dayAdd(on,2);
+ for(const [code,kind,leave_kind,start,end,reason] of examples){
+  const member=sampleMembers.find(m=>m.employee_code===code);
+  if(!member?.reports_to||data.requests.some(r=>r.member_id===member.id&&r.kind===kind&&r.starts_at>=stamp(dayAdd(on,-6),'00:00')))continue;
+  data.requests.push(row({member_id:member.id,reviewer_member_id:member.reports_to,kind,leave_kind,starts_at:stamp(sampleDay,start),ends_at:stamp(sampleDay,end),reason,status:'pending',created_at:new Date(now).toISOString()}));
+ }
+ if(!(data.availability||[]).some(a=>a.ends_at>=stamp(on,'00:00'))){
+  const member=sampleMembers.find(m=>m.employee_code==='W011');
+  if(member)(data.availability||=[]).push(row({member_id:member.id,starts_at:stamp(sampleDay,'19:00'),ends_at:stamp(sampleDay,'21:00'),available:true,status:'approved',note:'可支援晚班',created_at:new Date(now).toISOString()}));
+ }
+ data.trialExamplesThrough=through;
+ return true;
+}
 function wfTrialRead(){
  // Same-browser enterprise and employee trials read the same saved workspace.
- try{const saved=JSON.parse(localStorage.getItem(wfTrialKey)||'null');if(saved?.tenant?.id===DEMO_ID&&saved.members?.length&&saved.branches?.length){wfTrialMemory=saved;const added=wfTrialEnsureYears(saved);if(wfTrialUpgradeAddresses(saved)||added)wfTrialPersist(saved);wfOrgTrialCapture(saved);wfOrgTrialApplyDue(saved);return structuredClone(wfTrialSeedAnomalies(saved));}}catch{}
- if(wfTrialMemory){const added=wfTrialEnsureYears(wfTrialMemory);if(wfTrialUpgradeAddresses(wfTrialMemory)||added)wfTrialPersist(wfTrialMemory);wfOrgTrialApplyDue(wfTrialMemory);return structuredClone(wfTrialMemory);}
- const seed=wfTrialSeed();wfTrialUpgradeAddresses(seed);wfTrialEnsureYears(seed);wfTrialPersist(wfTrialSeedAnomalies(seed));return structuredClone(wfTrialMemory);
+ try{const saved=JSON.parse(localStorage.getItem(wfTrialKey)||'null');if(saved?.tenant?.id===DEMO_ID&&saved.members?.length&&saved.branches?.length){wfTrialMemory=saved;const extended=wfTrialRefreshExamples(saved),added=wfTrialEnsureYears(saved);if(wfTrialUpgradeAddresses(saved)||added||extended)wfTrialPersist(saved);wfOrgTrialCapture(saved);wfOrgTrialApplyDue(saved);return structuredClone(wfTrialSeedAnomalies(saved));}}catch{}
+ if(wfTrialMemory){const extended=wfTrialRefreshExamples(wfTrialMemory),added=wfTrialEnsureYears(wfTrialMemory);if(wfTrialUpgradeAddresses(wfTrialMemory)||added||extended)wfTrialPersist(wfTrialMemory);wfOrgTrialApplyDue(wfTrialMemory);return structuredClone(wfTrialMemory);}
+ const seed=wfTrialSeed();wfTrialUpgradeAddresses(seed);wfTrialRefreshExamples(seed);wfTrialEnsureYears(seed);wfTrialPersist(wfTrialSeedAnomalies(seed));return structuredClone(wfTrialMemory);
 }
 function wfTrialLeavePolicies(data,on){
  const latest=new Map();
@@ -1072,6 +1112,25 @@ async function demo(action='snapshot',data={}){
  wfTrialBalances(d);wfTrialPersist(d);return result;
 }
 async function query(table,params=''){return call('/rest/v1/'+table+'?'+params,'GET',null,app.token);}
+// Recent history has a display limit. Pending requests must stay actionable at any age.
+async function wfLoadWorkspaceRequests(tenantFilter,check,read=query){
+ const [recent,first]=await Promise.all([
+  read('wm_requests','select=*&'+tenantFilter+'&order=created_at.desc,id.desc&limit=300'),
+  read('wm_requests','select=*&'+tenantFilter+'&status=eq.pending&order=id.asc&limit=250')
+ ]);
+ check();
+ const pending=new Map();
+ let page=first;
+ while(page.length){
+  for(const row of page)pending.set(row.id,row);
+  if(page.length<250)break;
+  const last=page.at(-1).id;
+  page=await read('wm_requests','select=*&'+tenantFilter+'&status=eq.pending&order=id.asc&limit=250&id=gt.'+encodeURIComponent(last));
+  check();
+ }
+ for(const row of recent)if(!pending.has(row.id))pending.set(row.id,row);
+ return [...pending.values()].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||b.id.localeCompare(a.id));
+}
 async function reload(silent=false){
  if(app.busy){app.reloadQueued=true;$('connectionLabel').textContent='資料更新中';return;}
  if(app.tab==='reports')wfPrepareAttendanceDetailReload();
@@ -1095,7 +1154,7 @@ async function reload(silent=false){
     const [branches,members,shifts,punches,requests,entitlements,availability,departments,templates,requirements,notifications,corrections,leavePolicies,attendanceRuleRows,requestDocs,scheduleRuleRows,memberBranches,leaveCancellations,availabilityPolicy,leaveAmendments]=await Promise.all([
      query('wm_branches','select=*&'+p+'&order=name'),query('wm_members','select=id,tenant_id,branch_id,user_id,display_name,employee_code,role,employment_type,status,created_at,department_id,reports_to,job_title,hired_on,left_on,skills,org_managed_unit_ids,org_review_enabled,org_secondary_unit_ids,org_review_kinds,org_schedule_write_enabled&'+p+'&order=employee_code'),
      query('wm_shifts','select=*&'+p+'&order=starts_at.desc&limit=600'),query('wm_punches','select=*&'+p+'&order=punched_at.desc&limit=600'),
-     query('wm_requests','select=*&'+p+'&order=created_at.desc&limit=300'),query('wm_leave_entitlements','select=*&'+p),
+     wfLoadWorkspaceRequests(p,()=>{if(obsolete())throw Error('登入或企業已變更');}),query('wm_leave_entitlements','select=*&'+p),
      query('wm_availability','select=*&'+p+'&order=starts_at.desc,id.desc&limit=200'),
      query('wm_departments','select=*&'+p),query('wm_shift_templates','select=*&'+p),query('wm_staffing_requirements','select=*&'+p),
      query('wm_notifications','select=*&'+p+'&order=created_at.desc&limit=200'),
