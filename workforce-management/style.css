@@ -721,3 +721,7 @@ main:has(.wf-manage-panel) .page-head{display:none}
 #wfCompPanelHost input:not([type=checkbox]),#wfCompPanelHost select{max-width:100%;min-width:0}
 #wfCompPanelHost input[type=checkbox]{justify-self:start}
 #wfCompPanelHost button{margin:.25rem .45rem .25rem 0}
+
+.wm-help details{border-bottom:1px solid var(--wm-line);padding:16px 0}
+.wm-help summary{font-weight:650;cursor:pointer;line-height:1.6}
+.wm-help details p{max-width:52em;line-height:1.85;margin:10px 0 0}

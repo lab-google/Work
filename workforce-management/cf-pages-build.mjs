@@ -26,3 +26,12 @@ const miniPage=await readFile(path.join(out,"mini","index.html"),"utf8");
 if(!miniPage.includes("./mini.css"))throw Error("Work MINI assets missing");
 await writeFile(path.join(out,"_headers"),"/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n","utf8");
 console.log("Built public site, /admin/ and /mini/ independently");
+
+// Both deployments share one artifact. Only the public custom domain is canonical.
+const site = 'https://work.monsterport.com/';
+if (!page.includes('rel="canonical" href="'+site+'"') || page.includes('noindex')) throw Error('Check homepage SEO');
+const logo = (await readFile(path.join(root,'brand.svg'),'utf8')).match(/data:image\/png;base64,([\w+/=]+)/);
+if (!logo) throw Error('Missing embedded brand PNG');
+await writeFile(path.join(out,'brand.png'),Buffer.from(logo[1],'base64'));
+await writeFile(path.join(out,'robots.txt'),'User-agent: *\nAllow: /\nSitemap: '+site+'sitemap.xml\n');
+await writeFile(path.join(out,'sitemap.xml'),'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+site+'</loc></url></urlset>\n');
