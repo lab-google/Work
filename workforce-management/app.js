@@ -7190,6 +7190,13 @@ async function initializeWFMini(){
   wfMiniStartupStatus('startupStage','sdk');
   const liff=await loadLineSdk();
   if(!liff)throw Error('LINE SDK 載入失敗');
+  // External browsers only show the entry banner. Initializing LIFF here can
+  // redirect a deep link to the channel's configured endpoint.
+  if(!liff.isInClient()){
+   wfMiniStartupStatus('startupStage','complete');
+   render();
+   return liff;
+  }
   wfMiniStartupStatus('startupStage','init');
   await liff.init({liffId:selected.liffId,withLoginOnExternalBrowser:false});
   wfMiniClientReady=liff.isInClient()&&liff.isLoggedIn();

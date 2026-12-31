@@ -17,10 +17,10 @@ const environments={
 };
 const labels={developing:'開發測試',review:'送審測試',published:'正式發布'};
 
-function makeInit(environment,overrides=null){
+function makeInit(environment,overrides=null,inClient=true){
  const initCalls=[];
  const lineEndpoint=async()=>({miniEnvironments:overrides||environments});
- const loadLineSdk=async()=>({init:async options=>{initCalls.push(options);},isLoggedIn:()=>true,isInClient:()=>true});
+ const loadLineSdk=async()=>({init:async options=>{initCalls.push(options);},isLoggedIn:()=>true,isInClient:()=>inClient});
  const make=new Function('wfMiniMode','wfMiniEnvironment','wfMiniEnvironmentNames',
   'lineEndpoint','loadLineSdk','$','wfMiniOpenRequestedTab',
   'let wfMiniClientReady=false;const wfEmployeeMode=false;function render(){}function initializeOrgInvite(){}'+initFragment+';return initializeWFMini;');
@@ -34,6 +34,14 @@ test('Mocked LINE SDK receives correct distinct LIFF ID for each environment',as
   assert.deepEqual(initCalls,[{liffId:environments[environment].liffId,withLoginOnExternalBrowser:false}]);
   await initialize();
   assert.equal(initCalls.length,1,'LIFF must only initialize once per load');
+ }
+});
+
+test('External browsers do not initialize LIFF or leave the published deep link',async()=>{
+ for(const environment of Object.keys(environments)){
+  const {initialize,initCalls}=makeInit(environment,null,false);
+  assert.ok(await initialize());
+  assert.deepEqual(initCalls,[]);
  }
 });
 
@@ -127,7 +135,7 @@ test('external SDK completion shows a distinct visible LINE-opening hint, not re
  assert.equal(a.clears(),1);
 });
 test('SDK rejection reports init stage without exposing details or granting access',async()=>{
- const a=fixture({sdkLoader:async()=>mkSdk(async()=>{throw Error('private-detail');})});await a.start();
+ const a=fixture({sdkLoader:async()=>mkSdk(async()=>{throw Error('private-detail');},true)});await a.start();
  assert.deepEqual(a.state(),['error','init']);
  assert.match(a.elements.wfMiniText.textContent,/目前無法開啟/);
  assert.doesNotMatch(a.elements.wfMiniText.textContent,/private-detail/);
@@ -137,7 +145,7 @@ test('SDK rejection reports init stage without exposing details or granting acce
 for(const [stage,params] of [
  ['config',{config:pending}],
  ['sdk',{sdkLoader:pending}],
- ['init',{sdkLoader:async()=>mkSdk(pending)}],
+ ['init',{sdkLoader:async()=>mkSdk(pending,true)}],
 ]){
  test('unresolved '+stage+' exits permanent loading and does not unlock',async()=>{
   const a=fixture(params);void a.start();await drain();
@@ -150,7 +158,7 @@ for(const [stage,params] of [
  });
 }
 test('late outside-browser completion stays restricted',async()=>{
- let complete;const a=fixture({sdkLoader:async()=>mkSdk(()=>new Promise(r=>{complete=r;}),false,true)});
+ let complete;const a=fixture({sdkLoader:()=>new Promise(r=>{complete=()=>r(mkSdk());})});
  const done=a.start();await drain();a.timeout();complete();await done;
  assert.deepEqual(a.state(),['external','complete']);
  assert.deepEqual(a.calls,[false,false]);
