@@ -1943,3 +1943,15 @@ test('trial weekly hours preserve valid same-day sessions, keep incompleteness a
  assert.ok(!pair(fixtures,day,day,new Map()).length);
  assert.match(src,/weekly&&mode==='demo'\?wfTrialWeeklyPairedRows/);
 });
+
+test('trial grants cover New Year requests without replacing existing hours',()=>{
+ const ensure=vm.runInNewContext(src.slice(src.indexOf('function wfTrialEnsureYears('),src.indexOf('function wfTrialRead('))+';wfTrialEnsureYears',{
+  DEMO_ID:'demo',crypto,dayAdd:(day,n)=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10)
+ });
+ const data={members:[{id:'m',employee_code:'W003'}],entitlements:[{member_id:'m',year:2026,leave_kind:'personal',hours:0}]};
+ assert.equal(ensure(data,'2026-12-31'),true);
+ assert.equal(data.entitlements.find(g=>g.year===2027&&g.leave_kind==='personal').hours,112);
+ assert.equal(ensure(data,'2026-12-31'),false);
+ assert.equal(data.entitlements[0].hours,0);
+ assert.equal(data.entitlements.length,6);
+});

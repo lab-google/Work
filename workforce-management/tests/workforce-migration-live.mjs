@@ -316,6 +316,7 @@ try{
     const ack=form.locator('[name="acknowledged"]');
     if(await ack.count())await ack.check();
     await form.getByRole('button',{name:'確認核准請假',exact:true}).click();
+    await queue.getByRole("button",{name:"查看這筆處理紀錄",exact:true}).click();
     await row.getByText('已核准',{exact:true}).waitFor();
    }
    await approveTrialLeave(queue.getByRole('row').filter({hasText:'陳小美'}));

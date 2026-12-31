@@ -254,11 +254,28 @@ function wfTrialSeedAnomalies(data){
  seeded.add(me.employee_code);changed=true;}
  if(changed){data.anomalyTrialSeededMembers=[...seeded];wfTrialPersist(data);}return data;
 }
+// Keep seeded calendar allowances available through the upcoming trial schedule.
+// Never replace a manually adjusted grant, including an explicit zero.
+function wfTrialEnsureYears(data,on=today()){
+ const grants=data.entitlements||[],defaults={annual:80,personal:112,sick:240};
+ const years=new Set([Number(on.slice(0,4)),Number(dayAdd(on,7).slice(0,4))]);
+ let changed=false;
+ for(const member of data.members){
+  if(!/^W0(0[1-9]|1[0-2])$/.test(member.employee_code))continue;
+  for(const year of years)for(const [leave_kind,hours] of Object.entries(defaults)){
+   if(grants.some(g=>g.member_id===member.id&&g.year===year&&g.leave_kind===leave_kind))continue;
+   grants.push({id:crypto.randomUUID(),tenant_id:DEMO_ID,member_id:member.id,year,leave_kind,hours});
+   changed=true;
+  }
+ }
+ data.entitlements=grants;
+ return changed;
+}
 function wfTrialRead(){
  // Same-browser enterprise and employee trials read the same saved workspace.
- try{const saved=JSON.parse(localStorage.getItem(wfTrialKey)||'null');if(saved?.tenant?.id===DEMO_ID&&saved.members?.length&&saved.branches?.length){wfTrialMemory=saved;if(wfTrialUpgradeAddresses(saved))wfTrialPersist(saved);wfOrgTrialCapture(saved);wfOrgTrialApplyDue(saved);return structuredClone(wfTrialSeedAnomalies(saved));}}catch{}
- if(wfTrialMemory){if(wfTrialUpgradeAddresses(wfTrialMemory))wfTrialPersist(wfTrialMemory);wfOrgTrialApplyDue(wfTrialMemory);return structuredClone(wfTrialMemory);}
- const seed=wfTrialSeed();wfTrialUpgradeAddresses(seed);wfTrialPersist(wfTrialSeedAnomalies(seed));return structuredClone(wfTrialMemory);
+ try{const saved=JSON.parse(localStorage.getItem(wfTrialKey)||'null');if(saved?.tenant?.id===DEMO_ID&&saved.members?.length&&saved.branches?.length){wfTrialMemory=saved;const added=wfTrialEnsureYears(saved);if(wfTrialUpgradeAddresses(saved)||added)wfTrialPersist(saved);wfOrgTrialCapture(saved);wfOrgTrialApplyDue(saved);return structuredClone(wfTrialSeedAnomalies(saved));}}catch{}
+ if(wfTrialMemory){const added=wfTrialEnsureYears(wfTrialMemory);if(wfTrialUpgradeAddresses(wfTrialMemory)||added)wfTrialPersist(wfTrialMemory);wfOrgTrialApplyDue(wfTrialMemory);return structuredClone(wfTrialMemory);}
+ const seed=wfTrialSeed();wfTrialUpgradeAddresses(seed);wfTrialEnsureYears(seed);wfTrialPersist(wfTrialSeedAnomalies(seed));return structuredClone(wfTrialMemory);
 }
 function wfTrialLeavePolicies(data,on){
  const latest=new Map();
